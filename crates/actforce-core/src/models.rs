@@ -229,30 +229,6 @@ pub struct ChatRequest {
     pub attachments: Option<Vec<serde_json::Value>>,  // Can be either AttachmentInfo or UploadedFileInfo
 }
 
-/// Chat stream request
-#[derive(Debug, Clone, Deserialize)]
-pub struct ChatStreamRequest {
-    pub message: String,
-    #[serde(default)]
-    pub conversation_id: Option<String>,  // Accept both string and number
-    #[serde(default)]
-    pub thread_id: Option<String>,
-    #[serde(default)]
-    pub agent_id: Option<String>,
-    #[serde(default)]
-    pub temperature: Option<f32>,
-    #[serde(default)]
-    pub top_p: Option<f32>,
-    #[serde(default)]
-    pub max_tokens: Option<i32>,
-    #[serde(default)]
-    pub enable_thinking: Option<bool>,
-    #[serde(default)]
-    pub chat_template_args: Option<Value>,
-    #[serde(default)]
-    pub attachments: Option<Vec<serde_json::Value>>,  // Can be either AttachmentInfo or UploadedFileInfo
-}
-
 // ============== Quick Prompt DTOs ==============
 
 /// Quick prompt response
