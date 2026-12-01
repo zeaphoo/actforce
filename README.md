@@ -1,5 +1,7 @@
 # ActForce
 
+> 中文名：**元力场**（产品线：元力场 → 元力场 Pro / Super，见 [docs/product-naming.md](docs/product-naming.md)）
+
 ActForce 开源单用户版：通用授权层 + 业务引擎 + 社区版二进制 + 公开 Web UI + 桌面壳 + 发行工具。
 
 产品关系：

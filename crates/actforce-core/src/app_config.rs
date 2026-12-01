@@ -258,7 +258,7 @@ async fn get_app_config(
     ui.insert("theme".to_string(), serde_json::json!(get_string_env("UI_THEME", "light")));
     ui.insert("logo_url".to_string(), serde_json::json!(get_string_env("UI_LOGO_URL", "")));
     ui.insert("favicon_url".to_string(), serde_json::json!(get_string_env("UI_FAVICON_URL", "")));
-    ui.insert("title".to_string(), serde_json::json!(get_string_env("UI_TITLE", "轻元智能体")));
+    ui.insert("title".to_string(), serde_json::json!(get_string_env("UI_TITLE", "元力场")));
     ui.insert("footer_text".to_string(), serde_json::json!(get_string_env("UI_FOOTER_TEXT", "")));
     ui.insert("show_version".to_string(), serde_json::json!(get_bool_env("UI_SHOW_VERSION", true)));
 
@@ -266,7 +266,7 @@ async fn get_app_config(
     let allow_anonymous = get_setting_value(&state.db_pool, "allow_anonymous", true).await;
 
     Json(AppConfig {
-        product_name: get_string_env("APP_PRODUCT_NAME", "轻元智能体"),
+        product_name: get_string_env("APP_PRODUCT_NAME", "元力场"),
         version: VERSION.to_string(),
         release_date: "2025-04-03".to_string(),
         

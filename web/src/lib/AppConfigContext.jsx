@@ -6,7 +6,7 @@ const CONFIG_API_URL = '/api/config/app'
 
 // 默认配置（用于加载失败时的回退）
 const DEFAULT_CONFIG = {
-  product_name: '轻元智能体',
+  product_name: '元力场',
   version: '0.0.0',
   release_date: '',
   allow_anonymous: true,
@@ -14,7 +14,7 @@ const DEFAULT_CONFIG = {
     theme: 'light',
     logo_url: '',
     favicon_url: '',
-    title: '轻元智能体',
+    title: '元力场',
     footer_text: '',
     show_version: true,
   },

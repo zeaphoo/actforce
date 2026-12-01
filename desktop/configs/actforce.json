@@ -1,6 +1,7 @@
 {
   "id": "actforce",
   "name": "ActForce",
+  "displayName": "元力场",
   "productName": "ActForce",
   "description": "ActForce Desktop",
   "defaultUrl": "http://localhost:6173",

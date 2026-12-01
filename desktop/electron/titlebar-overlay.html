@@ -86,7 +86,7 @@
 
     // Load app config and apply theme
     ipcRenderer.invoke('get-app-config').then((config) => {
-      document.getElementById('app-title').textContent = config.productName;
+      document.getElementById('app-title').textContent = config.displayName || config.productName;
       document.documentElement.style.setProperty('--titlebar-bg', config.theme.titlebarColor);
       document.documentElement.style.setProperty('--titlebar-text', config.theme.textColor);
       document.documentElement.style.setProperty('--titlebar-border', config.theme.borderColor);

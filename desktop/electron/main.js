@@ -31,6 +31,8 @@ if (fs.existsSync(configPath)) {
 }
 
 const WEB_APP_URL = process.env.WEB_APP_URL || appConfig.defaultUrl;
+// 窗口/标题栏显示名优先用中文品牌名（displayName），productName 仅用于打包产物命名
+const DISPLAY_NAME = appConfig.displayName || appConfig.productName;
 const TITLEBAR_HEIGHT = 42;
 
 let mainWindow;
@@ -45,7 +47,7 @@ function createWindow() {
     minHeight: appConfig.window.minHeight,
     frame: false,
     backgroundColor: appConfig.theme.backgroundColor,
-    title: appConfig.productName,
+    title: DISPLAY_NAME,
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
