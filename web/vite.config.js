@@ -20,6 +20,9 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
+    // react-syntax-highlighter (used by @actforce/chat-ui markdown) pulls in the
+    // CommonJS lowlight; it must be pre-bundled or the browser gets
+    // "does not provide an export named 'default'".
     include: ['lowlight'],
     esbuildOptions: { target: 'es2015' },
   },
