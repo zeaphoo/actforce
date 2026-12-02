@@ -1,0 +1,46 @@
+Vendored QuickPI agent engine (pi-star -> ActForce)
+===================================================
+
+Upstream project : pi-star (https://github.com/zeaphoo/pi-star)
+Upstream commit  : 8d5174a
+Vendored crates  : pi-star-ai, pi-star-agent, pi-star-tools, pi-star-harness
+Local packages   : quickpi-ai, quickpi-agent, quickpi-tools, quickpi-harness
+Vendored on      : 2026-12 (see git history of this directory)
+Sync mechanism   : scripts/vendor-quickpi.sh (renames only; no behaviour change)
+
+The only local changes applied to the upstream sources at vendoring time are:
+
+  1. package names:  pi-star-*  ->  quickpi-*
+  2. crate idents :  pi_star_*  ->  quickpi_*
+  3. dependency pins resolved against the ActForce workspace:
+     tokio "full" feature, reqwest "stream" feature, thiserror 2, uuid
+     features (v4/v7/serde), plus crate-local dependencies declared in the
+     ActForce root Cargo.toml.
+  4. license metadata: "MIT OR Apache-2.0" (see below).
+
+Nothing in the engine crates touches on-disk state by itself: every path is
+passed in by the host adapter. ActForce therefore owns the data directory and
+never points it at pi's `~/.pi/agent` (see crates/quickpi/README.md).
+
+-- Upstream attribution ----------------------------------------------------
+
+pi-star
+Copyright 2026 pi-star contributors
+License: Apache License 2.0 (see LICENSE-APACHE)
+
+The Agent runtime under crates/pi-star-ai, pi-star-agent, pi-star-tools and
+pi-star-harness is a source copy of the rpi crates (pi-rust), renamed and
+modified for pi-star.
+
+pi-rust (rpi)
+Copyright (c) 2026 pi-rust contributors
+Copyright (c) 2025 Mario Zechner (https://github.com/earendil-works/pi)
+License: MIT (see LICENSE-MIT)
+Source: https://github.com/bigfish1913/pi-rust
+Merged at rpi 0.14.0, commit.id 534bcbffb7e1e7551d9ee3572dfeb278e203e493.
+
+-- License ----------------------------------------------------------------
+
+The vendored engine is distributed under "MIT OR Apache-2.0": the Apache-2.0
+text comes from pi-star, the MIT text from the rpi sources it is derived from.
+Both texts are reproduced in this directory.

@@ -21,6 +21,9 @@ use crate::auth::{decode_jwt, extract_bearer_token};
 use agent_core::{
     LLMConfig, ChatEvent, ChatLoopManager, ChatScope, Attachment,
 };
+use crate::config::{AgentBackend, CONFIG};
+use crate::quickpi_runtime::to_chat_event;
+use quickpi::HistoryMessage;
 
 use crate::{
     database::{
@@ -30,7 +33,6 @@ use crate::{
     },
     models::{ChatRequest, MessageResponse, ConversationResponse, ConversationCreate},
     attachment_handler::{save_single_attachment_from_base64, get_attachment_file_path},
-    config::CONFIG,
 };
 
 /// LLM client configuration - dynamically built from environment
@@ -126,6 +128,8 @@ struct ChatCompletionResponse {
 pub struct ChatState {
     pub db_pool: DbPool,
     pub loop_manager: Arc<ChatLoopManager>,
+    /// QuickPI engine sessions (used by conversations whose backend is QuickPI).
+    pub quickpi: Arc<crate::quickpi_runtime::QuickPiManager>,
 }
 
 /// Create chat router
@@ -517,6 +521,23 @@ async fn handle_ws(socket: WebSocket, state: ChatState, identity_id: String) {
                     handle_ws_sync(tx, st, data).await;
                 });
             }
+            "stop" => {
+                let st = state.clone();
+                tokio::spawn(async move {
+                    let Some(conversation_id) = data
+                        .get("conversation_id")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_string)
+                    else {
+                        return;
+                    };
+                    if let Some(session) = st.quickpi.get(&conversation_id).await {
+                        if let Err(error) = session.runtime.abort().await {
+                            error!("QuickPI abort failed: {}", error);
+                        }
+                    }
+                });
+            }
             _ => {
                 let _ = ws_tx.lock().await.send(send_event(json!({
                     "type": "error",
@@ -613,6 +634,39 @@ async fn handle_ws_send(tx: WsTx, state: ChatState, identity_id: String, data: s
     }
     let _ = auto_name_conversation_if_empty(&state.db_pool, &conversation_id, message).await;
 
+    // ── QuickPI backend: the vendored tool-calling harness ──
+    let agent_backend = conversation_agent_backend(&state.db_pool, &conversation_id).await;
+    if agent_backend == AgentBackend::QuickPi {
+        let _ = tx.lock().await.send(send_event(inject_cid(
+            &json!({
+                "type": "init",
+                "user_message_id": user_message_id,
+                "streaming_message_id": streaming_message_id,
+            }).to_string(), &conversation_id
+        ))).await;
+        let msg_body = if let Some(ref atts) = attachments {
+            json!({ "role": "user", "content": message, "attachments": attachments_to_frontend(atts) })
+        } else {
+            json!({ "role": "user", "content": message })
+        };
+        let _ = tx.lock().await.send(send_event(inject_cid(
+            &json!({
+                "type": "user_message",
+                "user_message_id": user_message_id,
+                "message": msg_body,
+            }).to_string(), &conversation_id
+        ))).await;
+        run_quickpi_send(
+            tx,
+            state,
+            conversation_id,
+            message.to_string(),
+            streaming_message_id,
+            attachments,
+        ).await;
+        return;
+    }
+
     // ── Get or create chat loop ──
     let scope = ChatScope {
         // agentlite uses "conv_{id}" subjects; core.rs branches on this prefix
@@ -690,6 +744,13 @@ async fn handle_ws_sync(tx: WsTx, state: ChatState, data: serde_json::Value) {
         Some(id) => id.to_string(),
         None => { ws_send_err(&tx, "", "conversation_id required for sync").await; return; }
     };
+
+    if conversation_agent_backend(&state.db_pool, &conversation_id).await
+        == AgentBackend::QuickPi
+    {
+        run_quickpi_sync(tx, state, conversation_id).await;
+        return;
+    }
 
     let scope = ChatScope {
         subject: format!("conv_{}", conversation_id),
@@ -785,6 +846,221 @@ async fn handle_ws_sync(tx: WsTx, state: ChatState, data: serde_json::Value) {
             Some(&msg_id),
         ).await;
     }
+}
+
+
+// ============================================================================
+// QuickPI backend
+// ============================================================================
+
+/// The engine recorded for a conversation.
+///
+/// `conversations.agent_backend` is authoritative. Rows created before the
+/// column existed (`NULL`) fall back to [`AgentBackend::default`] (QuickPI);
+/// new conversations snapshot the default at creation time.
+async fn conversation_agent_backend(pool: &DbPool, conversation_id: &str) -> AgentBackend {
+    match crate::database::get_conversation_agent_backend(pool, conversation_id).await {
+        Some(value) => AgentBackend::parse(&value).unwrap_or_else(|| {
+            error!(
+                "conversation {} has unknown agent_backend {:?}; using {}",
+                conversation_id,
+                value,
+                AgentBackend::default().label()
+            );
+            AgentBackend::default()
+        }),
+        None => AgentBackend::default(),
+    }
+}
+
+
+/// Stream a QuickPI run into the websocket.
+async fn run_quickpi_send(
+    tx: WsTx,
+    state: ChatState,
+    conversation_id: String,
+    message: String,
+    streaming_message_id: String,
+    attachments: Option<Vec<Attachment>>,
+) {
+    let cid = conversation_id.as_str();
+
+    // History comes from SQLite (the product's source of truth). Drop the user
+    // turn we just inserted: it is sent explicitly below.
+    let history = match get_messages_by_conversation(&state.db_pool, cid).await {
+        Ok(rows) => {
+            let mut history: Vec<HistoryMessage> = rows
+                .iter()
+                .map(|row| HistoryMessage {
+                    role: row.role.clone(),
+                    content: row.content.clone(),
+                })
+                .collect();
+            if let Some(last) = history.last() {
+                if last.role == "user" && last.content == message {
+                    history.pop();
+                }
+            }
+            history
+        }
+        Err(error) => {
+            error!("QuickPI history load failed: {}", error);
+            ws_send_err(&tx, cid, "Failed to load conversation history").await;
+            return;
+        }
+    };
+
+    let session = match state.quickpi.get_or_create(cid, &history).await {
+        Ok(session) => session,
+        Err(error) => {
+            error!("QuickPI session create failed: {}", error);
+            ws_send_err(&tx, cid, &format!("QuickPI 初始化失败: {error}")).await;
+            return;
+        }
+    };
+
+    if session.is_running() {
+        ws_send_err(&tx, cid, "该对话已有任务正在执行，请等待完成后再发送新消息").await;
+        return;
+    }
+
+    *session.streaming_message_id.write().await = Some(streaming_message_id.clone());
+    *session.started_at.write().await = Some(Utc::now().timestamp());
+    session.buffer.write().await.clear();
+    session.mark_in_flight(1).await;
+
+    let model_message = build_quickpi_message(&message, attachments.as_deref());
+    let mut rx = session.runtime.send(model_message);
+
+    let mut final_content = String::new();
+    while let Some(event) = rx.recv().await {
+        if let quickpi::QuickPiEvent::Done { content, .. } = &event {
+            final_content = content.clone();
+        }
+        let chat_event = to_chat_event(event);
+        session.buffer.write().await.push(chat_event.clone());
+        let payload = serde_json::to_string(&chat_event).unwrap_or_default();
+        let _ = tx.lock().await.send(send_event(inject_cid(&payload, cid))).await;
+    }
+
+    if !final_content.trim().is_empty() {
+        let _ = create_message_with_id(
+            &state.db_pool,
+            cid,
+            "assistant",
+            &final_content,
+            None,
+            Some(streaming_message_id.as_str()),
+        ).await;
+    }
+
+    *session.streaming_message_id.write().await = None;
+    *session.started_at.write().await = None;
+    session.mark_in_flight(-1).await;
+}
+
+/// Replay the active (or last) QuickPI run after a websocket reconnect.
+async fn run_quickpi_sync(tx: WsTx, state: ChatState, conversation_id: String) {
+    let cid = conversation_id.as_str();
+    let Some(session) = state.quickpi.get(cid).await else {
+        let _ = tx.lock().await.send(send_event(inject_cid(
+            &json!({ "type": "idle", "streaming_message_id": null }).to_string(),
+            cid,
+        ))).await;
+        return;
+    };
+
+    if !session.is_running() {
+        let streaming_id = session.streaming_message_id.read().await.clone();
+        let _ = tx.lock().await.send(send_event(inject_cid(
+            &json!({ "type": "idle", "streaming_message_id": streaming_id }).to_string(),
+            cid,
+        ))).await;
+        return;
+    }
+
+    let buffer = session.buffer.read().await.clone();
+    let mut content = String::new();
+    let mut step_statuses: std::collections::HashMap<String, agent_core::StepStatusInfo> =
+        std::collections::HashMap::new();
+    let mut attachments: Vec<serde_json::Value> = Vec::new();
+    for event in buffer.iter() {
+        match event {
+            ChatEvent::Token { text } => content.push_str(text),
+            ChatEvent::StepStatus { status } => {
+                step_statuses.insert(status.id.clone(), status.clone());
+            }
+            ChatEvent::Attachments { attachments: atts } => attachments.extend(atts.clone()),
+            _ => {}
+        }
+    }
+    step_statuses.retain(|_, value| value.visible.unwrap_or(true) && value.auto_hide != Some(true));
+    let streaming_id = session.streaming_message_id.read().await.clone();
+
+    let _ = tx.lock().await.send(send_event(inject_cid(
+        &json!({
+            "type": "snapshot",
+            "content": content,
+            "step_statuses": step_statuses,
+            "attachments": attachments,
+            "is_queued": false,
+            "queue_position": 0,
+            "streaming_message_id": streaming_id,
+        }).to_string(),
+        cid,
+    ))).await;
+
+    // Forward events appended after the snapshot until the run finishes, then
+    // drain whatever landed in the same tick (including the final `done`).
+    let mut last_index = buffer.len();
+    loop {
+        let (fresh, running) = {
+            let current = session.buffer.read().await;
+            let fresh = if current.len() > last_index {
+                current[last_index..].to_vec()
+            } else {
+                Vec::new()
+            };
+            last_index = current.len();
+            (fresh, session.is_running())
+        };
+        for event in fresh {
+            let payload = serde_json::to_string(&event).unwrap_or_default();
+            let _ = tx.lock().await.send(send_event(inject_cid(&payload, cid))).await;
+        }
+        if !running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// User turn handed to the model, with attachment paths the tools can read.
+fn build_quickpi_message(message: &str, attachments: Option<&[Attachment]>) -> String {
+    let Some(attachments) = attachments.filter(|atts| !atts.is_empty()) else {
+        return message.to_string();
+    };
+    let mut text = message.to_string();
+    text.push_str("\n\n## 附件\n用户上传了以下文件，可以使用工具读取：\n");
+    for attachment in attachments {
+        let path = std::path::Path::new(&attachment.file_path);
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            CONFIG.chat_attachments_dir.join(path)
+        };
+        text.push_str(&format!(
+            "- {} ({})：{}\n",
+            attachment.file_name,
+            if attachment.file_type.is_empty() {
+                "unknown"
+            } else {
+                attachment.file_type.as_str()
+            },
+            absolute.display()
+        ));
+    }
+    text
 }
 
 /// Call LLM service (non-streaming)
@@ -1044,6 +1320,26 @@ async fn get_conversation_running_handler(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
 
+    if conversation_agent_backend(&state.db_pool, &id).await == AgentBackend::QuickPi {
+        let session = state.quickpi.get(&id).await;
+        let running = session.as_ref().map(|session| session.is_running()).unwrap_or(false);
+        let started_at = match session.as_ref() {
+            Some(session) => *session.started_at.read().await,
+            None => None,
+        };
+        let streaming_message_id = match session.as_ref() {
+            Some(session) => session.streaming_message_id.read().await.clone(),
+            None => None,
+        };
+        return Ok(AxumJson(json!({
+            "running": running,
+            "started_at": started_at,
+            "streaming_message_id": streaming_message_id,
+            "is_queued": false,
+            "queue_position": 0,
+        })));
+    }
+
     let scope = ChatScope {
         subject: format!("conv_{}", id),
         identity_id: Some(identity_id),
@@ -1132,6 +1428,9 @@ async fn delete_conversation_handler(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     
+    // Drop the QuickPI engine session (if any).
+    state.quickpi.remove(&id).await;
+
     // Delete attachment directory for this conversation
     let attachment_dir = crate::config::CONFIG.chat_attachments_dir.join(&id);
     if attachment_dir.exists() {

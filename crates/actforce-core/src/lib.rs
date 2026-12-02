@@ -22,6 +22,7 @@ mod markdown_export;
 mod models;
 mod process;
 mod quick_prompts;
+mod quickpi_runtime;
 mod skills;
 mod system_metrics;
 
@@ -33,3 +34,4 @@ pub use builtin_skills::{
     get_builtin_skills, load_skill_from_json_content, BuiltinSkill,
 };
 pub use database::DbPool;
+pub use quickpi_runtime::{QuickPiManager, QuickPiSession};

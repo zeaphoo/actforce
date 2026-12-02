@@ -1,0 +1,30 @@
+[package]
+name = "quickpi"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license = "MIT OR Apache-2.0"
+description = "ActForce adapter for the vendored QuickPI agent engine"
+
+[dependencies]
+quickpi-ai.workspace = true
+quickpi-agent.workspace = true
+quickpi-tools.workspace = true
+quickpi-harness.workspace = true
+
+reqwest.workspace = true
+
+anyhow.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+futures.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

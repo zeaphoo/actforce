@@ -19,7 +19,9 @@ crates/
   actforce-core/   业务引擎（auth / chat / skills / inference / file-service 接入）
   actforce/        社区版二进制，注入 CommunityProvider
   common/          通用工具
-  agent-core/      Agent 引擎
+  agent-core/      AgentCore 引擎（技能/步骤）
+  quickpi-*/       QuickPI 引擎（vendored，工具调用循环）
+  quickpi/         QuickPI 的 ActForce 适配层
   file-service/    文件服务
   agent-crawl/     网页抓取
   agent-doc/       文档处理
@@ -60,6 +62,12 @@ ACTFORCE_PORT=5020 \
 ACTFORCE_DATA_ROOT=./data \
 cargo run -p actforce
 ```
+
+Agent 引擎是**会话级**的：记录在 `conversations.agent_backend`，新建会话默认
+**QuickPI**（vendored 工具调用引擎）；内置的 **AgentCore** 可按会话切换（暂无 UI/环境变量）。
+
+QuickPI 的状态固定写在 `$ACTFORCE_DATA_ROOT/agent`（`ACTFORCE_AGENT_DIR` 可覆盖），
+不会触碰 pi 的 `~/.pi`；详见 [crates/quickpi/README.md](crates/quickpi/README.md)。
 
 ### 前端
 

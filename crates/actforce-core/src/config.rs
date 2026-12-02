@@ -7,6 +7,50 @@ pub const RELEASE_DATE: &str = "2025-04-03";
 /// Global configuration instance
 pub static CONFIG: Lazy<Config> = Lazy::new(|| Config::new());
 
+/// Which agent engine drives a conversation.
+///
+/// * `AgentCore` — the in-house `agent-core` skill/step engine.
+/// * `QuickPi` — the vendored QuickPI tool-calling harness (default).
+///
+/// The value is stored per conversation (`conversations.agent_backend`) and
+/// there is no process-wide switch: new conversations start on the
+/// [`AgentBackend::default`] engine (QuickPI) and keep it until something
+/// explicitly changes the row via `database::set_conversation_agent_backend`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AgentBackend {
+    AgentCore,
+    /// Default engine for new conversations.
+    #[default]
+    QuickPi,
+}
+
+impl AgentBackend {
+    /// Parse a persisted per-conversation value.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "agentcore" | "agent-core" | "core" => Some(Self::AgentCore),
+            "quickpi" | "quick" | "pi" | "rust" => Some(Self::QuickPi),
+            _ => None,
+        }
+    }
+
+    /// Stable identifier persisted in the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AgentCore => "agentcore",
+            Self::QuickPi => "quickpi",
+        }
+    }
+
+    /// Human-readable label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AgentCore => "AgentCore",
+            Self::QuickPi => "QuickPI",
+        }
+    }
+}
+
 /// Application configuration
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -54,6 +98,8 @@ pub struct Config {
     pub upload_max_size: usize,
     /// Show sensitive info like model name in frontend
     pub show_sensitive_info: bool,
+    /// QuickPI data layout (`<data_root>/agent`, or `ACTFORCE_AGENT_DIR`).
+    pub agent_paths: quickpi::AgentPaths,
 }
 
 impl Config {
@@ -149,6 +195,15 @@ impl Config {
             .map(|v| v.to_lowercase() == "true")
             .unwrap_or(false);
 
+        // QuickPI keeps all of its state under the ActForce data root. The
+        // resolution refuses to point at pi's `~/.pi/agent` (see quickpi::paths).
+        let agent_paths = quickpi::AgentPaths::resolve(&data_root);
+        if let Err(error) = agent_paths.guard() {
+            tracing::error!(target: "quickpi", "agent dir isolation check failed: {error}");
+        }
+        if let Err(error) = agent_paths.ensure_dirs() {
+            tracing::warn!(target: "quickpi", "failed to create agent dirs: {error}");
+        }
         Self {
             data_root,
             builtin_dir,
@@ -173,6 +228,7 @@ impl Config {
             llm_max_seq_len,
             upload_max_size,
             show_sensitive_info,
+            agent_paths,
         }
     }
 
@@ -206,5 +262,24 @@ impl Config {
 impl Default for Config {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+
+#[cfg(test)]
+mod agent_backend_tests {
+    use super::AgentBackend;
+
+    #[test]
+    fn identifiers_round_trip() {
+        assert_eq!(AgentBackend::AgentCore.as_str(), "agentcore");
+        assert_eq!(AgentBackend::QuickPi.as_str(), "quickpi");
+        assert_eq!(AgentBackend::parse("agentcore"), Some(AgentBackend::AgentCore));
+        assert_eq!(AgentBackend::parse("AGENT-CORE"), Some(AgentBackend::AgentCore));
+        assert_eq!(AgentBackend::parse("quickpi"), Some(AgentBackend::QuickPi));
+        assert_eq!(AgentBackend::parse("nonsense"), None);
+        assert_eq!(AgentBackend::AgentCore.label(), "AgentCore");
+        assert_eq!(AgentBackend::QuickPi.label(), "QuickPI");
+        assert_eq!(AgentBackend::default(), AgentBackend::QuickPi);
     }
 }

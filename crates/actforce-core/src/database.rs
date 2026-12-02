@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 use sqlx::{sqlite::SqlitePoolOptions, Pool, Sqlite, Row};
 use crate::config::CONFIG;
+use crate::config::AgentBackend;
 
 /// Database pool type
 pub type DbPool = Pool<Sqlite>;
@@ -73,19 +74,57 @@ pub async fn create_conversation(
     owner_identity_id: &str,
 ) -> anyhow::Result<String> {
     let id = gen_prefix_time_random_id("cv", 4);
+    // Snapshot the engine choice so a future default change does not silently
+    // switch an existing conversation to another runtime.
+    let agent_backend = AgentBackend::default().as_str();
     sqlx::query(
         r#"
-        INSERT INTO conversations (id, title, owner_identity_id, updated_at)
-        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        INSERT INTO conversations (id, title, owner_identity_id, agent_backend, updated_at)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
         "#,
     )
     .bind(&id)
     .bind(title)
     .bind(owner_identity_id)
+    .bind(agent_backend)
     .execute(pool)
     .await?;
     
     Ok(id)
+}
+
+/// The engine recorded for a conversation, if any.
+///
+/// `None` means the row predates the column (or was inserted without one); the
+/// caller falls back to the process default.
+pub async fn get_conversation_agent_backend(
+    pool: &DbPool,
+    conversation_id: &str,
+) -> Option<String> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT agent_backend FROM conversations WHERE id = ?")
+            .bind(conversation_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    row.and_then(|(value,)| value).filter(|value| !value.trim().is_empty())
+}
+
+/// Record (or change) the engine for a conversation.
+///
+/// Not exposed through the HTTP API yet; the UI selector will call this later.
+pub async fn set_conversation_agent_backend(
+    pool: &DbPool,
+    conversation_id: &str,
+    backend: &str,
+) -> anyhow::Result<()> {
+    sqlx::query("UPDATE conversations SET agent_backend = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(backend)
+        .bind(conversation_id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Get conversations by owner_identity_id ordered by updated_at desc
@@ -316,4 +355,44 @@ pub async fn auto_name_conversation_if_empty(
     }
     
     Ok(())
+}
+
+#[cfg(test)]
+mod agent_backend_tests {
+    use super::*;
+
+    async fn migrated_pool() -> DbPool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migrations run");
+        pool
+    }
+
+    #[tokio::test]
+    async fn conversations_persist_their_agent_backend() {
+        let pool = migrated_pool().await;
+        sqlx::query(
+            "INSERT INTO conversations (id, title, owner_identity_id) VALUES ('cv_legacy', 'legacy', 'id_1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Rows without a value fall back to the caller's default.
+        assert_eq!(get_conversation_agent_backend(&pool, "cv_legacy").await, None);
+
+        set_conversation_agent_backend(&pool, "cv_legacy", "agentcore")
+            .await
+            .unwrap();
+        assert_eq!(
+            get_conversation_agent_backend(&pool, "cv_legacy").await.as_deref(),
+            Some("agentcore")
+        );
+    }
 }

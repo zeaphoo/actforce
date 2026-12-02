@@ -1,0 +1,18 @@
+[package]
+name = "quickpi-agent"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Provider-agnostic agent loop, events, queues and tool execution for pi-star"
+
+[dependencies]
+quickpi-ai = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tokio-util = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+thiserror = "2"
+tracing = { workspace = true }

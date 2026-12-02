@@ -38,6 +38,7 @@ rand = "0.8"
 jieba-rs = "0.7"
 lazy_static = "1.4"
 common = { path = "../common" }
+quickpi = { path = "../quickpi" }
 entitlement = { path = "../entitlement" }
 agent-core = { path = "../agent-core" }
 file-service = { path = "../file-service" }

@@ -1,0 +1,25 @@
+[package]
+name = "quickpi-harness"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Session tree, compaction, skills and the agent harness loop for pi-star"
+
+[dependencies]
+quickpi-ai = { workspace = true }
+quickpi-agent = { workspace = true }
+quickpi-tools = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tokio-util = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+yaml_serde = { workspace = true }
+schemars = { workspace = true }
+thiserror = "2"
+tracing = { workspace = true }
+uuid = { workspace = true }
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

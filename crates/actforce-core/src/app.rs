@@ -27,6 +27,7 @@ use crate::{
     file_ops::FileOpsState,
     inference::{inference_router, InferenceState},
     quick_prompts::QuickPromptsState,
+    quickpi_runtime::QuickPiManager,
     skills::{skills_router, SkillsState, init_skills_index_schema, init_builtin_skills},
 };
 use agent_core::{ChatLoopManager, SkillDef};
@@ -214,7 +215,26 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
         max_concurrent, // max concurrent sessions (from settings)
     ));
     agent_core::core::set_global_llm_limit(global_llm).await;
-    let chat_state = ChatState { db_pool: db_pool.clone(), loop_manager: loop_manager.clone() };
+
+    // QuickPI keeps its state under `<data_root>/agent`; tools may read the
+    // chat attachments and the disks tree, nothing else.
+    let quickpi_manager = Arc::new(QuickPiManager::new(
+        CONFIG.data_root.clone(),
+        vec![
+            CONFIG.chat_attachments_dir.clone(),
+            CONFIG.disks_dir.clone(),
+        ],
+    ));
+    info!(
+        "Agent backends: per conversation (new conversations default to QuickPI); agent dir: {}",
+        CONFIG.agent_paths.agent_dir.display()
+    );
+
+    let chat_state = ChatState {
+        db_pool: db_pool.clone(),
+        loop_manager: loop_manager.clone(),
+        quickpi: quickpi_manager.clone(),
+    };
 
     // Register builtin skills from compiled .skill.json files
     {
