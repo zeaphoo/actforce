@@ -237,10 +237,26 @@ export default function FilesPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-pageheader shrink-0 items-center gap-3 border-b border-border bg-card px-4">
-        <h1 className="text-sm font-semibold">{t('files.title')}</h1>
-        <div className="flex-1" />
-        <label className="hidden h-7 items-center gap-1.5 rounded-md border border-border bg-surface-1 px-2 text-[12px] text-muted-foreground md:flex">
+      <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border bg-card px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[12px] text-muted-foreground">
+          {breadcrumbs.map((item, index) => (
+            <span key={item.path} className="flex min-w-0 items-center gap-1 whitespace-nowrap">
+              {index > 0 ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground/50" /> : null}
+              <button
+                type="button"
+                onClick={() => navigateTo(item.path)}
+                className={cn(
+                  'h-7 max-w-[220px] truncate rounded-sm px-1.5 hover:bg-surface-2 hover:text-foreground',
+                  index === breadcrumbs.length - 1 && 'font-medium text-foreground',
+                )}
+              >
+                {item.label}
+              </button>
+            </span>
+          ))}
+        </div>
+
+        <label className="hidden h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface-1 px-2 text-[12px] text-muted-foreground md:flex">
           <Search className="h-3.5 w-3.5" />
           <input
             value={query}
@@ -254,6 +270,37 @@ export default function FilesPage() {
             </button>
           ) : null}
         </label>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => service.listDir(path)}
+            title={t('files.refresh')}
+            aria-label={t('files.refresh')}
+            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', service.loading && 'animate-spin')} />
+          </button>
+          <button
+            type="button"
+            onClick={() => openDialog('folder')}
+            title={t('files.newFolder')}
+            aria-label={t('files.newFolder')}
+            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => openDialog('file')}
+            title={t('files.newFile')}
+            aria-label={t('files.newFile')}
+            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
         <input
           ref={fileInputRef}
           type="file"
@@ -269,52 +316,6 @@ export default function FilesPage() {
           {t('files.upload')}
         </Button>
       </header>
-
-      <div className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-surface-1 px-3 text-[12px] text-muted-foreground">
-        {breadcrumbs.map((item, index) => (
-          <span key={item.path} className="flex min-w-0 items-center gap-1">
-            {index > 0 ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground/50" /> : null}
-            <button
-              type="button"
-              onClick={() => navigateTo(item.path)}
-              className={cn(
-                'h-6 max-w-[220px] truncate rounded-sm px-1 hover:bg-surface-2 hover:text-foreground',
-                index === breadcrumbs.length - 1 && 'font-medium text-foreground',
-              )}
-            >
-              {item.label}
-            </button>
-          </span>
-        ))}
-        <div className="flex-1" />
-        <button
-          type="button"
-          onClick={() => service.listDir(path)}
-          title={t('files.refresh')}
-          aria-label={t('files.refresh')}
-          className="grid h-6 w-6 place-items-center rounded-sm hover:bg-surface-2 hover:text-foreground"
-        >
-          <RefreshCw className={cn('h-3.5 w-3.5', service.loading && 'animate-spin')} />
-        </button>
-        <button
-          type="button"
-          onClick={() => openDialog('folder')}
-          title={t('files.newFolder')}
-          aria-label={t('files.newFolder')}
-          className="grid h-6 w-6 place-items-center rounded-sm hover:bg-surface-2 hover:text-foreground"
-        >
-          <FolderPlus className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => openDialog('file')}
-          title={t('files.newFile')}
-          aria-label={t('files.newFile')}
-          className="grid h-6 w-6 place-items-center rounded-sm hover:bg-surface-2 hover:text-foreground"
-        >
-          <FilePlus2 className="h-3.5 w-3.5" />
-        </button>
-      </div>
 
       <div className="flex min-h-0 flex-1">
         <aside className="hidden w-[220px] shrink-0 border-r border-border bg-surface-1 min-[900px]:block">

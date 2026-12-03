@@ -91,7 +91,7 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────┐
-│ ◈ 元力场    Chat    Files                         ⌘K   EN ▾   ☾   ?   (A) ▾  │ 48px
+│ ◈ 元力场    Chat    Files                         ⌘K   EN ▾   ☾   ?   (A) ▾  │ 44px
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -154,7 +154,7 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 ```
 
 - 左侧**树形目录导航 220px**（`FOLDERS`，懒加载子目录、可折叠、当前路径高亮），点击目录同步 URL；<900 隐藏。
-- 顶部页头（44）+ 面包屑/工具栏（32），**不加卡片包裹**。
+- 文件页用单行工具栏（44）：左侧面包屑，右侧搜索/刷新/新建/上传，**不加卡片包裹**。
 - 表格：表头 30、行 32、`border-bottom` 1px、hover `--surface-2`、选中 `--surface-2` + 左侧 2px primary。
 - 右侧预览 360px（`?preview=` 同步）；预览内容走统一 `PreviewRegistry`（图片/PDF/Office/CSV/音频/文本/AuPage）。
 - 上传：按钮下拉（文件 / 文件夹）+ 拖拽整页高亮；进度在右下角统一"上传中心"里，不用每个文件一个弹窗。
@@ -546,7 +546,7 @@ type ChatEvent =
 
 | 断点 | 布局 |
 |---|---|
-| `<640` | 单栏；顶栏 48（图标导航 + 汉堡）；会话抽屉；线程/预览整页 |
+| `<640` | 单栏；顶栏 44（图标导航 + 汉堡）；会话抽屉；线程/预览整页 |
 | `640–899` | 单栏 + 会话抽屉；设置左栏折叠成顶部 Select |
 | `900–1199` | 聊天：侧栏 240 + 主区；无产物面板（抽屉）；文件：表格 + 预览抽屉 |
 | `1200–1439` | 聊天：侧栏 260 + 主区 + 产物面板 340（可关）；文件：表格 + 预览 340 |
@@ -733,7 +733,7 @@ type Extensions = {
 - 统一 `ui/input`、`ui/modal`、`ConfirmDialog`、`Toast`；删除旧 `AdminDialog/FileManagerPage/FileBrowserDialog/FilePreviewList/LoginDialog/ProfileSettingsDialog/UserMenu/AgentSelector/RichTextEditor`。
 - 路由级 `ErrorBoundary`（单页崩溃不再白屏）。
 - `@actforce/file-manager` 的预览组件修正鉴权（`actforce-token`）。
-- Logo 采用 A0 配色并固定为品牌资产：`web/public/actforce-logo.svg` 在亮/暗主题共用，不随主题改色；整站 UI 使用 A 珊瑚单强调色。若未来内容区支持独立主题，Logo 仍属应用壳层，不参与内容主题。`UI_LOGO_URL` 可覆盖。
+- Logo 采用 A0 配色并固定为品牌资产：`web/public/actforce-logo-a0.svg` 在亮/暗主题共用，不随主题改色；整站 UI 使用 A 珊瑚单强调色。若未来内容区支持独立主题，Logo 仍属应用壳层，不参与内容主题。`UI_LOGO_URL` 可覆盖。
 
 待办：
 

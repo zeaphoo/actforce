@@ -119,7 +119,7 @@ export function TopBar() {
   const navItems = useNavItems()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [logoError, setLogoError] = useState(false)
-  const logoUrl = ui?.logo_url || '/actforce-logo.svg?v=2'
+  const logoUrl = ui?.logo_url || '/actforce-logo-a0.svg'
 
   useEffect(() => {
     const onKey = (event) => {
@@ -168,7 +168,7 @@ export function TopBar() {
                     {Icon ? <Icon className="h-4 w-4" /> : null}
                     <span className="hidden sm:inline">{item.labelKey ? t(item.labelKey) : item.label}</span>
                     {isActive ? (
-                      <span className="absolute inset-x-2 -bottom-2 h-0.5 rounded bg-primary" />
+                      <span className="absolute inset-x-2 -bottom-1.5 h-0.5 rounded bg-primary" />
                     ) : null}
                   </>
                 )}

@@ -101,11 +101,11 @@ export default {
         mono: ['var(--font-mono)'],
       },
       height: {
-        topbar: '48px',
+        topbar: '44px',
         pageheader: '44px',
       },
       spacing: {
-        topbar: '48px',
+        topbar: '44px',
         pageheader: '44px',
       },
       zIndex: {
