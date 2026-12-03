@@ -311,6 +311,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/disks", disks::disks_router())
             .nest("/api/config", app_config::app_config_router().with_state(app_config::AppConfigState { db_pool: db_pool.clone(), loop_manager: loop_manager.clone() }))
             .nest("/api/quick-prompts", crate::quick_prompts::router().with_state(QuickPromptsState { db_pool: db_pool.clone() }))
+            .nest("/api/quick-prompts/", crate::quick_prompts::trailing_root_router().with_state(QuickPromptsState { db_pool: db_pool.clone() }))
             .nest("/api/auth", auth_router().with_state(auth_state))
             .nest("/api/chat", chat_router().with_state(chat_state.clone()))
             // The frontend posts to /api/chat/ (trailing slash); register a
@@ -333,6 +334,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/disks", disks::disks_router())
             .nest("/api/config", app_config::app_config_router().with_state(app_config::AppConfigState { db_pool: db_pool.clone(), loop_manager: loop_manager.clone() }))
             .nest("/api/quick-prompts", crate::quick_prompts::router().with_state(QuickPromptsState { db_pool: db_pool.clone() }))
+            .nest("/api/quick-prompts/", crate::quick_prompts::trailing_root_router().with_state(QuickPromptsState { db_pool: db_pool.clone() }))
             .nest("/api/auth", auth_router().with_state(auth_state))
             .nest("/api/chat", chat_router().with_state(chat_state.clone()))
             // The frontend posts to /api/chat/ (trailing slash); register a

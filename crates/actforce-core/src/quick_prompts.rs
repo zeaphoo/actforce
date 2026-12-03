@@ -28,6 +28,16 @@ pub fn router() -> Router<QuickPromptsState> {
         .route("/{id}", axum::routing::delete(delete_quick_prompt))
 }
 
+/// Axum `nest("/api/quick-prompts")` maps the inner `/` route to
+/// `/api/quick-prompts` without a trailing slash. Mount this router at
+/// `/api/quick-prompts/` as well so both forms return JSON instead of falling
+/// through to the SPA index.html.
+pub fn trailing_root_router() -> Router<QuickPromptsState> {
+    Router::new()
+        .route("/", axum::routing::get(get_quick_prompts))
+        .route("/", axum::routing::post(create_quick_prompt))
+}
+
 // ============== Query Parameters ==============
 
 #[derive(Deserialize)]

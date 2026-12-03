@@ -50,7 +50,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
   const fetchPrompts = async () => {
     setIsLoading(true)
     try {
-      const response = await fetch('/api/quick-prompts/?include_disabled=true', {
+      const response = await fetch('/api/quick-prompts?include_disabled=true', {
         headers: getAuthHeaders(),
       })
       
@@ -74,7 +74,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
     }
     
     try {
-      const response = await fetch('/api/quick-prompts/', {
+      const response = await fetch('/api/quick-prompts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify(formData),
