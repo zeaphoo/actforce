@@ -122,7 +122,7 @@ export function NumberInput({
       onBlur={handleBlur}
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
-      className={`w-full px-3 py-2 rounded-md border border-input bg-background text-sm ring-offset-background focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+      className={`w-full px-3 py-2 rounded-md border border-input bg-background text-sm focus:border-primary focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
       {...props}
     />
   )

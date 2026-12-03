@@ -8,7 +8,7 @@ const Input = React.forwardRef(({ className, type = 'text', ...props }, ref) => 
     className={cn(
       'h-8 w-full rounded-md border border-input bg-background px-2.5 text-[13px] text-foreground',
       'placeholder:text-muted-foreground/70',
-      'transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/20',
+      'transition-colors focus:border-primary focus:outline-none',
       'disabled:cursor-not-allowed disabled:opacity-50',
       className,
     )}
@@ -23,7 +23,7 @@ const Textarea = React.forwardRef(({ className, ...props }, ref) => (
     className={cn(
       'w-full resize-none rounded-md border border-input bg-background px-2.5 py-2 text-[13px] leading-5 text-foreground',
       'placeholder:text-muted-foreground/70',
-      'transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/20',
+      'transition-colors focus:border-primary focus:outline-none',
       'disabled:cursor-not-allowed disabled:opacity-50',
       className,
     )}
@@ -37,7 +37,7 @@ const Select = React.forwardRef(({ className, children, ...props }, ref) => (
     ref={ref}
     className={cn(
       'h-8 w-full rounded-md border border-input bg-background px-2 text-[13px] text-foreground',
-      'focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/20',
+      'focus:border-primary focus:outline-none',
       className,
     )}
     {...props}

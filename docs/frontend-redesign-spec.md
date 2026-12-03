@@ -226,7 +226,7 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 ```css
 --shadow-popover: 0 6px 20px hsl(220 20% 10% / 0.10);
 --shadow-dialog:  0 16px 40px hsl(220 20% 10% / 0.16);
---shadow-focus:   0 0 0 1px hsl(var(--ring));
+--shadow-focus:   inset 0 0 0 1px hsl(var(--ring) / 0.5);
 ```
 
 - **无阴影**：顶栏、侧栏、页面、卡片、消息气泡、表格、输入框、Tab、Tooltip。
@@ -303,7 +303,7 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 |---|---|
 | `Button` | 变体 primary / secondary / ghost / danger / link；尺寸 xs24 / sm28 / md32 / lg36；radius 4；无阴影；图标 14/16；loading 时保留宽度 |
 | `IconButton` | 28×28（sm）/ 32×32（md）；ghost；必须有 `aria-label` |
-| `Input` / `Textarea` | h32；radius 4；border；focus `--ring`；错误态 destructive 边框；前缀/后缀图标 14 |
+| `Input` / `Textarea` | h32；radius 4；border；focus 只改边框为 `--primary`，不加外环；错误态 destructive 边框；前缀/后缀图标 14 |
 | `Select` | 触发同 Input；菜单 radius 6 + popover 阴影；项 h28 |
 | `Checkbox` / `Radio` / `Switch` | 16/18；只用 primary；label 13 |
 | `Tabs`（页内） | segmented：容器 `--surface-2` radius 4 padding 2；项 h24 radius 4；激活 `--card` + 1px border（无阴影） |
@@ -335,7 +335,7 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 | `MessageItem` | 用户：右对齐、气泡 `--surface-2` + 1px border、radius 6、max 560、padding 8/10；AI：左对齐无气泡、正文 14/1.65、头像/AI 标 24；hover 显示动作（24 图标，ghost） |
 | `MessageGroup`（频道） | 连续同人 5 分钟内合并；首条显示头像/名字/时间；后续缩进对齐 |
 | `StepList` | 可折叠；行 24；图标 14；文字 12；默认折叠为"3 steps · 12s" |
-| `Composer` | 容器 radius 6 + border；focus 为 1px 实色 primary ring（与边框连成 2px，不用模糊光晕）；内部 textarea 14/1.5、padding 8/10；底部工具栏 28；发送 28 action；附件 chip 24（radius 4）；`⌘/Ctrl+Enter` 发送 |
+| `Composer` | 容器 radius 6 + border；focus 只改边框为 `--primary`，不加外环；内部 textarea 14/1.5、padding 8/10；底部工具栏 28；发送 28 action；附件 chip 24（radius 4）；`⌘/Ctrl+Enter` 发送 |
 | `AttachmentChip` | h24；图标 14；名字 12 单行省略；关闭 14；上传中显示 1px 进度条 |
 | `ArtifactCard` | 消息内：图标 20 + 标题 13 + 类型/大小 11 + "Open" 28；无卡片阴影 |
 | `ChannelHeader` | 高 44：`#` 名称 14/600、topic 12 muted、成员头像组、搜索/置顶/更多 |

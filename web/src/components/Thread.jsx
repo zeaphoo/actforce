@@ -1013,7 +1013,7 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
   return (
     <ComposerPrimitive.Root
       ref={inputRef}
-      className="mx-auto w-full max-w-[720px] rounded-lg border border-border bg-card transition-colors focus-within:border-primary focus-within:ring-1 focus-within:ring-primary"
+      className="mx-auto w-full max-w-[720px] rounded-lg border border-border bg-card transition-colors focus-within:border-primary"
     >
       {/* 附件预览区域 */}
       {attachments.length > 0 && (

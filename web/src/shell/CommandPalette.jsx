@@ -108,7 +108,7 @@ export function CommandPalette({ open, onOpenChange }) {
             }
           }}
           placeholder={t('nav.searchPlaceholder')}
-          className="h-9 border-0 bg-transparent px-0 text-sm focus:ring-0"
+          className="h-9 border-0 bg-transparent px-0 text-sm"
         />
       </div>
       <div className="mt-2 max-h-80 overflow-auto">
