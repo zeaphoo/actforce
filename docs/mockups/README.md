@@ -43,7 +43,7 @@ chromium --headless --disable-gpu --no-sandbox --hide-scrollbars \
 
 ## 设计要点（与规格一致）
 
-- 顶栏 44px，一级导航 Chat / Files；当前项 2px 珊瑚底边，发送/提交统一珊瑚。
+- 顶栏 40px，一级导航 Chat / Files；当前项 2px 珊瑚底边，发送/提交统一珊瑚。
 - 圆角只用 2/4/6/8；卡片、顶栏、侧栏、消息、表格**无阴影**。
 - 间距 4px 网格；列表行 32、控件 28/32、页面 padding 16/20。
 - 亮/暗两套 HSL token；A 方案单强调色：珊瑚负责导航/选中/发送；soft 底文字用 `--primary-text`。

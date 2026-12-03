@@ -168,7 +168,7 @@ export function TopBar() {
                     {Icon ? <Icon className="h-4 w-4" /> : null}
                     <span className="hidden sm:inline">{item.labelKey ? t(item.labelKey) : item.label}</span>
                     {isActive ? (
-                      <span className="absolute inset-x-2 -bottom-1.5 h-0.5 rounded bg-primary" />
+                      <span className="absolute inset-x-2 -bottom-1 h-0.5 rounded bg-primary" />
                     ) : null}
                   </>
                 )}

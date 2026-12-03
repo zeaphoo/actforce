@@ -42,7 +42,7 @@
   --sp-1:2px; --sp-2:4px; --sp-3:8px; --sp-4:12px;
   --sp-5:16px; --sp-6:20px; --sp-7:24px; --sp-8:32px;
 
-  --topbar-h:44px;
+  --topbar-h:40px;
   --header-h:44px;
   --sidebar-w:280px;
   --artifact-w:380px;
@@ -112,7 +112,7 @@ kbd{font:11px/1 var(--font-mono);color:hsl(var(--fg-muted));background:hsl(var(-
 .nav-tab:hover{background:hsl(var(--surface-2));color:hsl(var(--fg))}
 .nav-tab.active{color:hsl(var(--fg));font-weight:600}
 .nav-tab.active::after{
-  content:"";position:absolute;left:10px;right:10px;bottom:-6px;height:2px;
+  content:"";position:absolute;left:10px;right:10px;bottom:-4px;height:2px;
   background:hsl(var(--primary));border-radius:1px;
 }
 .nav-tab .ico{width:15px;height:15px}
@@ -392,7 +392,7 @@ tbody td:last-child{text-align:right;color:hsl(var(--fg-subtle));font-size:12px}
 
 /* ---------- mobile drawer ---------- */
 .menu-btn{display:none;margin-right:2px}
-.scrim{position:fixed;inset:44px 0 0;background:hsl(222 20% 8% / .32);z-index:20}
+.scrim{position:fixed;inset:40px 0 0;background:hsl(222 20% 8% / .32);z-index:20}
 .scrim[hidden]{display:none}
 
 /* ---------- responsive ---------- */
@@ -410,7 +410,7 @@ tbody td:last-child{text-align:right;color:hsl(var(--fg-subtle));font-size:12px}
   .page[data-page="chat"]{grid-template-columns:minmax(0,1fr)}
   .menu-btn{display:inline-grid}
   .sidebar{
-    display:flex;position:fixed;left:0;top:44px;bottom:0;width:280px;z-index:30;
+    display:flex;position:fixed;left:0;top:40px;bottom:0;width:280px;z-index:30;
     transform:translateX(-100%);transition:transform 160ms ease-out;
   }
   .sidebar.open{transform:none}

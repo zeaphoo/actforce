@@ -91,7 +91,7 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────┐
-│ ◈ 元力场    Chat    Files                         ⌘K   EN ▾   ☾   ?   (A) ▾  │ 44px
+│ ◈ 元力场    Chat    Files                         ⌘K   EN ▾   ☾   ?   (A) ▾  │ 40px
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -140,9 +140,7 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────┐
-│ Files                                                      [Search] [Upload]  │ 44px
-├───────────────────────────────────────────────────────────────────────────────┤
-│ Home / projects / Q4                                       [⟳] [New folder]   │ 32px
+│ Home / projects / Q4                    [Search] [⟳] [New folder] [Upload]   │ 44px
 ├──────────────┬────────────────────────────────────────────┬───────────────────┤
 │ FOLDERS      │ Name            Size     Modified    Type  │ report.aupage     │
 │ ▾ Home       │ 📁 assets       —        2d ago      Folder│ 84 KB · AuPage    │
@@ -155,7 +153,7 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 
 - 左侧**树形目录导航 220px**（`FOLDERS`，懒加载子目录、可折叠、当前路径高亮），点击目录同步 URL；<900 隐藏。
 - 文件页用单行工具栏（44）：左侧面包屑，右侧搜索/刷新/新建/上传，**不加卡片包裹**。
-- 表格：表头 30、行 32、`border-bottom` 1px、hover `--surface-2`、选中 `--surface-2` + 左侧 2px primary。
+- 表格：表头 30、行 32、`border-bottom` 1px、hover `--surface-2`、选中 `--primary-soft`。
 - 右侧预览 360px（`?preview=` 同步）；预览内容走统一 `PreviewRegistry`（图片/PDF/Office/CSV/音频/文本/AuPage）。
 - 上传：按钮下拉（文件 / 文件夹）+ 拖拽整页高亮；进度在右下角统一"上传中心"里，不用每个文件一个弹窗。
 
@@ -546,7 +544,7 @@ type ChatEvent =
 
 | 断点 | 布局 |
 |---|---|
-| `<640` | 单栏；顶栏 44（图标导航 + 汉堡）；会话抽屉；线程/预览整页 |
+| `<640` | 单栏；顶栏 40（图标导航 + 汉堡）；会话抽屉；线程/预览整页 |
 | `640–899` | 单栏 + 会话抽屉；设置左栏折叠成顶部 Select |
 | `900–1199` | 聊天：侧栏 240 + 主区；无产物面板（抽屉）；文件：表格 + 预览抽屉 |
 | `1200–1439` | 聊天：侧栏 260 + 主区 + 产物面板 340（可关）；文件：表格 + 预览 340 |
