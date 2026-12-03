@@ -99,6 +99,9 @@ pub fn run_with_factory(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     
     // 否则启动服务器
     let result = rt.block_on(async { start_server(factory).await });
+    if let Err(error) = &result {
+        eprintln!("ActForce failed to start: {error:#}");
+    }
     
     // Graceful shutdown has completed ("Server shutdown complete"). Dropping
     // the tokio runtime here waits on internal pool shutdown which, depending
@@ -372,6 +375,21 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     
     let handle = axum_server::Handle::new();
     let shutdown_handle = handle.clone();
+
+    // Log only after the listener is actually bound. axum-server binds inside
+    // `serve()`, so logging before that would claim success even when the port
+    // is already occupied.
+    let listening_handle = handle.clone();
+    let listening_tls = has_tls;
+    tokio::spawn(async move {
+        if let Some(local_addr) = listening_handle.listening().await {
+            if listening_tls {
+                info!("Server with HTTP/2 (TLS) listening on https://{}", local_addr);
+            } else {
+                info!("Server listening on http://{} (HTTP/1.1, set ACTFORCE_SSL_CERTFILE/ACTFORCE_SSL_KEYFILE for HTTP/2)", local_addr);
+            }
+        }
+    });
     
     // Spawn shutdown handler
     tokio::spawn(async move {
@@ -382,7 +400,6 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     
     if has_tls {
         let (cert_path, key_path) = (ssl_certfile.unwrap(), ssl_keyfile.unwrap());
-        info!("Server with HTTP/2 (TLS) listening on https://{}", addr);
         let tls_config = RustlsConfig::from_pem_file(cert_path, key_path)
             .await
             .map_err(|e| anyhow::anyhow!("Failed to load TLS config: {}", e))?;
@@ -392,7 +409,6 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .serve(app.into_make_service_with_connect_info::<SocketAddr>())
             .await?;
     } else {
-        info!("Server listening on http://{} (HTTP/1.1, set ACTFORCE_SSL_CERTFILE/ACTFORCE_SSL_KEYFILE for HTTP/2)", addr);
         axum_server::bind(addr)
             .handle(handle)
             // ConnectInfo is required by the request logger to print the real
