@@ -440,7 +440,7 @@ actforce/
 
 - 页面/组件**禁用**调色板类名（`bg-amber-500`）与任意值；只允许语义 token（`bg-warning`）。
 - 密度用 `--density` 驱动（compact/comfortable），替代到处写 `h-8/h-9`。
-- 主题：先用 1 套品牌橙 + 暗色；4 套主题是 mega 的产品需求，actforce 不照搬。
+- 主题：先用 1 套 A 珊瑚单强调色 + 暗色；4 套主题是 mega 的产品需求，actforce 不照搬。
 - 暗色入口放进用户菜单，持久化键统一为 `theme` + `mode`，由 `useTheme` 单一出口写 `documentElement`。
 - 反例参考：web-mega 的 `useTheme`/`SysAdminLayout`/`WorkspaceLayout` 三处写主题必须避免。
 
@@ -499,7 +499,7 @@ Store 拆分：
 
 ### 8.8 主题 / i18n / 响应式 / 质量基线
 
-**主题**：单品牌橙 + 暗色；token 唯一写入点；`index.css` 只保留 tokens 与 reset；删除 sidebar/chart 未用变量的误导。
+**主题**：A 珊瑚单强调色 + 暗色；token 唯一写入点；`index.css` 只保留 tokens 与 reset；删除 sidebar/chart 未用变量的误导。
 
 **i18n**：建议先 `zh-CN` 单语（把文案抽到 `t()`），英文按需增量；强制 key 校验（脚本扫描 `t('...')` 与 locale 文件，CI 失败）。不要复制 web-mega 的 227 key 半成品。
 

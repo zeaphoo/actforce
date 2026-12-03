@@ -1050,7 +1050,7 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
           placeholder={t('chat.composer.placeholder')}
         />
         <ComposerPrimitive.Send
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-action text-action-foreground transition-colors hover:bg-action/90 disabled:cursor-not-allowed disabled:opacity-50"
           title={t('chat.composer.send')}
         >
           <ArrowUp className="h-4 w-4" />

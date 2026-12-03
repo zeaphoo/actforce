@@ -15,7 +15,7 @@ function RunningDot({ threadId }) {
   const { t } = useI18n()
   const isRunning = useThreadIsRunning(threadId)
   if (!isRunning) return null
-  return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title={t('chat.running')} />
+  return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-action" title={t('chat.running')} />
 }
 
 export function useThreads(identityId) {
@@ -236,7 +236,7 @@ export function ThreadSidebar({
                   className={cn(
                     'group flex h-8 w-full items-center gap-1.5 rounded-sm px-2 text-left text-[13px] transition-colors',
                     active
-                      ? 'bg-surface-2 font-medium text-foreground'
+                      ? 'bg-primary-soft font-medium text-foreground'
                       : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
                   )}
                 >

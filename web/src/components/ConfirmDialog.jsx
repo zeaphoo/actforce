@@ -40,8 +40,8 @@ export function ConfirmDialog({
       button: 'bg-warning text-warning-foreground hover:bg-warning/90',
     },
     info: {
-      icon: 'bg-primary/10 text-primary',
-      button: 'bg-primary text-primary-foreground hover:bg-primary/90',
+      icon: 'bg-action/10 text-action',
+      button: 'bg-action text-action-foreground hover:bg-action/90',
     },
   }
 

@@ -114,7 +114,7 @@ export default function ChatPage() {
               <span
                 className={cn(
                   'h-1.5 w-1.5 rounded-full',
-                  isRunning ? 'bg-primary' : 'bg-success',
+                  isRunning ? 'bg-action' : 'bg-success',
                 )}
               />
               {isRunning ? t('chat.running') : t('chat.ready')}

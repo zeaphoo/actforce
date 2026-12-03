@@ -33,10 +33,10 @@ function joinPath(parent, name) {
 }
 
 function ExtIcon({ entry }) {
-  if (entry.is_dir) return <Folder className="h-4 w-4 text-warning" />
+  if (entry.is_dir) return <Folder className="h-4 w-4 text-primary" />
   const ext = String(entry.name || '').split('.').pop()?.toLowerCase()
   if (ext === 'aupage' || String(entry.name).toLowerCase().endsWith('.aupage.json')) {
-    return <FileIcon className="h-4 w-4 text-primary-text" />
+    return <FileIcon className="h-4 w-4 text-action-text" />
   }
   return <FileIcon className="h-4 w-4 text-muted-foreground" />
 }
@@ -398,7 +398,7 @@ export default function FilesPage() {
                       onClick={() => (entry.is_dir ? navigateTo(entryPath) : openPreview(entry))}
                       className={cn(
                         'group cursor-default border-b border-border/70 hover:bg-surface-2',
-                        selected && 'bg-surface-2',
+                        selected && 'bg-primary-soft',
                       )}
                     >
                       <td className="h-8 px-2">

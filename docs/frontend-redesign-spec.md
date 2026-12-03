@@ -19,7 +19,7 @@
 | 7 | **聊天形态可扩展** | 统一 `Conversation` + `ChatKind` 注册表；首批 `ai`（直接对话）、`channel`（频道）、`thread`（频道内线程）；未来可加 room/run/broadcast 等 |
 | 8 | **桌面端打开 webview** | 不要求把前端拆成可嵌入桌面壳的包；`chat-core` 不单独立包，作为 `web/src/features/chat` 内部模块；`actforce-web` 仍作为 super 的依赖包导出 |
 | 9 | **保留社区版兼容面** | `index.js` 导出、`extensions` 形状、`index.css`、tailwind 可扫描、Chrome 84+（已确认） |
-| 10 | **暂不更换 Logo** | 继续使用 `web/public/actforce-logo.svg`（`UI_LOGO_URL` 可覆盖）；品牌图形未来单独设计，不在本次改版范围 |
+| 10 | **采用 A 珊瑚同色** | 整站单一强调色珊瑚 `#BE5237`：导航、选中、焦点、发送、关键行动统一使用；Logo 固定为 A0 品牌资产（珊瑚外圈 `#BE5237`、暖琥珀内瓣/中心 `#AE6E13`），亮/暗主题共用同一文件；主题只改界面表面，不改 Logo，`UI_LOGO_URL` 仍可覆盖 |
 
 ---
 
@@ -242,29 +242,34 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 
 | Token | Light | Dark | 说明 |
 |---|---|---|---|
-| `--bg` | `0 0% 100%` | `222 14% 9%` | 页面底 |
-| `--surface-1` | `220 16% 98%` | `222 13% 11.5%` | 侧栏、表头、工具栏 |
-| `--surface-2` | `220 14% 95.5%` | `222 12% 15%` | hover / 选中 / 输入底 |
-| `--card` | `0 0% 100%` | `222 13% 12%` | 卡片/容器 |
-| `--fg` | `222 16% 15%` | `210 20% 92%` | 主文本 |
-| `--fg-muted` | `220 9% 40%` | `215 12% 66%` | 次要文本 |
-| `--fg-subtle` | `220 8% 52%` | `216 10% 54%` | 占位/禁用 |
-| `--border` | `220 13% 89%` | `220 10% 20%` | 默认边框 |
-| `--border-strong` | `220 11% 80%` | `220 9% 27%` | 输入/表头分隔 |
-| `--primary` | `15 68% 43%` | `15 68% 47%` | 品牌橙（按钮底；白字 ≥4.5:1） |
-| `--primary-fg` | `0 0% 100%` | `0 0% 100%` | 主按钮文字 |
-| `--primary-text` | `15 68% 40%` | `15 72% 62%` | 链接、图标、soft 底上的文字 |
-| `--primary-soft` | `15 80% 96%` | `15 45% 17%` | 选中底/标签底 |
-| `--destructive` | `0 66% 48%` | `0 70% 60%` | 危险 |
+| `--bg` | `30 100% 99.2%` | `17.1 17.9% 7.6%` | 页面底（暖白） |
+| `--surface-1` | `30 37.5% 96.9%` | `24 17.9% 11%` | 侧栏、表头、工具栏 |
+| `--surface-2` | `25 33.3% 92.9%` | `23.1 18.3% 13.9%` | hover / 输入底 |
+| `--card` | `0 0% 100%` | `22.5 16% 9.8%` | 卡片/容器 |
+| `--fg` | `21.8 18% 12%` | `25.7 31.8% 91.4%` | 主文本 |
+| `--fg-muted` | `21 9.9% 39.6%` | `21.8 12.9% 66.7%` | 次要文本 |
+| `--fg-subtle` | `22 8% 52%` | `22 8% 58%` | 占位/禁用 |
+| `--border` | `24.7 27% 87.6%` | `22.5 16.7% 18.8%` | 默认边框 |
+| `--border-strong` | `24 20% 78%` | `22 15% 28%` | 输入/表头分隔 |
+| `--primary` | `12 55.1% 48%` | `12 55.1% 48%` | 珊瑚主色（按钮底；白字 ≥4.5:1） |
+| `--primary-foreground` | `0 0% 100%` | `0 0% 100%` | primary 实底上的文字 |
+| `--primary-text` | `11.3 57% 42%` | `16.3 65.6% 64.7%` | 链接、图标、soft 底上的文字 |
+| `--primary-soft` | `15.7 74.2% 93.9%` | `13.1 38.1% 16.5%` | 选中底/标签底 |
+| `--action` | 同 primary | 同 primary | 别名；A 方案不再区分「场/力」双色 |
+| `--action-foreground` | `0 0% 100%` | `0 0% 100%` | 主行动文字 |
+| `--action-text` | 同 primary-text | 同 primary-text | 主行动链接/图标 |
+| `--action-soft` | 同 primary-soft | 同 primary-soft | 主行动浅底 |
+| `--destructive` | `3.2 71.3% 41%` | `4.9 83% 65.5%` | 危险（刻意比珊瑚更红） |
 | `--success` | `152 55% 34%` | `152 50% 48%` | 成功 |
-| `--warning` | `35 85% 38%` | `38 85% 58%` | 警告 |
-| `--info` | `205 70% 40%` | `205 75% 62%` | 信息 |
-| `--ring` | 同 primary | 同 primary | 焦点环 |
+| `--warning` | `35 85% 34%` | `35 85% 58%` | 警告（金色，和珊瑚拉开） |
+| `--info` | `200 75% 34%` | `200 75% 62%` | 信息（蓝，避免和品牌暖色混淆） |
+| `--ring` | `12 55.1% 48%` | `16.3 65.6% 64.7%` | 焦点环 |
 
 - 语义色只用于状态与提示，不用于大面积装饰。
-- 图表色：`--chart-1..5` 由橙、青、绿、紫、灰蓝组成；亮暗各一套，ECharts 通过读取 CSS 变量切换。
+- 图表色：`--chart-1..5` 由珊瑚、金、绿、青、暖灰组成；亮暗各一套，ECharts 通过读取 CSS 变量切换。
 - 链接色 = `--primary-text`，hover 加下划线；不使用蓝色默认链接。
-- 按钮底用 `--primary` + `--primary-fg`；soft 底上的文字/图标用 `--primary-text`，避免对比度不足。
+- A 方案是单强调色：`--primary` / `--action` 都指向珊瑚 `#BE5237`，导航、选中、发送、提交、确认统一使用。
+- soft 底上的文字/图标用 `--primary-text`；危险色刻意偏红，避免和品牌珊瑚混淆。
 
 ### 4.5 字体与排版
 
@@ -324,12 +329,12 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 |---|---|
 | `PageHeader` | 44px；标题 14/600 + 可选 meta；右侧动作 28；sticky；滚动时加下边框（无阴影） |
 | `Toolbar` | 32px；左侧面包屑/筛选，右侧动作；`--surface-1` 可选 |
-| `ListRow` | 32px；左图标 14、主文 13、右侧 meta 11/12；hover `--surface-2`；选中加 2px 左边条 |
+| `ListRow` | 32px；左图标 14、主文 13、右侧 meta 11/12；hover `--surface-2`；选中 `--primary-soft`（暗色下仍保持可读） |
 | `SectionLabel` | 11/600 大写，字距 .06em，`--fg-muted`，上间距 12 |
 | `MessageItem` | 用户：右对齐、气泡 `--surface-2` + 1px border、radius 6、max 560、padding 8/10；AI：左对齐无气泡、正文 14/1.65、头像/AI 标 24；hover 显示动作（24 图标，ghost） |
 | `MessageGroup`（频道） | 连续同人 5 分钟内合并；首条显示头像/名字/时间；后续缩进对齐 |
 | `StepList` | 可折叠；行 24；图标 14；文字 12；默认折叠为"3 steps · 12s" |
-| `Composer` | 容器 radius 6 + border；内部 textarea 14/1.5、padding 8/10；底部工具栏 28；发送 28 primary；附件 chip 24（radius 4）；`⌘/Ctrl+Enter` 发送 |
+| `Composer` | 容器 radius 6 + border；内部 textarea 14/1.5、padding 8/10；底部工具栏 28；发送 28 action；附件 chip 24（radius 4）；`⌘/Ctrl+Enter` 发送 |
 | `AttachmentChip` | h24；图标 14；名字 12 单行省略；关闭 14；上传中显示 1px 进度条 |
 | `ArtifactCard` | 消息内：图标 20 + 标题 13 + 类型/大小 11 + "Open" 28；无卡片阴影 |
 | `ChannelHeader` | 高 44：`#` 名称 14/600、topic 12 muted、成员头像组、搜索/置顶/更多 |
@@ -650,7 +655,7 @@ type Extensions = {
 | 2 | **频道后端何时可用？** actforce 的 `teamchat` crate 存在但未挂载；`/api/chat/ws` 只支持 AI 会话 | **已确认：channel 先 mock**；v1 只发布 AI，channel/thread 的 UI 与传输随后端就绪再开放 |
 | 3 | **频道模型**：是否 human+agent 混合、线程是否只有一层、是否要 @/已读/表情 | 建议 v1：单层线程、@、在线状态、未读；表情/引用/附件第二阶段 |
 | 4 | **默认语言**：中文用户默认 zh、其他 en？还是全默认 en | 建议浏览器检测（zh→zh-CN，其它→en），登录后以用户设置为准 |
-| 5 | **品牌橙是否可加深**（当前 `15 72.6% 54.1%` 白字不达 AA） | 建议主按钮底：浅 `15 68% 43%` / 深 `15 68% 47%`；链接/图标另用 `--primary-text`（浅 `15 68% 40%` / 深 `15 72% 62%`） |
+| 5 | ~~品牌色是否继续用橙？~~ **已确认：采用 A 珊瑚同色** | 主色/行动色统一 `12 55.1% 48%`（`#BE5237`）；`--action` 保留为语义别名，不再使用 D 的靛蓝 + 琥珀双色 |
 | 6 | **产物/报告是否现在占一级导航？** | v1 不占；先作为聊天产物 + `/artifacts/:id` 隐藏路由；报告列表就绪后再加 NavItem |
 
 ---
@@ -728,7 +733,7 @@ type Extensions = {
 - 统一 `ui/input`、`ui/modal`、`ConfirmDialog`、`Toast`；删除旧 `AdminDialog/FileManagerPage/FileBrowserDialog/FilePreviewList/LoginDialog/ProfileSettingsDialog/UserMenu/AgentSelector/RichTextEditor`。
 - 路由级 `ErrorBoundary`（单页崩溃不再白屏）。
 - `@actforce/file-manager` 的预览组件修正鉴权（`actforce-token`）。
-- Logo 保持 `web/public/actforce-logo.svg` 原图（顶栏/登录页均回退到它），不做品牌替换。
+- Logo 采用 A0 配色并固定为品牌资产：`web/public/actforce-logo.svg` 在亮/暗主题共用，不随主题改色；整站 UI 使用 A 珊瑚单强调色。若未来内容区支持独立主题，Logo 仍属应用壳层，不参与内容主题。`UI_LOGO_URL` 可覆盖。
 
 待办：
 

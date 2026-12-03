@@ -37,7 +37,7 @@ export default function SettingsLayout() {
     cn(
       'flex h-8 items-center gap-2 rounded-md border-l-2 border-transparent px-2 text-[13px] transition-colors',
       isActive
-        ? 'border-primary bg-surface-2 font-medium text-foreground'
+        ? 'border-primary bg-primary-soft font-medium text-foreground'
         : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
     )
 
@@ -87,7 +87,7 @@ export default function SettingsLayout() {
               className={({ isActive }) =>
                 cn(
                   'shrink-0 rounded-md px-2 py-1 text-xs',
-                  isActive ? 'bg-surface-2 font-medium text-foreground' : 'text-muted-foreground',
+                  isActive ? 'bg-primary-soft font-medium text-foreground' : 'text-muted-foreground',
                 )
               }
             >

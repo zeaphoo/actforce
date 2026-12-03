@@ -11,24 +11,28 @@
    Tokens follow docs/frontend-redesign-spec.md
    ============================================================ */
 :root{
-  --bg:0 0% 100%;
-  --surface-1:220 16% 98%;
-  --surface-2:220 14% 95.5%;
+  --bg:30 100% 99.2%;
+  --surface-1:30 37.5% 96.9%;
+  --surface-2:25 33.3% 92.9%;
   --card:0 0% 100%;
-  --fg:222 16% 15%;
-  --fg-muted:220 9% 40%;
-  --fg-subtle:220 8% 52%;
-  --border:220 13% 89%;
-  --border-strong:220 11% 80%;
-  --primary:15 68% 43%;
+  --fg:21.8 18% 12%;
+  --fg-muted:21 9.9% 39.6%;
+  --fg-subtle:22 8% 52%;
+  --border:24.7 27% 87.6%;
+  --border-strong:24 20% 78%;
+  --primary:12 55.1% 48%;
   --primary-fg:0 0% 100%;
-  --primary-text:15 68% 40%;
-  --primary-soft:15 80% 96%;
-  --destructive:0 66% 48%;
+  --primary-text:11.3 57% 42%;
+  --primary-soft:15.7 74.2% 93.9%;
+  --action:12 55.1% 48%;
+  --action-fg:0 0% 100%;
+  --action-text:11.3 57% 42%;
+  --action-soft:15.7 74.2% 93.9%;
+  --destructive:3.2 71.3% 41%;
   --success:152 55% 34%;
-  --warning:35 85% 38%;
-  --info:205 70% 40%;
-  --ring:15 68% 43%;
+  --warning:35 85% 34%;
+  --info:200 75% 34%;
+  --ring:12 55.1% 48%;
 
   --radius-xs:2px;
   --radius-sm:4px;
@@ -47,24 +51,28 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 html.dark{
-  --bg:222 14% 9%;
-  --surface-1:222 13% 11.5%;
-  --surface-2:222 12% 15%;
-  --card:222 13% 12%;
-  --fg:210 20% 92%;
-  --fg-muted:215 12% 66%;
-  --fg-subtle:216 10% 54%;
-  --border:220 10% 20%;
-  --border-strong:220 9% 27%;
-  --primary:15 68% 47%;
+  --bg:17.1 17.9% 7.6%;
+  --surface-1:24 17.9% 11%;
+  --surface-2:23.1 18.3% 13.9%;
+  --card:22.5 16% 9.8%;
+  --fg:25.7 31.8% 91.4%;
+  --fg-muted:21.8 12.9% 66.7%;
+  --fg-subtle:22 8% 58%;
+  --border:22.5 16.7% 18.8%;
+  --border-strong:22 15% 28%;
+  --primary:12 55.1% 48%;
   --primary-fg:0 0% 100%;
-  --primary-text:15 72% 62%;
-  --primary-soft:15 45% 17%;
-  --destructive:0 70% 60%;
+  --primary-text:16.3 65.6% 64.7%;
+  --primary-soft:13.1 38.1% 16.5%;
+  --action:12 55.1% 48%;
+  --action-fg:0 0% 100%;
+  --action-text:16.3 65.6% 64.7%;
+  --action-soft:13.1 38.1% 16.5%;
+  --destructive:4.9 83% 65.5%;
   --success:152 50% 48%;
-  --warning:38 85% 58%;
-  --info:205 75% 62%;
-  --ring:15 70% 52%;
+  --warning:35 85% 58%;
+  --info:200 75% 62%;
+  --ring:16.3 65.6% 64.7%;
 }
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -118,8 +126,8 @@ kbd{font:11px/1 var(--font-mono);color:hsl(var(--fg-muted));background:hsl(var(-
 }
 .btn.sm{height:28px;padding:0 8px;font-size:12px}
 .btn.xs{height:24px;padding:0 6px;font-size:11px;border-radius:var(--radius-xs)}
-.btn-primary{background:hsl(var(--primary));color:hsl(var(--primary-fg))}
-.btn-primary:hover{background:hsl(var(--primary)/.9)}
+.btn-primary{background:hsl(var(--action));color:hsl(var(--action-fg))}
+.btn-primary:hover{background:hsl(var(--action)/.9)}
 .btn-secondary{background:hsl(var(--card));border:1px solid hsl(var(--border));color:hsl(var(--fg))}
 .btn-secondary:hover{background:hsl(var(--surface-2))}
 .btn-ghost{color:hsl(var(--fg-muted))}
@@ -181,14 +189,14 @@ kbd{font:11px/1 var(--font-mono);color:hsl(var(--fg-muted));background:hsl(var(-
   color:hsl(var(--fg-muted));font-size:13px;
 }
 .conv:hover{background:hsl(var(--surface-2));color:hsl(var(--fg))}
-.conv.active{background:hsl(var(--surface-2));color:hsl(var(--fg));font-weight:500}
+.conv.active{background:hsl(var(--primary-soft));color:hsl(var(--fg));font-weight:500}
 .conv .ico{width:14px;height:14px;flex:none;color:hsl(var(--fg-subtle))}
 .conv .txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .conv .badge{
   height:18px;min-width:18px;padding:0 5px;border-radius:3px;display:grid;place-items:center;
   background:hsl(var(--primary-soft));color:hsl(var(--primary-text));font-size:11px;font-weight:600;
 }
-.conv .run{width:6px;height:6px;border-radius:999px;background:hsl(var(--primary));flex:none}
+.conv .run{width:6px;height:6px;border-radius:999px;background:hsl(var(--action));flex:none}
 .side-foot{
   border-top:1px solid hsl(var(--border));padding:8px 10px;display:flex;align-items:center;gap:8px;
 }
@@ -274,9 +282,9 @@ kbd{font:11px/1 var(--font-mono);color:hsl(var(--fg-muted));background:hsl(var(-
 .hint{font-size:11px;color:hsl(var(--fg-subtle))}
 .send{
   width:28px;height:28px;border-radius:var(--radius-sm);display:grid;place-items:center;
-  background:hsl(var(--primary));color:hsl(var(--primary-fg));
+  background:hsl(var(--action));color:hsl(var(--action-fg));
 }
-.send:hover{background:hsl(var(--primary)/.9)}
+.send:hover{background:hsl(var(--action)/.9)}
 .disclaimer{max-width:720px;margin:6px auto 0;text-align:center;font-size:11px;color:hsl(var(--fg-subtle))}
 
 /* ---------- chat: artifact pane ---------- */
@@ -354,8 +362,8 @@ thead th{
 thead th:last-child{text-align:right}
 tbody td{height:32px;padding:0 8px;border-bottom:1px solid hsl(var(--border));color:hsl(var(--fg))}
 tbody tr:hover td{background:hsl(var(--surface-2))}
-tbody tr.selected td{background:hsl(var(--surface-2))}
-tbody tr.selected td:first-child{box-shadow:inset 2px 0 0 hsl(var(--primary))}
+tbody tr.selected td{background:hsl(var(--primary-soft))}
+
 tbody td:last-child{text-align:right;color:hsl(var(--fg-subtle));font-size:12px}
 .cell-name{display:flex;align-items:center;gap:8px;min-width:0}
 .cell-name .fi{

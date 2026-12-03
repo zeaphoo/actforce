@@ -189,7 +189,7 @@ export function SystemSettings({ onError, onSuccess }) {
       <div className="flex justify-end pt-4 border-t border-border">
         <button
           onClick={handleSaveSettings}
-          className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-md hover:bg-primary/90 flex items-center gap-2"
+          className="px-4 py-2 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90 flex items-center gap-2"
           disabled={isSavingSettings}
         >
           {isSavingSettings ? (

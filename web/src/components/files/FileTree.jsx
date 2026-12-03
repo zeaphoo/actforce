@@ -116,7 +116,7 @@ export function FileTree({ currentPath = '/', onNavigate }) {
               className={cn(
                 'group flex h-7 items-center gap-1 rounded-sm pr-2 text-[13px]',
                 selected && path === currentPath
-                  ? 'bg-surface-2 font-medium text-foreground'
+                  ? 'bg-primary-soft font-medium text-foreground'
                   : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
               )}
               style={{ paddingLeft: 4 + depth * 12 }}
@@ -146,9 +146,9 @@ export function FileTree({ currentPath = '/', onNavigate }) {
                 title={isRoot ? t('files.home') : path}
               >
                 {expandedNow && dirs && dirs.length > 0 ? (
-                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-warning" />
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
                 ) : (
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-warning" />
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-primary" />
                 )}
                 <span className="truncate">{isRoot ? t('files.home') : path.split('/').pop()}</span>
               </button>

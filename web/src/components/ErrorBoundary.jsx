@@ -30,7 +30,7 @@ export class ErrorBoundary extends Component {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+            className="inline-flex h-8 items-center rounded-md bg-action px-3 text-xs font-medium text-action-foreground hover:bg-action/90"
           >
             {translate('app.reload')}
           </button>

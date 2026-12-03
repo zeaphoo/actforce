@@ -71,7 +71,7 @@ function ResetPasswordDialog({ isOpen, userName, onClose, onConfirm }) {
         </div>
         <div className="flex justify-end gap-2 mt-4">
           <button onClick={handleClose} className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground rounded-md">{lt('取消')}</button>
-          <button onClick={handleSubmit} className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-md hover:bg-primary/90">{lt('确认重置')}</button>
+          <button onClick={handleSubmit} className="px-4 py-2 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90">{lt('确认重置')}</button>
         </div>
       </div>
     </div>
@@ -161,7 +161,7 @@ function AddUserDialog({ isOpen, onClose, onConfirm }) {
         </div>
         <div className="flex justify-end gap-2 mt-4">
           <button onClick={handleClose} className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground rounded-md">{lt('取消')}</button>
-          <button onClick={handleSubmit} className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-md hover:bg-primary/90">{lt('创建')}</button>
+          <button onClick={handleSubmit} className="px-4 py-2 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90">{lt('创建')}</button>
         </div>
       </div>
     </div>
@@ -306,7 +306,7 @@ export function UserManagement({ onError, onSuccess }) {
         <h3 className="text-sm font-medium text-foreground">{lt('用户列表')} ({users.length})</h3>
         <button
           onClick={() => setIsAddUserOpen(true)}
-          className="flex items-center gap-1 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-md hover:bg-primary/90"
+          className="flex items-center gap-1 px-3 py-1.5 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90"
         >
           <Plus className="h-4 w-4" />{lt('添加用户')}</button>
       </div>

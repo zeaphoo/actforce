@@ -32,6 +32,7 @@ function applyTheme(mode) {
 
 export function ThemeProvider({ children }) {
   const [mode, setModeState] = useState(readStoredMode)
+  const [systemDark, setSystemDark] = useState(systemPrefersDark)
 
   useEffect(() => {
     applyTheme(mode)
@@ -45,7 +46,10 @@ export function ThemeProvider({ children }) {
     } catch {
       return undefined
     }
-    const onChange = () => applyTheme('system')
+    const onChange = () => {
+      setSystemDark(systemPrefersDark())
+      applyTheme('system')
+    }
     // Chrome 84: MediaQueryList.addEventListener is not available
     if (typeof media.addEventListener === 'function') {
       media.addEventListener('change', onChange)
@@ -65,9 +69,9 @@ export function ThemeProvider({ children }) {
         // ignore
       }
     }
-    const resolved = mode === 'system' ? (systemPrefersDark() ? 'dark' : 'light') : mode
+    const resolved = mode === 'system' ? (systemDark ? 'dark' : 'light') : mode
     return { mode, resolved, setMode, modes: MODES }
-  }, [mode])
+  }, [mode, systemDark])
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
 }

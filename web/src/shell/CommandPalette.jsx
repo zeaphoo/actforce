@@ -124,7 +124,7 @@ export function CommandPalette({ open, onOpenChange }) {
                 onMouseEnter={() => setActive(index)}
                 onClick={() => run(action)}
                 className={`flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[13px] ${
-                  index === active ? 'bg-surface-2 text-foreground' : 'text-foreground/80 hover:bg-surface-2'
+                  index === active ? 'bg-primary-soft text-foreground' : 'text-foreground/80 hover:bg-surface-2'
                 }`}
               >
                 <Icon className="h-4 w-4 text-muted-foreground" />

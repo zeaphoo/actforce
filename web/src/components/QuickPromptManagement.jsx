@@ -227,7 +227,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
         <h3 className="text-sm font-medium text-foreground">{lt('快捷提示列表')} ({prompts.length})</h3>
         <button
           onClick={() => { resetForm(); setShowAddForm(!showAddForm); setEditingId(null) }}
-          className="flex items-center gap-1 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-md hover:bg-primary/90"
+          className="flex items-center gap-1 px-3 py-1.5 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90"
         >
           <Plus className="h-4 w-4" />{lt('添加提示')}</button>
       </div>
@@ -318,7 +318,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
             >{lt('取消')}</button>
             <button
               type="submit"
-              className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-md hover:bg-primary/90"
+              className="px-3 py-1.5 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90"
             >
               {editingId ? lt('更新') : lt('创建')}
             </button>

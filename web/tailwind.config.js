@@ -27,6 +27,12 @@ export default {
           text: 'hsl(var(--primary-text))',
           soft: 'hsl(var(--primary-soft))',
         },
+        action: {
+          DEFAULT: 'hsl(var(--action))',
+          foreground: 'hsl(var(--action-foreground))',
+          text: 'hsl(var(--action-text))',
+          soft: 'hsl(var(--action-soft))',
+        },
         secondary: {
           DEFAULT: 'hsl(var(--secondary))',
           foreground: 'hsl(var(--secondary-foreground))',
