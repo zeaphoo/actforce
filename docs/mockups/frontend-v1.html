@@ -47,7 +47,7 @@
   --sidebar-w:280px;
   --artifact-w:380px;
   --font-sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-               "Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+               "Noto Sans", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 html.dark{
@@ -81,8 +81,7 @@ body{
   background:hsl(var(--bg));
   color:hsl(var(--fg));
   font:13px/1.35 var(--font-sans);
-  -webkit-font-smoothing:antialiased;
-  text-rendering:optimizeLegibility;
+  text-rendering:auto;
 }
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
 input,textarea{font:inherit;color:inherit}

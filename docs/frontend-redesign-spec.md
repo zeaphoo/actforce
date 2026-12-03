@@ -273,11 +273,14 @@ registerNavItem(item)  // 内置两项 + extensions.navItems + 未来 feature �
 
 ```css
 --font-sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
-             Arial, "Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+             Arial, "Noto Sans", "PingFang SC", "Noto Sans CJK SC",
+             "Microsoft YaHei", sans-serif;
 --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 ```
 
 - **不自托管 Outfit/Merriweather/Fira Code**（当前 CSS 声明了但未加载）；避免额外字体请求与 Chrome 68 兼容风险。
+- **中文回退顺序**：`PingFang SC` → `Noto Sans CJK SC` → `Microsoft YaHei`。不要让 Linux 上只有 Light 字重的 Microsoft YaHei 抢到中文回退。
+- 不强制 `-webkit-font-smoothing: antialiased` / `text-rendering: optimizeLegibility`；使用浏览器默认抗锯齿，避免小字号中文变细、发虚。
 - 字号：11（标签/表格头）、12（meta/说明）、13（UI 默认）、14（正文/聊天）、16（页面标题）、20（空态标题）、24（登录品牌）。
 - 行高：UI 1.35；正文 1.6；聊天 1.65。
 - 字重：400 正文、500 控件、600 标题；不用 700+（除登录品牌）。
