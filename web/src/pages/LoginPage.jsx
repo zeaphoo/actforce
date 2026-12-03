@@ -18,7 +18,7 @@ export default function LoginPage() {
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [logoError, setLogoError] = useState(false)
-  const logoUrl = ui?.logo_url || '/actforce-logo.svg'
+  const logoUrl = ui?.logo_url || '/actforce-logo.svg?v=2'
 
   const from = location.state?.from || '/chat'
 

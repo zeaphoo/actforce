@@ -119,7 +119,7 @@ export function TopBar() {
   const navItems = useNavItems()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [logoError, setLogoError] = useState(false)
-  const logoUrl = ui?.logo_url || '/actforce-logo.svg'
+  const logoUrl = ui?.logo_url || '/actforce-logo.svg?v=2'
 
   useEffect(() => {
     const onKey = (event) => {
