@@ -1,17 +1,39 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/actforce-logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>元力场</title>
+    <meta name="color-scheme" content="light dark" />
+    <title>ActForce</title>
+    <script>
+      // Apply the saved theme before first paint (avoid a light flash in dark mode).
+      (function () {
+        try {
+          var mode = localStorage.getItem('actforce-theme') || 'system'
+          var dark =
+            mode === 'dark' ||
+            (mode === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches)
+          var root = document.documentElement
+          root.classList.toggle('dark', !!dark)
+          root.dataset.theme = mode
+          root.style.colorScheme = dark ? 'dark' : 'light'
+        } catch (e) {}
+        try {
+          var stored = localStorage.getItem('actforce-lang')
+          var nav = (navigator.language || '').toLowerCase()
+          var lang = stored === 'en' || stored === 'zh' ? stored : nav.indexOf('zh') === 0 ? 'zh' : 'en'
+          document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
+          document.documentElement.dataset.lang = lang
+        } catch (e) {}
+      })()
+      // Chrome 84 polyfills for APIs we may touch.
+      if (!Object.hasOwn) Object.hasOwn = function (o, p) { return Object.prototype.hasOwnProperty.call(o, p) }
+    </script>
   </head>
   <body>
-    <script>
-      // Inline polyfills — must run before any ESM module (old-browser support)
-      if (!Object.hasOwn) Object.hasOwn = function (o, p) { return Object.prototype.hasOwnProperty.call(o, p) }
-      if (typeof globalThis === 'undefined') (function () { window.globalThis = window })()
-    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

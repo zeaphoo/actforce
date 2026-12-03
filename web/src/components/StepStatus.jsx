@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useI18n } from '../lib/i18n'
 
 /**
  * StepStatus 组件 - 显示单个步骤状态
@@ -35,26 +36,26 @@ function StepStatus({ status }) {
   };
 
   const colors = {
-    progress: 'text-blue-600 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800',
-    info: 'text-gray-600 dark:text-gray-400 bg-gray-50/80 dark:bg-gray-900/40 border-gray-200 dark:border-gray-700',
-    success: 'text-green-600 dark:text-green-400 bg-green-50/80 dark:bg-green-950/40 border-green-200 dark:border-green-800',
-    warning: 'text-yellow-600 dark:text-yellow-400 bg-yellow-50/80 dark:bg-yellow-950/40 border-yellow-200 dark:border-yellow-800',
-    error: 'text-red-600 dark:text-red-400 bg-red-50/80 dark:bg-red-950/40 border-red-200 dark:border-red-800',
+    progress: 'text-primary-text bg-primary-soft border-primary/20',
+    info: 'text-muted-foreground bg-surface-1 border-border',
+    success: 'text-success bg-success/10 border-success/25',
+    warning: 'text-warning bg-warning/10 border-warning/25',
+    error: 'text-destructive bg-destructive/10 border-destructive/25',
   };
 
   const icon = icons[status.type] || icons.info;
   const colorClass = colors[status.type] || colors.info;
 
   return (
-    <div className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${colorClass} transition-all duration-300`}>
-      <span className="flex-shrink-0">{icon}</span>
-      <span className="text-sm flex-1">{status.content}</span>
+    <div className={`flex items-center gap-2 rounded-sm border px-2 py-1.5 ${colorClass}`}>
+      <span className="shrink-0 [&>svg]:h-3.5 [&>svg]:w-3.5">{icon}</span>
+      <span className="flex-1 text-[12px]">{status.content}</span>
       {status.progress !== undefined && status.progress !== null && (
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <div className="w-24 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-            <div className="h-full bg-current transition-all duration-300" style={{ width: `${status.progress}%` }} />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="h-1 w-20 overflow-hidden rounded-full bg-current/15">
+            <div className="h-full bg-current transition-all" style={{ width: `${status.progress}%` }} />
           </div>
-          <span className="text-xs font-medium min-w-[2.5rem] text-right">{status.progress}%</span>
+          <span className="min-w-[2rem] text-right text-[11px] font-medium tabular-nums">{status.progress}%</span>
         </div>
       )}
     </div>
@@ -65,6 +66,7 @@ function StepStatus({ status }) {
  * StepStatusContainer 组件 - 单槽位显示 + 历史按钮
  */
 export function StepStatusContainer({ statuses }) {
+  const { t } = useI18n();
   const [showAll, setShowAll] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const sessionStart = useRef(null);
@@ -93,18 +95,19 @@ export function StepStatusContainer({ statuses }) {
   const fmt = (s) => s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60}s`;
 
   return (
-    <div className="space-y-2 mb-4">
+    <div className="mb-2 space-y-1">
       {visibleEntries.map(([id, status]) => (
         <StepStatus key={id} status={{ ...status, id }} />
       ))}
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground">耗时{fmt(elapsed)}</span>
+      <div className="flex items-center gap-2 px-1 pt-0.5">
+        <span className="text-[11px] tabular-nums text-muted-foreground">{fmt(elapsed)}</span>
         {entries.length > 1 && (
           <button
+            type="button"
             onClick={() => setShowAll(!showAll)}
-            className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+            className="text-[11px] text-muted-foreground transition-colors hover:text-foreground"
           >
-            {showAll ? '收起' : `显示全部 (${entries.length})`}
+            {showAll ? t('chat.stepsHide') : t('chat.stepsShowAll', { count: entries.length })}
           </button>
         )}
       </div>

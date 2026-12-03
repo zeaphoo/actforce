@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
 import DataEditor, { GridCellKind } from '@glideapps/glide-data-grid'
+import { useI18n } from '../lib/i18n'
 import '@glideapps/glide-data-grid/dist/index.css'
+import { getAuthHeaders } from '../lib/auth'
 
 function ExcelPreview({ src, blob, arrayBuffer, filename = '', className = '' } = {}) {
+  const { t } = useI18n()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [workbook, setWorkbook] = useState(null)
@@ -39,14 +42,11 @@ function ExcelPreview({ src, blob, arrayBuffer, filename = '', className = '' } 
           ab = await blob.arrayBuffer()
         }
         if (!ab) {
-          const token = localStorage.getItem('token')
-          const headers = {}
-          if (token) headers.Authorization = `Bearer ${token}`
           const resp = await fetch(String(src), {
             credentials: 'include',
-            headers,
+            headers: getAuthHeaders(),
           })
-          if (!resp.ok) throw new Error(resp.statusText || '下载失败')
+          if (!resp.ok) throw new Error(resp.statusText || t('files.downloadFailed'))
           ab = await resp.arrayBuffer()
         }
         if (loadReqIdRef.current.v !== rid) return
@@ -59,7 +59,7 @@ function ExcelPreview({ src, blob, arrayBuffer, filename = '', className = '' } 
         setSheetName(first)
       } catch (e) {
         if (loadReqIdRef.current.v !== rid) return
-        setError(e?.message || String(e || '解析失败'))
+        setError(e?.message || String(e || t('files.parseFailed')))
         setWorkbook(null)
         setSheetName('')
       } finally {
@@ -163,7 +163,7 @@ function ExcelPreview({ src, blob, arrayBuffer, filename = '', className = '' } 
   }, [filename, src])
 
   if (!src && !blob && !arrayBuffer) {
-    return <div className={`text-sm text-muted-foreground ${className}`}>暂无预览内容</div>
+    return <div className={`text-sm text-muted-foreground ${className}`}>{t('files.noContent')}</div>
   }
 
   if (loading) {
@@ -179,7 +179,7 @@ function ExcelPreview({ src, blob, arrayBuffer, filename = '', className = '' } 
   }
 
   if (!workbook || !sheetName) {
-    return <div className={`text-sm text-muted-foreground ${className}`}>暂无可预览的工作表</div>
+    return <div className={`text-sm text-muted-foreground ${className}`}>{t('files.noSheets')}</div>
   }
 
   return (
@@ -206,7 +206,7 @@ function ExcelPreview({ src, blob, arrayBuffer, filename = '', className = '' } 
           </select>
 
           <label className="label cursor-pointer gap-2">
-            <span className="label-text text-xs">首行表头</span>
+            <span className="text-xs text-muted-foreground">{t('files.firstRowHeader')}</span>
             <input
               type="checkbox"
               className="toggle toggle-sm"

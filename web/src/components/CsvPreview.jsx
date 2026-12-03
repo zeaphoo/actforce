@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import Papa from 'papaparse'
+import { useI18n } from '../lib/i18n'
+import { getAuthHeaders } from '../lib/auth'
 
 function CsvPreview({ src, blob, arrayBuffer, filename = '', className = '' } = {}) {
+  const { t } = useI18n()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [rows, setRows] = useState([])
@@ -33,11 +36,8 @@ function CsvPreview({ src, blob, arrayBuffer, filename = '', className = '' } = 
         } else if (blob) {
           text = await blob.text()
         } else {
-          const token = localStorage.getItem('token')
-          const headers = {}
-          if (token) headers.Authorization = `Bearer ${token}`
-          const resp = await fetch(String(src), { credentials: 'include', headers })
-          if (!resp.ok) throw new Error(resp.statusText || '下载失败')
+          const resp = await fetch(String(src), { credentials: 'include', headers: getAuthHeaders() })
+          if (!resp.ok) throw new Error(resp.statusText || t('files.downloadFailed'))
           text = await resp.text()
         }
 
@@ -63,7 +63,7 @@ function CsvPreview({ src, blob, arrayBuffer, filename = '', className = '' } = 
         setTotalRows((result.data || []).length)
       } catch (e) {
         if (loadReqIdRef.current.v !== rid) return
-        setError(e?.message || String(e || '解析失败'))
+        setError(e?.message || String(e || t('files.parseFailed')))
       } finally {
         if (loadReqIdRef.current.v !== rid) return
         setLoading(false)
@@ -75,7 +75,7 @@ function CsvPreview({ src, blob, arrayBuffer, filename = '', className = '' } = 
   const MAX_DISPLAY = 2000
 
   if (!src && !blob && !arrayBuffer) {
-    return <div className={`text-sm text-muted-foreground ${className}`}>暂无预览内容</div>
+    return <div className={`text-sm text-muted-foreground ${className}`}>{t('files.noContent')}</div>
   }
 
   return (
@@ -83,16 +83,16 @@ function CsvPreview({ src, blob, arrayBuffer, filename = '', className = '' } = 
       {/* 工具栏 */}
       <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
         <div className="min-w-0">
-          <div className="text-sm font-semibold truncate" title={title}>{title || 'CSV 文件'}</div>
+          <div className="text-sm font-semibold truncate" title={title}>{title || t('files.csvFile')}</div>
           {!loading && rows.length > 0 && (
             <div className="text-xs text-muted-foreground">
-              共 {totalRows} 行 × {headers.length} 列
-              {totalRows > MAX_DISPLAY && <span className="text-warning ml-1">（仅显示前 {MAX_DISPLAY} 行）</span>}
+              {t('files.rowsCols', { rows: totalRows, cols: headers.length })}
+              {totalRows > MAX_DISPLAY && <span className="text-warning ml-1">{t('files.firstRowsOnly', { count: MAX_DISPLAY })}</span>}
             </div>
           )}
         </div>
         <label className="label cursor-pointer gap-2">
-          <span className="label-text text-xs">首行表头</span>
+          <span className="text-xs text-muted-foreground">{t('files.firstRowHeader')}</span>
           <input
             type="checkbox"
             className="toggle toggle-sm"
@@ -111,7 +111,7 @@ function CsvPreview({ src, blob, arrayBuffer, filename = '', className = '' } = 
         <div className="text-sm text-destructive break-words px-2">{error}</div>
       )}
       {!loading && !error && rows.length === 0 && (
-        <div className="text-sm text-muted-foreground text-center py-8">无数据</div>
+        <div className="text-sm text-muted-foreground text-center py-8">{t('files.noContent')}</div>
       )}
       {!loading && !error && rows.length > 0 && (
         <div className="flex-1 min-h-0 border border-border rounded bg-background overflow-auto">
@@ -120,7 +120,7 @@ function CsvPreview({ src, blob, arrayBuffer, filename = '', className = '' } = 
               <tr className="bg-base-200">
                 <th className="w-10 text-center text-muted-foreground font-normal">#</th>
                 {headers.map((h, i) => (
-                  <th key={i} className="whitespace-nowrap font-semibold" title={h}>{h || `列${i + 1}`}</th>
+                  <th key={i} className="whitespace-nowrap font-semibold" title={h}>{h || `C${i + 1}`}</th>
                 ))}
               </tr>
             </thead>

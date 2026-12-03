@@ -87,11 +87,11 @@ export function ToastContainer() {
   const getIcon = (type) => {
     switch (type) {
       case TOAST_TYPE.SUCCESS:
-        return <CheckCircle className="h-5 w-5 text-green-500" />
+        return <CheckCircle className="h-4 w-4 text-success" />
       case TOAST_TYPE.ERROR:
-        return <AlertCircle className="h-5 w-5 text-red-500" />
+        return <AlertCircle className="h-4 w-4 text-destructive" />
       case TOAST_TYPE.INFO:
-        return <Info className="h-5 w-5 text-blue-500" />
+        return <Info className="h-4 w-4 text-info" />
       default:
         return null
     }
@@ -99,31 +99,27 @@ export function ToastContainer() {
 
   const getStyles = (type) => {
     switch (type) {
-      case TOAST_TYPE.SUCCESS:
-        return 'bg-green-50 border-green-200 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300'
-      case TOAST_TYPE.ERROR:
-        return 'bg-red-50 border-red-200 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'
-      case TOAST_TYPE.INFO:
-        return 'bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-300'
       default:
-        return 'bg-gray-50 border-gray-200 text-gray-800'
+        return 'bg-card border-border text-foreground'
     }
   }
 
   return createPortal(
-    <div className="fixed bottom-36 left-1/2 -translate-x-1/2 z-[9999] flex flex-col gap-2 max-w-sm">
-      {toasts.map((t) => (
+    <div className="fixed bottom-4 right-4 z-[9999] flex w-[320px] max-w-[calc(100vw-2rem)] flex-col gap-2">
+      {toasts.map((toastItem) => (
         <div
-          key={t.id}
-          className={`flex items-start gap-3 p-4 rounded-lg border shadow-lg animate-in slide-in-from-right ${getStyles(t.type)}`}
+          key={toastItem.id}
+          className={`flex items-start gap-2 rounded-md border p-2.5 shadow-popover animate-in slide-in-from-right ${getStyles(toastItem.type)}`}
         >
-          {getIcon(t.type)}
-          <div className="flex-1 text-sm font-medium">{t.message}</div>
+          <span className="mt-0.5 shrink-0">{getIcon(toastItem.type)}</span>
+          <div className="flex-1 text-[12px] leading-5">{toastItem.message}</div>
           <button
-            onClick={() => removeToast(t.id)}
-            className="flex-shrink-0 hover:opacity-70 transition-opacity"
+            type="button"
+            onClick={() => removeToast(toastItem.id)}
+            className="shrink-0 rounded-sm p-0.5 text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+            aria-label="Close"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       ))}

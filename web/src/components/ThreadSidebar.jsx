@@ -1,415 +1,305 @@
-import { useState, useEffect, useCallback } from 'react'
-import { Plus, MessageSquare, Trash2, PanelLeftClose, PanelLeft, Pencil, Check, X } from 'lucide-react'
-import { getConversations, createConversation, deleteThreadMessages, updateConversationTitle } from '../lib/api'
-import { useAppConfig } from '../lib/AppConfigContext'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Check, MessageSquare, PanelLeftClose, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import {
+  createConversation,
+  deleteThreadMessages,
+  getConversations,
+  updateConversationTitle,
+} from '../lib/api'
 import { useThreadIsRunning, useThreadStore, openSharedWS, sendSharedWS, awaitSharedWSOpen } from '../lib/threadStore'
 import { getStoredIdentity } from '../lib/auth'
+import { useI18n } from '../lib/i18n'
+import { cn } from '../lib/utils'
 
-const STORAGE_KEY = 'actforce-threads'
-
-// 从 localStorage 加载 threads
-function loadThreads() {
-  try {
-    const data = localStorage.getItem(STORAGE_KEY)
-    return data ? JSON.parse(data) : []
-  } catch {
-    return []
-  }
-}
-
-// 保存 threads 到 localStorage
-function saveThreads(threads) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(threads))
-}
-
-// 流式状态指示灯（独立从 store 订阅，避免父组件传参）
-const StreamingDot = ({ threadId }) => {
+function RunningDot({ threadId }) {
+  const { t } = useI18n()
   const isRunning = useThreadIsRunning(threadId)
   if (!isRunning) return null
-  return (
-    <span className="flex gap-0.5">
-      <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" style={{ animationDelay: '0ms' }} />
-      <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" style={{ animationDelay: '150ms' }} />
-      <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" style={{ animationDelay: '300ms' }} />
-    </span>
-  )
+  return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title={t('chat.running')} />
 }
 
-export function ThreadSidebar({ 
-  threads, 
-  activeThreadId, 
-  onSelectThread, 
-  onCreateThread,
-  onDeleteThread,
-  collapsed,
-  onToggleCollapse,
-}) {
-  const { productName, version, releaseDate, ui } = useAppConfig()
-  const [editingThreadId, setEditingThreadId] = useState(null)
-  const [editingTitle, setEditingTitle] = useState('')
-
-  // 使用后端配置的 logo_url 或默认 logo
-  const logoUrl = ui?.logo_url || '/actforce-logo.svg'
-
-  const handleStartEdit = (e, thread) => {
-    e.stopPropagation()
-    setEditingThreadId(thread.id)
-    setEditingTitle(thread.title || '新对话')
-  }
-
-  const handleCancelEdit = () => {
-    setEditingThreadId(null)
-    setEditingTitle('')
-  }
-
-  const handleSaveEdit = async (threadId) => {
-    if (!editingTitle.trim()) {
-      handleCancelEdit()
-      return
-    }
-    
-    try {
-      await updateConversationTitle(threadId, editingTitle.trim())
-      // 触发标题更新事件
-      window.dispatchEvent(new CustomEvent('thread-title-updated', { 
-        detail: { threadId, title: editingTitle.trim() } 
-      }))
-      setEditingThreadId(null)
-      setEditingTitle('')
-    } catch (error) {
-      console.error('Failed to update title:', error)
-    }
-  }
-
-  const handleKeyDown = (e, threadId) => {
-    if (e.key === 'Enter') {
-      handleSaveEdit(threadId)
-    } else if (e.key === 'Escape') {
-      handleCancelEdit()
-    }
-  }
-
-  return (
-    <aside 
-      className={`
-        flex flex-col border-r border-border bg-card 
-        transition-all duration-300 ease-in-out
-        ${collapsed ? 'w-0 overflow-hidden border-r-0' : 'w-72'}
-      `}
-    >
-      {/* Header - 显示产品 Logo 和名称 */}
-      <div className="p-4 border-b border-border">
-        <div className="flex items-center gap-2">
-          <img 
-            src={logoUrl} 
-            alt={productName} 
-            className="w-6 h-6 object-contain"
-            onError={(e) => {
-              // 如果 logo 加载失败，隐藏图片
-              e.target.style.display = 'none'
-            }}
-          />
-          <span className="font-bold text-lg text-foreground truncate">{productName}</span>
-        </div>
-      </div>
-
-      {/* 新建对话按钮 */}
-      <div className="p-3">
-        <button
-          onClick={onCreateThread}
-          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors text-sm font-medium"
-        >
-          <Plus className="h-4 w-4" />
-          <span>新对话</span>
-        </button>
-      </div>
-
-      {/* Thread 列表 */}
-      <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-1">
-        {threads.length === 0 ? (
-          <div className="text-center py-8 text-muted-foreground text-sm">
-            <MessageSquare className="h-8 w-8 mx-auto mb-2 opacity-50" />
-            <p>暂无对话</p>
-          </div>
-        ) : (
-          threads.map((thread) => {
-            // 格式化时间显示
-            const formatDate = (dateString) => {
-              if (!dateString) return ''
-              // agentlite sends naive isoformat ("2026-09-06T10:00:00.123456",
-              // interpreted as UTC) while actforce sends RFC3339 with a 'Z'
-              // suffix. Append 'Z' only when the string has no timezone, so an
-              // already-zoned timestamp doesn't become "...ZZ" (Invalid Date).
-              const hasTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(dateString)
-              const date = new Date(hasTz ? dateString : dateString + 'Z')
-              if (Number.isNaN(date.getTime())) return '' // 解析失败不显示
-              const now = new Date()
-              
-              // 使用本地时间的日期部分进行比较
-              const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-              const dateLocal = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-              const diffDays = Math.floor((today - dateLocal) / (1000 * 60 * 60 * 24))
-              
-              if (diffDays === 0) {
-                return '今天'
-              } else if (diffDays === 1) {
-                return '昨天'
-              } else if (diffDays < 7) {
-                return `${diffDays}天前`
-              } else {
-                return date.toLocaleDateString('zh-CN', { 
-                  month: 'short', 
-                  day: 'numeric' 
-                })
-              }
-            }
-            
-            const timeText = thread.updatedAt 
-              ? formatDate(thread.updatedAt)
-              : thread.createdAt 
-                ? formatDate(thread.createdAt)
-                : ''
-
-            return (
-              <div
-                key={thread.id}
-                className={`
-                  group flex flex-col gap-1 pl-3 pr-3 py-2 rounded-r-lg cursor-pointer transition-colors text-sm border-l-2
-                  ${thread.id === activeThreadId 
-                    ? 'bg-primary/10 text-foreground border-l-primary font-medium' 
-                    : 'border-l-transparent hover:bg-muted/50 text-muted-foreground hover:text-foreground'}
-                `}
-                onClick={() => onSelectThread(thread.id)}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <MessageSquare className="h-4 w-4 flex-shrink-0" />
-                  <StreamingDot threadId={thread.id} />
-                  
-                  {editingThreadId === thread.id ? (
-                    // 编辑模式
-                    <div className="flex-1 min-w-0 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="text"
-                        value={editingTitle}
-                        onChange={(e) => setEditingTitle(e.target.value)}
-                        onKeyDown={(e) => handleKeyDown(e, thread.id)}
-                        onBlur={() => handleSaveEdit(thread.id)}
-                        className="flex-1 min-w-0 px-2 py-1 text-sm bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
-                        autoFocus
-                        maxLength={50}
-                      />
-                      <button
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => handleSaveEdit(thread.id)}
-                        className="h-6 w-6 flex-shrink-0 rounded hover:bg-primary/10 hover:text-primary transition-all flex items-center justify-center"
-                        title="保存"
-                      >
-                        <Check className="h-3 w-3" />
-                      </button>
-                      <button
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={handleCancelEdit}
-                        className="h-6 w-6 flex-shrink-0 rounded hover:bg-muted transition-all flex items-center justify-center"
-                        title="取消"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ) : (
-                    // 显示模式
-                    <>
-                      <span className="flex-1 truncate">
-                        {thread.title || '新对话'}
-                      </span>
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button
-                          onClick={(e) => handleStartEdit(e, thread)}
-                          className="h-6 w-6 rounded hover:bg-muted transition-all flex items-center justify-center"
-                          title="重命名"
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onDeleteThread(thread.id)
-                          }}
-                          className="h-6 w-6 rounded hover:bg-destructive/10 hover:text-destructive transition-all flex items-center justify-center"
-                          title="删除对话"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-                
-                {/* 时间显示 / 编辑提示 */}
-                {editingThreadId === thread.id ? (
-                  <div className="text-[10px] text-muted-foreground ml-6">
-                    Enter 保存 · Esc 取消 · 点击外部自动保存
-                  </div>
-                ) : timeText ? (
-                  <div className="text-xs text-muted-foreground ml-6">
-                    {timeText}
-                  </div>
-                ) : null}
-              </div>
-            )
-          })
-        )}
-      </div>
-
-      {/* Footer */}
-      <div className="p-3 border-t border-border text-xs text-muted-foreground text-center">
-        {productName} v{version} {releaseDate ? `(${releaseDate})` : ''}
-      </div>
-    </aside>
-  )
-}
-
-// 展开按钮（当 sidebar 收起时显示）
-export function SidebarToggle({ onClick }) {
-  return (
-    <button
-      onClick={onClick}
-      className="h-5 w-5 rounded-md hover:bg-muted transition-colors flex items-center justify-center"
-      title="展开侧边栏"
-    >
-      <PanelLeft className="h-5 w-5" />
-    </button>
-  )
-}
-
-// Thread 管理 Hook
-export function useThreadManager(identityId) {
+export function useThreads(identityId) {
   const [threads, setThreads] = useState([])
-  const [activeThreadId, setActiveThreadId] = useState(null)
-  const [collapsed, setCollapsed] = useState(false)
-  const [isLoading, setIsLoading] = useState(true)
+  const [loading, setLoading] = useState(true)
 
-  // 从后端加载对话列表（identityId 变化时重新加载，如登录后）
-  useEffect(() => {
-    setActiveThreadId(null)  // 清除当前对话视图
-    loadThreads()
-    
-    // 监听标题更新事件
-    const handleTitleUpdate = (event) => {
-      const { threadId, title } = event.detail
-      setThreads(prev => 
-        prev.map(t => t.id === threadId ? { ...t, title } : t)
-      )
-    }
-    
-    window.addEventListener('thread-title-updated', handleTitleUpdate)
-    return () => {
-      window.removeEventListener('thread-title-updated', handleTitleUpdate)
-    }
-  }, [identityId])
-
-  const loadThreads = async () => {
+  const loadThreads = useCallback(async () => {
+    setLoading(true)
     try {
       const conversations = await getConversations()
-      const mappedThreads = conversations.map(conv => ({
+      const mapped = (conversations || []).map((conv) => ({
         id: String(conv.id),
-        title: conv.title || '新对话',
+        title: conv.title || '',
         createdAt: conv.created_at,
         updatedAt: conv.updated_at,
       }))
-      setThreads(mappedThreads)
+      setThreads(mapped)
 
-      // 对正在运行的会话：打开 WS 并 sync，将状态写入 store
-      const runningConvs = conversations.filter(c => c.running)
-      if (runningConvs.length > 0) {
-        const identityId = getStoredIdentity() || ''
-        openSharedWS(identityId)
+      const running = (conversations || []).filter((conv) => conv.running)
+      if (running.length > 0) {
+        const identity = getStoredIdentity() || ''
+        openSharedWS(identity)
         try {
           await awaitSharedWSOpen()
-          for (const conv of runningConvs) {
-            const tid = String(conv.id)
-            useThreadStore.getState().setThreadRunning(tid, true, null)
-            sendSharedWS({ type: 'sync', conversation_id: tid })
+          for (const conv of running) {
+            const threadId = String(conv.id)
+            useThreadStore.getState().setThreadRunning(threadId, true, null)
+            sendSharedWS({ type: 'sync', conversation_id: threadId })
           }
-        } catch (e) {
-          console.error('WS sync on page load failed:', e)
+        } catch {
+          // Reconnect will retry on the next visibility change.
         }
       }
-      
-      // 不自动选中任何对话，显示欢迎页
-      // 用户主动点击历史对话或输入消息时才创建/选中对话
     } catch (error) {
       console.error('Failed to load conversations:', error)
     } finally {
-      setIsLoading(false)
+      setLoading(false)
     }
+  }, [])
+
+  useEffect(() => {
+    loadThreads()
+    const onTitle = (event) => {
+      const { threadId, title } = event.detail || {}
+      if (!threadId) return
+      setThreads((prev) => prev.map((thread) => (thread.id === threadId ? { ...thread, title } : thread)))
+    }
+    window.addEventListener('thread-title-updated', onTitle)
+    return () => window.removeEventListener('thread-title-updated', onTitle)
+  }, [identityId, loadThreads])
+
+  const createThread = useCallback(async () => {
+    const conversation = await createConversation()
+    const thread = {
+      id: String(conversation.id),
+      title: conversation.title || '',
+      createdAt: conversation.created_at,
+      updatedAt: conversation.updated_at,
+    }
+    setThreads((prev) => [thread, ...prev.filter((item) => item.id !== thread.id)])
+    return thread
+  }, [])
+
+  const addThread = useCallback((thread) => {
+    if (!thread?.id) return
+    setThreads((prev) => [thread, ...prev.filter((item) => item.id !== String(thread.id))])
+  }, [])
+
+  const deleteThread = useCallback(async (threadId) => {
+    await deleteThreadMessages(threadId)
+    setThreads((prev) => prev.filter((thread) => thread.id !== threadId))
+  }, [])
+
+  return { threads, loading, reload: loadThreads, createThread, addThread, deleteThread }
+}
+
+export function ThreadSidebar({
+  threads = [],
+  activeThreadId,
+  loading,
+  onSelect,
+  onCreate,
+  onDelete,
+  collapsed,
+  onToggle,
+  mobileOpen,
+  onCloseMobile,
+}) {
+  const { t } = useI18n()
+  const [query, setQuery] = useState('')
+  const [editingId, setEditingId] = useState(null)
+  const [editingValue, setEditingValue] = useState('')
+  const inputRef = useRef(null)
+
+  useEffect(() => {
+    if (editingId) inputRef.current?.focus()
+  }, [editingId])
+
+  const titleOf = (thread) =>
+    !thread.title || thread.title === '新对话' ? t('chat.untitled') : thread.title
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return threads
+    return threads.filter((thread) => titleOf(thread).toLowerCase().includes(q))
+  }, [query, t, threads])
+
+  const startRename = (event, thread) => {
+    event.stopPropagation()
+    setEditingId(thread.id)
+    setEditingValue(thread.title || '')
   }
 
-  // 创建新 thread
-  const createThread = async () => {
+  const saveRename = async (thread) => {
+    const title = editingValue.trim()
+    setEditingId(null)
+    if (!title || title === thread.title) return
     try {
-      const newConversation = await createConversation()
-      const newThread = {
-        id: String(newConversation.id),
-        title: newConversation.title || '新对话',
-        createdAt: newConversation.created_at,
-        updatedAt: newConversation.updated_at,
-      }
-      setThreads(prev => [newThread, ...prev])
-      setActiveThreadId(newThread.id)
-      return newThread.id
+      await updateConversationTitle(thread.id, title)
+      window.dispatchEvent(
+        new CustomEvent('thread-title-updated', { detail: { threadId: thread.id, title } }),
+      )
     } catch (error) {
-      console.error('Failed to create conversation:', error)
-      return null
+      console.error('Rename failed:', error)
     }
   }
 
-  // 删除 thread
-  const deleteThread = async (threadId) => {
-    try {
-      await deleteThreadMessages(threadId)
-      
-      setThreads(prev => {
-        const newThreads = prev.filter(t => t.id !== threadId)
-        
-        // 如果删除的是当前 thread，不自动切换，显示欢迎页
-        if (threadId === activeThreadId) {
-          setActiveThreadId(null)
-        }
-        
-        return newThreads
-      })
-    } catch (error) {
-      console.error('Failed to delete conversation:', error)
-    }
+  if (collapsed) {
+    return null
   }
 
-  // 更新 thread 标题
-  const updateThreadTitle = (threadId, title) => {
-    setThreads(prev => 
-      prev.map(t => t.id === threadId ? { ...t, title } : t)
-    )
-  }
+  return (
+    <>
+      {mobileOpen ? (
+        <div className="fixed inset-0 z-30 bg-black/40 min-[900px]:hidden" onClick={onCloseMobile} />
+      ) : null}
+      <aside
+        className={cn(
+          'flex h-full w-[280px] shrink-0 flex-col border-r border-border bg-surface-1',
+          'max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:left-0 max-[899px]:z-40 max-[899px]:transition-transform',
+          'min-[900px]:static min-[900px]:z-auto min-[900px]:translate-x-0',
+          mobileOpen ? 'max-[899px]:translate-x-0' : 'max-[899px]:-translate-x-full',
+        )}
+      >
+        <div className="flex flex-col gap-2 px-2.5 pb-2 pt-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onCreate}
+              className="flex h-8 flex-1 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[13px] font-medium transition-colors hover:bg-surface-2"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t('chat.new')}
+            </button>
+            <button
+              type="button"
+              onClick={onToggle}
+              title={t('chat.collapse')}
+              aria-label={t('chat.collapse')}
+              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground max-[899px]:hidden"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              title={t('common.close')}
+              aria-label={t('common.close')}
+              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground min-[900px]:hidden"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <label className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2 text-[12px] text-muted-foreground">
+            <Search className="h-3.5 w-3.5" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('chat.search')}
+              className="w-full bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70"
+            />
+          </label>
+        </div>
 
-  // 添加 thread（由 ChatThread 创建对话后回调）
-  const addThread = (thread) => {
-    setThreads(prev => [thread, ...prev])
-  }
-
-  // 切换 sidebar 折叠状态
-  const toggleCollapse = () => {
-    setCollapsed(prev => !prev)
-  }
-
-  return {
-    threads,
-    activeThreadId,
-    collapsed,
-    isLoading,
-    setActiveThreadId,
-    createThread,
-    addThread,
-    deleteThread,
-    updateThreadTitle,
-    toggleCollapse,
-  }
+        <div className="min-h-0 flex-1 overflow-auto px-1.5 pb-3">
+          <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+            {t('chat.groups.direct')}
+          </div>
+          {loading ? (
+            <div className="space-y-1 px-1 py-2">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-7 animate-pulse rounded-sm bg-surface-2" />
+              ))}
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="px-2 py-6 text-center text-[12px] text-muted-foreground">
+              {query ? t('files.noResults') : t('chat.empty.subtitle')}
+            </div>
+          ) : (
+            filtered.map((thread) => {
+              const active = String(thread.id) === String(activeThreadId)
+              return (
+                <div
+                  key={thread.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    onSelect?.(thread.id)
+                    onCloseMobile?.()
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onSelect?.(thread.id)
+                      onCloseMobile?.()
+                    }
+                  }}
+                  className={cn(
+                    'group flex h-8 w-full items-center gap-1.5 rounded-sm px-2 text-left text-[13px] transition-colors',
+                    active
+                      ? 'bg-surface-2 font-medium text-foreground'
+                      : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+                  )}
+                >
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                  {editingId === thread.id ? (
+                    <input
+                      ref={inputRef}
+                      value={editingValue}
+                      onChange={(e) => setEditingValue(e.target.value)}
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') saveRename(thread)
+                        if (e.key === 'Escape') setEditingId(null)
+                      }}
+                      className="h-5 min-w-0 flex-1 rounded-sm border border-border bg-background px-1 text-[12px] outline-none"
+                    />
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate">{titleOf(thread)}</span>
+                  )}
+                  <RunningDot threadId={thread.id} />
+                  {editingId === thread.id ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        saveRename(thread)
+                      }}
+                      className="grid h-5 w-5 place-items-center rounded-sm hover:bg-surface-2"
+                      aria-label={t('common.save')}
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+                  ) : (
+                    <span className="hidden items-center gap-0.5 group-hover:flex">
+                      <button
+                        type="button"
+                        onClick={(e) => startRename(e, thread)}
+                        title={t('common.rename')}
+                        aria-label={t('common.rename')}
+                        className="grid h-5 w-5 place-items-center rounded-sm hover:bg-card"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onDelete?.(thread)
+                        }}
+                        title={t('common.delete')}
+                        aria-label={t('common.delete')}
+                        className="grid h-5 w-5 place-items-center rounded-sm hover:bg-card hover:text-destructive"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+              )
+            })
+          )}
+        </div>
+      </aside>
+    </>
+  )
 }

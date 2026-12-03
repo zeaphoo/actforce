@@ -1,4 +1,4 @@
-// Polyfills for Chrome 68+
+// Runtime polyfills for the Chrome 84+ baseline (and embedded webviews)
 import 'core-js/actual/promise/all-settled'
 import 'core-js/actual/promise/any'
 import 'core-js/actual/string/match-all'

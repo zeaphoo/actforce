@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { getThreadMessages, createConversation, getInferenceHealth } from './api'
 import { getAuthHeaders, getStoredIdentity } from './auth'
+import { translate } from './i18n'
 
 const defaultThread = {
   messages: [],
@@ -310,7 +311,7 @@ async function uploadFiles(files, tid) {
   for (let i = 0; i < files.length; i++) {
     const attachment = files[i]
     if (attachment.file?.size > MAX_SIZE) {
-      throw new Error(`文件过大: ${attachment.name || attachment.file?.name} (最大 30MB)`)
+      throw new Error(translate('chat.errorFileTooLarge', { name: attachment.name || attachment.file?.name }))
     }
     const formData = new FormData()
     formData.append('file', attachment.file)
@@ -321,7 +322,7 @@ async function uploadFiles(files, tid) {
       headers: getAuthHeaders(),
       body: formData,
     })
-    if (!response.ok) throw new Error(`上传失败: ${attachment.name}`)
+    if (!response.ok) throw new Error(translate('chat.errorUpload', { name: attachment.name }))
     const result = await response.json()
     uploaded.push({
       file_id: result.file_id,
@@ -513,7 +514,7 @@ export const useThreadStore = create((set, get) => ({
         if (!health.is_ready && !health.ready) {
           store.setThreadMessages(threadId, [
             ...(store.threads[threadId]?.messages ?? []),
-            { id: `error-${Date.now()}`, role: 'assistant', content: [{ type: 'text', text: '推理引擎尚未就绪，请稍后重试' }] },
+            { id: `error-${Date.now()}`, role: 'assistant', content: [{ type: 'text', text: translate('chat.errorInference') }] },
           ])
           return
         }
@@ -537,8 +538,8 @@ export const useThreadStore = create((set, get) => ({
       } catch (e) {
         console.error('Failed to create conversation:', e)
         const errorMsg = e.message === 'No identity found'
-          ? '需要登录后才能发送消息'
-          : '创建对话失败，请重试'
+          ? translate('chat.errorNoIdentity')
+          : translate('chat.errorCreateThread')
         store.setThreadMessages(currentThreadId || 'pending', [
           { id: `error-${Date.now()}`, role: 'assistant', content: [{ type: 'text', text: errorMsg }] },
         ])

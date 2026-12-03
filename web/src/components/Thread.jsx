@@ -10,8 +10,8 @@ import {
   useExternalStoreRuntime,
   AssistantRuntimeProvider,
 } from '@actforce/chat-ui'
-import { Send, Bot, User, ArrowUp, Copy, Check, Paperclip, X, Image, FileText, Sparkles, Code, FileQuestion, Lightbulb, Download, Eye, Loader2 } from 'lucide-react'
-import { useState, useRef, useEffect, useCallback, useMemo, createContext, useContext, Component } from 'react'
+import { Send, Bot, User, ArrowUp, Copy, Check, Paperclip, X, Image, FileText, Sparkles, Code, FileQuestion, Lightbulb, Download, Eye, Loader2, PanelRight } from 'lucide-react'
+import { useState, useRef, useEffect, useCallback, useMemo, createContext, useContext, Component, lazy, Suspense } from 'react'
 
 // Error boundary to catch useAuiState errors gracefully
 class MessageErrorBoundary extends Component {
@@ -31,15 +31,27 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useShallow } from 'zustand/shallow'
 import { useThreadStore, useThreadIsRunning } from '../lib/threadStore'
-import { useInferenceHealthContext } from '../App'
+import { useInferenceHealthContext } from '../lib/inferenceHealth'
+import { useI18n } from '../lib/i18n'
+import useUiStore from '../lib/uiStore'
 import { getAuthHeaders } from '../lib/auth'
 import { useAuth } from '../lib/AuthContext'
 import { useAppConfig } from '../lib/AppConfigContext'
 import FileIcon from './FileIcon'
-import ExcelPreview from './ExcelPreview'
-import DocxPreview from './DocxPreview'
-import CsvPreview from './CsvPreview'
-import AuPageRenderer, { AuPageFileLoader } from './AuPageRenderer'
+const ExcelPreview = lazy(() => import('./ExcelPreview'))
+const DocxPreview = lazy(() => import('./DocxPreview'))
+const CsvPreview = lazy(() => import('./CsvPreview'))
+const AuPageFileLoader = lazy(() =>
+  import('./AuPageRenderer').then((m) => ({ default: m.AuPageFileLoader })),
+)
+
+function PreviewFallback() {
+  return (
+    <div className="flex h-40 items-center justify-center gap-2 text-xs text-muted-foreground">
+      <Loader2 className="h-4 w-4 animate-spin" />
+    </div>
+  )
+}
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -77,19 +89,19 @@ function formatCompletionTime(iso) {
 }
 
 // 排队状态显示组件
-const QueueStatus = ({ position }) => (
-  <div className="flex items-center gap-3 py-3 px-4 mx-auto w-full max-w-[--thread-max-width] rounded-xl bg-amber-50 border border-amber-200 shadow-sm">
-    <div className="flex items-center gap-1 shrink-0">
-      <div className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" style={{ animationDelay: '0ms' }} />
-      <div className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" style={{ animationDelay: '200ms' }} />
-      <div className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" style={{ animationDelay: '400ms' }} />
+const QueueStatus = ({ position }) => {
+  const { t } = useI18n()
+  return (
+    <div className="mx-auto flex w-full max-w-[720px] items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-warning">
+      <span className="flex items-center gap-1">
+        <span className="af-typing-dot" />
+        <span className="af-typing-dot" />
+        <span className="af-typing-dot" />
+      </span>
+      <span className="text-[12px] font-medium">{t('chat.queue', { position })}</span>
     </div>
-    <div className="flex flex-col min-w-0">
-      <span className="text-sm font-medium text-amber-800">正在排队等待</span>
-      <span className="text-xs text-amber-600">前面还有约 {position} 个会话在处理中</span>
-    </div>
-  </div>
-)
+  )
+}
 
 // 创建填入上下文
 const FillToInputContext = createContext(null)
@@ -110,10 +122,11 @@ const getMessageAttachments = (message) => {
 
 // 附件显示组件
 const MessageAttachments = ({ attachments }) => {
-  if (!attachments || attachments.length === 0) return null
-
+  const { t } = useI18n()
+  const openArtifact = useUiStore((s) => s.openArtifact)
   const [previewModal, setPreviewModal] = useState({ open: false, file: null, content: null })
   const [downloadingName, setDownloadingName] = useState(null)
+  if (!attachments || attachments.length === 0) return null
 
   const formatFileSize = (bytes) => {
     if (!bytes) return ''
@@ -197,7 +210,7 @@ const MessageAttachments = ({ attachments }) => {
 
         const response = await fetch('/api/markdown/export', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
           body: JSON.stringify({ content, format, filename: baseName }),
         })
 
@@ -212,7 +225,7 @@ const MessageAttachments = ({ attachments }) => {
         document.body.removeChild(a)
         URL.revokeObjectURL(url)
       } catch (e) {
-        alert(`导出失败: ${e.message}`)
+        toast.error(t('files.exportFailed', { message: e.message }))
       } finally {
         setExporting(false)
       }
@@ -222,7 +235,7 @@ const MessageAttachments = ({ attachments }) => {
       <div className="flex-1 min-h-0 flex flex-col">
         {/* 工具栏 */}
         <div className="flex items-center justify-between px-4 py-1.5 bg-muted/50 border-b border-border shrink-0">
-          <span className="text-xs font-medium text-muted-foreground">Markdown 预览</span>
+          <span className="text-xs font-medium text-muted-foreground">{t('files.markdownPreview')}</span>
           <div className="flex items-center gap-1.5">
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -235,14 +248,14 @@ const MessageAttachments = ({ attachments }) => {
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                     </svg>
-                    导出中...
+                    {t('files.exporting')}
                   </>
                 ) : (
                   <>
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m3 7H9a2 2 0 01-2-2V6a2 2 0 012-2h6a2 2 0 012 2v8a2 2 0 01-2 2h-1.5" />
                     </svg>
-                    导出
+                    {t('files.export')}
                     <svg className="w-3 h-3 text-muted-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                     </svg>
@@ -268,7 +281,7 @@ const MessageAttachments = ({ attachments }) => {
         </div>
         {/* 内容区域 */}
         <div className="flex-1 min-h-0 overflow-auto p-4">
-          <div className="prose prose-sm dark:prose-invert max-w-none">
+          <div className="prose prose-sm max-w-none text-[14px] leading-[1.65] dark:prose-invert">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>
               {content}
             </ReactMarkdown>
@@ -281,8 +294,7 @@ const MessageAttachments = ({ attachments }) => {
   const handleDownload = async (file) => {
     if (!file.url || downloadingName) return
 
-    const token = localStorage.getItem('token')
-    const authHeaders = token ? { Authorization: `Bearer ${token}` } : {}
+    const authHeaders = getAuthHeaders()
     const needsConversion = file.name?.endsWith('.aupage.json') || file.name?.endsWith('.aupage') || getExt(file.name) === 'md'
 
     const downloadBlob = (blob, filename) => {
@@ -299,7 +311,7 @@ const MessageAttachments = ({ attachments }) => {
     setDownloadingName(file.name)
     let processingToast = null
     if (needsConversion) {
-      processingToast = toast.info('正在转换为 PDF，请稍候...', 0)
+      processingToast = toast.info(t('chat.attachment.loading'), 0)
     }
 
     try {
@@ -345,7 +357,7 @@ const MessageAttachments = ({ attachments }) => {
       document.body.removeChild(a)
     } catch (e) {
       console.error('下载失败:', e)
-      toast.error('PDF 转换失败，请重试')
+      toast.error(t('files.operationFailed'))
     } finally {
       if (processingToast) toast.dismiss(processingToast)
       setDownloadingName(null)
@@ -357,8 +369,7 @@ const MessageAttachments = ({ attachments }) => {
 
     if (!file.url) return
 
-    const token = localStorage.getItem('token')
-    const headers = token ? { Authorization: `Bearer ${token}` } : {}
+    const headers = getAuthHeaders()
 
     // PDF：fetch 获取 blob URL，避免 iframe 无法携带 Authorization 的问题
     if (isPDF(file)) {
@@ -411,7 +422,7 @@ const MessageAttachments = ({ attachments }) => {
           return (
             <div
               key={idx}
-              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-border/50 bg-background/60 backdrop-blur-sm hover:bg-muted/50 hover:border-border transition-all group shadow-sm min-w-[140px] max-w-[220px]"
+              className="flex min-w-[150px] max-w-[300px] items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5 transition-colors hover:bg-surface-2"
             >
               <div className="w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0 overflow-hidden">
                 <img src={iconPath} alt={getExt(file.name)} className="w-5 h-5 object-contain" />
@@ -429,17 +440,26 @@ const MessageAttachments = ({ attachments }) => {
                   <button
                     onClick={() => handlePreview(file)}
                     className="p-1 rounded hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
-                    title="预览"
+                    title={t('chat.attachment.preview')}
                   >
                     <Eye className="w-3 h-3" />
                   </button>
                 )}
                 {file.url && (
                   <button
+                    onClick={() => openArtifact({ name: file.name, url: file.url, mime: file.type })}
+                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+                    title={t('chat.artifact.title')}
+                  >
+                    <PanelRight className="w-3 h-3" />
+                  </button>
+                )}
+                {file.url && (
+                  <button
                     onClick={() => handleDownload(file)}
                     disabled={downloadingName === file.name}
-                    className="p-1 rounded hover:bg-muted transition-colors text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed"
-                    title={downloadingName === file.name ? '正在转换...' : '下载'}
+                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:opacity-50"
+                    title={downloadingName === file.name ? t('common.loading') : t('chat.attachment.download')}
                   >
                     {downloadingName === file.name ? (
                       <Loader2 className="w-3 h-3 animate-spin" />
@@ -456,14 +476,16 @@ const MessageAttachments = ({ attachments }) => {
 
       {/* 预览模态框 */}
       {previewModal.open && previewModal.file && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={closePreview}>
-          <div className={`bg-background border border-border rounded-xl w-full h-[95vh] flex flex-col shadow-2xl ${isExcel(previewModal.file) ? 'max-w-[95vw] lg:max-w-[90vw]' : 'max-w-7xl'}`} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={closePreview}>
+          <div className={`flex h-[95vh] w-full flex-col overflow-hidden rounded-lg border border-border bg-background shadow-dialog ${isExcel(previewModal.file) ? 'max-w-[95vw] lg:max-w-[90vw]' : 'max-w-6xl'}`} onClick={(e) => e.stopPropagation()}>
             {/* 头部 */}
-            <div className="flex items-center justify-between px-5 py-3 border-b border-border flex-shrink-0">
-              <h3 className="text-base font-semibold truncate">{previewModal.file.name}</h3>
+            <div className="flex h-12 flex-shrink-0 items-center justify-between border-b border-border px-3">
+              <h3 className="truncate text-[13px] font-semibold">{previewModal.file.name}</h3>
               <button
+                type="button"
                 onClick={closePreview}
-                className="btn btn-ghost btn-sm btn-circle flex-shrink-0"
+                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                aria-label={t('chat.attachment.close')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -489,51 +511,51 @@ const MessageAttachments = ({ attachments }) => {
                     <iframe
                       src={previewModal.blobUrl}
                       className="w-full h-full"
-                      title="PDF 预览"
+                      title="PDF"
                     />
                   ) : (
-                    <span className="loading loading-spinner loading-lg"></span>
+                    <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                   )}
                 </div>
               )}
 
               {/* CSV预览 */}
               {isCSV(previewModal.file) && (
-                <CsvPreview
+                <Suspense fallback={<PreviewFallback />}><CsvPreview
                   src={previewModal.file.url}
                   filename={previewModal.file.name}
                   className="flex-1 min-h-0"
-                />
+                /></Suspense>
               )}
 
               {/* Excel预览 */}
               {isExcel(previewModal.file) && (
-                <ExcelPreview
+                <Suspense fallback={<PreviewFallback />}><ExcelPreview
                   src={previewModal.file.url}
                   filename={previewModal.file.name}
                   className="flex-1 min-h-0"
-                />
+                /></Suspense>
               )}
 
               {/* Word 文档预览 */}
               {isDocx(previewModal.file) && (
-                <DocxPreview
+                <Suspense fallback={<PreviewFallback />}><DocxPreview
                   src={previewModal.file.url}
                   filename={previewModal.file.name}
                   className="flex-1 min-h-0"
-                />
+                /></Suspense>
               )}
 
               {/* AuPage 文档预览 */}
               {isAuPage(previewModal.file) && (
                 <div className="h-full">
-                  <AuPageFileLoader
+                  <Suspense fallback={<PreviewFallback />}><AuPageFileLoader
                     url={previewModal.file.url}
                     onExport={async ({ format }) => {
                       try {
                         const response = await fetch('/api/aupage/export', {
                           method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
+                          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
                           body: JSON.stringify({
                             input_file: previewModal.file.name,
                             format,
@@ -546,10 +568,10 @@ const MessageAttachments = ({ attachments }) => {
                         a.download = `${previewModal.file.name.replace(/\.(aupage\.json|aupage)$/, '')}.${format}`
                         a.click()
                       } catch (e) {
-                        alert(`导出失败: ${e.message}`)
+                        toast.error(t('files.exportFailed', { message: e.message }))
                       }
                     }}
-                  />
+                  /></Suspense>
                 </div>
               )}
 
@@ -558,13 +580,13 @@ const MessageAttachments = ({ attachments }) => {
                 <div className="flex-1 min-h-0 flex flex-col">
                   {previewModal.content === null ? (
                     <div className="flex justify-center py-8">
-                      <span className="loading loading-spinner loading-lg"></span>
+                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                     </div>
                   ) : isMarkdownContent(previewModal.content, previewModal.file.name) ? (
                     <SimpleMarkdownPreview content={previewModal.content} fileName={previewModal.file.name} />
                   ) : (
                     <pre className="flex-1 min-h-0 whitespace-pre-wrap break-words text-sm bg-muted rounded p-4 overflow-auto font-mono border border-border">
-                      {previewModal.content || '无法加载文件内容'}
+                      {previewModal.content || t('common.unknown')}
                     </pre>
                   )}
                 </div>
@@ -573,16 +595,15 @@ const MessageAttachments = ({ attachments }) => {
               {/* 不支持的类型 */}
               {!isImage(previewModal.file) && !isPDF(previewModal.file) && !isCSV(previewModal.file) && !isExcel(previewModal.file) && !isDocx(previewModal.file) && !isText(previewModal.file) && !isAuPage(previewModal.file) && (
                 <div className="text-center py-16">
-                  <div className="text-muted-foreground mb-4">
-                    <p>暂不支持该文件类型的在线预览。</p>
-                    <p className="text-sm mt-2">您可以下载后查看。</p>
+                  <div className="mb-4 text-muted-foreground">
+                    <p>{t('chat.attachment.unsupported')}</p>
                   </div>
                   <button
                     onClick={() => handleDownload(previewModal.file)}
-                    className="btn btn-outline btn-sm"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs hover:bg-surface-2"
                   >
-                    <Download className="w-4 h-4 mr-2" />
-                    下载文件
+                    <Download className="h-3.5 w-3.5" />
+                    {t('chat.attachment.download')}
                   </button>
                 </div>
               )}
@@ -596,6 +617,7 @@ const MessageAttachments = ({ attachments }) => {
 
 // 用户消息(带自动填入按钮)
 const UserMessageWithFill = ({ onFillToInput, message }) => {
+  const { t } = useI18n()
   const isCopied = useAuiState((s) => s.message.isCopied)
   const messageContent = useAuiState((s) => s.message.content)
 
@@ -604,10 +626,10 @@ const UserMessageWithFill = ({ onFillToInput, message }) => {
   const textContent = messageContent?.find(part => part.type === 'text')?.text || ''
 
   return (
-    <MessagePrimitive.Root className="group flex items-start gap-3 justify-end py-4 mx-auto w-full max-w-[--thread-max-width]">
-      <div className="max-w-[80%] space-y-2">
+    <MessagePrimitive.Root className="group mx-auto flex w-full max-w-[720px] items-start justify-end gap-2 py-4">
+      <div className="max-w-[560px] space-y-1.5">
         {/* 消息文本气泡 */}
-        <div className="bg-primary text-primary-foreground px-4 py-2 rounded-2xl rounded-tr-sm">
+        <div className="rounded-md border border-border bg-surface-2 px-3 py-2 text-[14px] leading-6 text-foreground">
           {textContent && <MessagePrimitive.Content />}
         </div>
 
@@ -622,9 +644,9 @@ const UserMessageWithFill = ({ onFillToInput, message }) => {
         <div className="flex items-center gap-1 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
           <ActionBarPrimitive.Root className="flex items-center gap-1">
             {/* 复制按钮 */}
-            <ActionBarPrimitive.Copy className="h-7 w-7 rounded-md hover:bg-muted transition-colors flex items-center justify-center text-muted-foreground hover:text-foreground">
+            <ActionBarPrimitive.Copy className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground">
               {isCopied ? (
-                <Check className="h-3.5 w-3.5 text-green-500" />
+                <Check className="h-3.5 w-3.5 text-success" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
@@ -635,7 +657,7 @@ const UserMessageWithFill = ({ onFillToInput, message }) => {
               <button
                 onClick={() => onFillToInput(textContent)}
                 className="h-7 w-7 rounded-md hover:bg-muted transition-colors flex items-center justify-center text-muted-foreground hover:text-foreground"
-                title="填入到输入框"
+                title={t('chat.actions.fill')}
               >
                 <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
@@ -645,8 +667,8 @@ const UserMessageWithFill = ({ onFillToInput, message }) => {
           </ActionBarPrimitive.Root>
         </div>
       </div>
-      <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
-        <User className="w-4 h-4 text-secondary-foreground" />
+      <div className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border bg-card text-muted-foreground">
+        <User className="h-3.5 w-3.5" />
       </div>
     </MessagePrimitive.Root>
   )
@@ -687,17 +709,18 @@ const AssistantMessage = () => {
   const message = useAuiState((s) => s.message)
   const messageContent = useAuiState((s) => s.message.content)
 
+  const { t } = useI18n()
   // 获取附件
   const attachments = getMessageAttachments(message)
 
   const shouldShowStepStatuses = streamingMessageId && currentMessageId === streamingMessageId
 
   return (
-    <MessagePrimitive.Root className="group flex items-start gap-3 py-4 mx-auto w-full max-w-[--thread-max-width]">
-      <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center flex-shrink-0">
-        <Bot className="w-4 h-4 text-primary-foreground" />
+    <MessagePrimitive.Root className="group mx-auto flex w-full max-w-[720px] items-start gap-2.5 py-4">
+      <div className="grid h-6 w-6 shrink-0 place-items-center rounded-sm border border-primary/20 bg-primary-soft text-[9px] font-bold text-primary-text">
+        AI
       </div>
-      <div className="max-w-[80%] space-y-2">
+      <div className="min-w-0 flex-1 space-y-1.5">
         {/* 步骤状态显示 + 实时耗时 - 仅在正在流式传输的消息中显示 */}
         {shouldShowStepStatuses && (
           <div className="flex items-center gap-3 mb-3 flex-wrap">
@@ -709,23 +732,14 @@ const AssistantMessage = () => {
           </div>
         )}
 
-        <div className="prose prose-sm dark:prose-invert max-w-none">
+        <div className="prose prose-sm max-w-none text-[14px] leading-[1.65] dark:prose-invert">
           <MessagePrimitive.Content components={{ Text: MarkdownTextPrimitive }} />
           {/* 等待动画 - 当消息正在流式传输时显示 */}
           {isRunning && (
-            <div className="flex items-center gap-1 py-2">
-              <span
-                className="w-2 h-2 rounded-full bg-muted-foreground/50 animate-pulse"
-                style={{ animationDelay: '0ms' }}
-              />
-              <span
-                className="w-2 h-2 rounded-full bg-muted-foreground/50 animate-pulse"
-                style={{ animationDelay: '200ms' }}
-              />
-              <span
-                className="w-2 h-2 rounded-full bg-muted-foreground/50 animate-pulse"
-                style={{ animationDelay: '400ms' }}
-              />
+            <div className="flex items-center gap-1 py-1 text-muted-foreground">
+              <span className="af-typing-dot" />
+              <span className="af-typing-dot" />
+              <span className="af-typing-dot" />
             </div>
           )}
         </div>
@@ -738,9 +752,9 @@ const AssistantMessage = () => {
         {/* 历史消息耗时与完成时间 */}
         {!isRunning && message.metadata?.custom?.elapsed_display && (
           <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
-            <span>耗时 {message.metadata.custom.elapsed_display}</span>
+            <span>{message.metadata.custom.elapsed_display}</span>
             {message.metadata.custom.completed_at && (
-              <span>· 完成于 {formatCompletionTime(message.metadata.custom.completed_at)}</span>
+              <span>· {formatCompletionTime(message.metadata.custom.completed_at)}</span>
             )}
           </div>
         )}
@@ -750,9 +764,9 @@ const AssistantMessage = () => {
           <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
             <ActionBarPrimitive.Root className="flex items-center gap-1">
               {/* 复制按钮 */}
-              <ActionBarPrimitive.Copy className="h-7 w-7 rounded-md hover:bg-muted transition-colors flex items-center justify-center text-muted-foreground hover:text-foreground">
+              <ActionBarPrimitive.Copy className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground">
                 {isCopied ? (
-                  <Check className="h-3.5 w-3.5 text-green-500" />
+                  <Check className="h-3.5 w-3.5 text-success" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
@@ -770,14 +784,14 @@ const SuggestionCard = ({ icon, title, description, onClick }) => {
   return (
     <button
       onClick={onClick}
-      className="flex items-start gap-3 p-4 rounded-xl border border-border bg-card hover:bg-muted/50 hover:border-primary/30 transition-all text-left group"
+      className="group flex items-start gap-2.5 rounded-md border border-border bg-card p-3 text-left transition-colors hover:bg-surface-2"
     >
-      <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary flex-shrink-0 group-hover:bg-primary/20 transition-colors">
+      <div className="grid h-8 w-8 shrink-0 place-items-center rounded-sm bg-primary-soft text-primary-text">
         {icon}
       </div>
-      <div className="flex-1 min-w-0">
-        <h3 className="font-medium text-foreground text-sm">{title}</h3>
-        <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{description}</p>
+      <div className="min-w-0 flex-1">
+        <h3 className="text-[13px] font-medium text-foreground">{title}</h3>
+        <p className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-muted-foreground">{description}</p>
       </div>
     </button>
   )
@@ -787,9 +801,9 @@ const SuggestionCard = ({ icon, title, description, onClick }) => {
 const ThreadScrollToBottom = () => {
   return (
     <ThreadPrimitive.ScrollToBottom
-      className="absolute -top-12 left-1/2 -translate-x-1/2 rounded-full shadow-md h-9 w-9 bg-white border-2 border-border hover:bg-gray-50 transition-all flex items-center justify-center"
+      className="absolute -top-11 left-1/2 grid h-8 w-8 -translate-x-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-popover transition-colors hover:bg-surface-2 hover:text-foreground"
     >
-      <svg className="w-4 h-4 text-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
       </svg>
     </ThreadPrimitive.ScrollToBottom>
@@ -804,7 +818,7 @@ const AttachmentPreview = ({ attachment, onRemove, onPreview }) => {
     <div className="relative group">
       {isImage && attachment.previewUrl ? (
         <div
-          className="relative w-16 h-16 rounded-lg overflow-hidden border border-border cursor-pointer hover:border-primary transition-colors"
+          className="relative h-14 w-14 cursor-pointer overflow-hidden rounded-md border border-border transition-colors hover:border-primary"
           onClick={() => onPreview?.(attachment)}
         >
           <img
@@ -818,7 +832,7 @@ const AttachmentPreview = ({ attachment, onRemove, onPreview }) => {
         </div>
       ) : (
         <div
-          className="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted border border-border cursor-pointer hover:border-primary transition-colors"
+          className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface-1 px-2 py-1.5 transition-colors hover:border-primary"
           onClick={() => onPreview?.(attachment)}
         >
           <FileText className="w-4 h-4 text-muted-foreground" />
@@ -834,7 +848,7 @@ const AttachmentPreview = ({ attachment, onRemove, onPreview }) => {
           e.stopPropagation()
           onRemove()
         }}
-        className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-sm"
+        className="absolute -right-1.5 -top-1.5 grid h-4 w-4 place-items-center rounded-full bg-destructive text-destructive-foreground opacity-0 transition-opacity group-hover:opacity-100"
       >
         <X className="w-3 h-3" />
       </button>
@@ -844,6 +858,7 @@ const AttachmentPreview = ({ attachment, onRemove, onPreview }) => {
 
 // 输入框组件
 const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, disabled }) => {
+  const { t } = useI18n()
   const [attachments, setAttachments] = useState([])
   const [previewModal, setPreviewModal] = useState({ open: false, attachment: null, content: null })
   const fileInputRef = useRef(null)
@@ -998,7 +1013,7 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
   return (
     <ComposerPrimitive.Root
       ref={inputRef}
-      className="mx-auto w-full max-w-[--thread-max-width] rounded-2xl border-2 border-border bg-white shadow-lg"
+      className="mx-auto w-full max-w-[720px] rounded-lg border border-border bg-card transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/15"
     >
       {/* 附件预览区域 */}
       {attachments.length > 0 && (
@@ -1016,28 +1031,29 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
         </div>
       )}
 
-      <div className="flex items-end gap-2 p-4">
+      <div className="flex items-end gap-1 px-2 pb-1.5 pt-2">
         {/* 附件按钮 */}
         <button
           type="button"
           onClick={openFilePicker}
           disabled={disabled}
-          className="h-10 w-10 rounded-full hover:bg-muted transition-colors flex items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed"
-          title="添加图片或文件"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:opacity-50"
+          title={t('chat.composer.attach')}
         >
-          <Paperclip className="h-5 w-5" />
+          <Paperclip className="h-4 w-4" />
         </button>
 
         <ComposerPrimitive.Input
           rows={1}
           disabled={disabled}
-          className="flex-1 border-0 bg-transparent px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-          placeholder="输入消息... (Enter 发送, Shift+Enter 换行)"
+          className="min-h-7 flex-1 resize-none border-0 bg-transparent px-1 py-1 text-[14px] leading-5 text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          placeholder={t('chat.composer.placeholder')}
         />
         <ComposerPrimitive.Send
-          className="h-10 w-10 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 transition-all hover:scale-105 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed shadow-md"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+          title={t('chat.composer.send')}
         >
-          <ArrowUp className="h-5 w-5" />
+          <ArrowUp className="h-4 w-4" />
         </ComposerPrimitive.Send>
       </div>
 
@@ -1054,13 +1070,13 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
       {/* 预览模态框 */}
       {previewModal.open && previewModal.attachment && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={closePreview}>
-          <div className={`bg-background border border-border rounded-lg w-full max-h-[90vh] overflow-hidden shadow-xl ${isExcel(previewModal.attachment) ? 'max-w-[95vw] lg:max-w-[90vw]' : 'max-w-5xl'}`} onClick={(e) => e.stopPropagation()}>
+          <div className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-lg border border-border bg-background shadow-dialog ${isExcel(previewModal.attachment) ? 'max-w-[95vw] lg:max-w-[90vw]' : 'max-w-5xl'}`} onClick={(e) => e.stopPropagation()}>
             {/* 头部 */}
             <div className="flex items-center justify-between p-4 border-b border-border">
-              <h3 className="text-lg font-semibold truncate">{previewModal.attachment.name}</h3>
+              <h3 className="truncate text-[13px] font-semibold">{previewModal.attachment.name}</h3>
               <button
                 onClick={closePreview}
-                className="btn btn-ghost btn-sm btn-circle"
+                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1083,7 +1099,7 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
                   <iframe
                     src={`${previewModal.attachment.previewUrl}#toolbar=0&navpanes=0`}
                     className="w-full h-full"
-                    title="PDF 预览"
+                    title="PDF"
                   />
                 </div>
               )}
@@ -1100,31 +1116,31 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
               {/* Excel预览 */}
               {isExcel(previewModal.attachment) && (
                 <div className="h-[70vh] min-h-0 w-full">
-                  <ExcelPreview
+                  <Suspense fallback={<PreviewFallback />}><ExcelPreview
                     blob={previewModal.attachment.file}
                     filename={previewModal.attachment.name}
                     className="h-full"
-                  />
+                  /></Suspense>
                 </div>
               )}
 
               {/* Word 文档预览 */}
               {isDocx(previewModal.attachment) && (
                 <div className="h-[70vh] min-h-0">
-                  <DocxPreview
+                  <Suspense fallback={<PreviewFallback />}><DocxPreview
                     blob={previewModal.attachment.file}
                     filename={previewModal.attachment.name}
                     className="h-full"
-                  />
+                  /></Suspense>
                 </div>
               )}
 
               {/* AuPage 文档预览 */}
               {isAuPage(previewModal.attachment) && (
                 <div className="h-full">
-                  <AuPageFileLoader
+                  <Suspense fallback={<PreviewFallback />}><AuPageFileLoader
                     url={previewModal.attachment.previewUrl}
-                  />
+                  /></Suspense>
                 </div>
               )}
 
@@ -1133,13 +1149,13 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
                 <div className="relative max-h-[70vh] overflow-auto">
                   {previewModal.content === null ? (
                     <div className="flex justify-center py-8">
-                      <span className="loading loading-spinner loading-lg"></span>
+                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                     </div>
                   ) : isMarkdownContent(previewModal.content, previewModal.attachment.name) ? (
                     <SimpleMarkdownPreview content={previewModal.content} fileName={previewModal.attachment.name} />
                   ) : (
                     <pre className="whitespace-pre-wrap break-words text-sm bg-muted rounded p-4 font-mono border border-border">
-                      {previewModal.content || '无法加载文件内容'}
+                      {previewModal.content || t('common.unknown')}
                     </pre>
                   )}
                 </div>
@@ -1149,7 +1165,7 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
               {!isImage(previewModal.attachment) && !isPDF(previewModal.attachment) && !isCSV(previewModal.attachment) && !isExcel(previewModal.attachment) && !isDocx(previewModal.attachment) && !isText(previewModal.attachment) && !isAuPage(previewModal.attachment) && (
                 <div className="text-center py-8">
                   <div className="text-muted-foreground mb-4">
-                    <p>暂不支持该文件类型的在线预览。</p>
+                    <p>{t('chat.attachment.unsupported')}</p>
                   </div>
                 </div>
               )}
@@ -1162,6 +1178,7 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
 }
 
 export function ChatThread({ threadId, onThreadCreated }) {
+  const { t } = useI18n()
   const { productName } = useAppConfig()
   const [quickPrompts, setQuickPrompts] = useState([])
 
@@ -1287,36 +1304,33 @@ export function ChatThread({ threadId, onThreadCreated }) {
     <StreamingMessageIdContext.Provider value={streamingMessageId}>
     <ThreadPrimitive.Root
       className="flex h-full flex-col bg-background"
-      style={{ '--thread-max-width': '64rem' }}
+      style={{ '--thread-max-width': '720px' }}
     >
       <ThreadPrimitive.Viewport
         ref={viewportRef}
-        className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll px-4 pt-4"
+        className="relative flex flex-1 flex-col overflow-y-auto px-4 pt-2"
       >
         {thread.isLoading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-background z-50">
-            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary mb-4"></div>
-            <p className="text-muted-foreground text-sm">正在加载历史消息...</p>
+          <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-background">
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+            <p className="text-xs text-muted-foreground">{t('chat.loadingHistory')}</p>
           </div>
         )}
 {!thread.isLoading && (
           <>
             <ThreadPrimitive.If empty>
-              <div className="flex flex-col items-center justify-center h-full text-center space-y-6 py-12">
-                <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center">
-                  <Bot className="w-8 h-8 text-primary" />
+              <div className="flex h-full flex-col items-center justify-center gap-6 py-10 text-center">
+                <div className="grid h-11 w-11 place-items-center rounded-lg bg-primary-soft text-primary-text">
+                  <Bot className="h-5 w-5" />
                 </div>
-                <div className="space-y-2">
-                  <h2 className="text-3xl font-bold">
-                    <span className="text-muted-foreground">欢迎使用</span>
-                    <span className="text-primary ml-2">{productName}</span>
-                  </h2>
-                  <p className="text-muted-foreground text-lg max-w-md mt-2">
-                    我是一个智能助手，可以帮助你完成各种任务
+                <div className="space-y-1.5">
+                  <h2 className="text-[20px] font-semibold tracking-[-0.01em]">{productName}</h2>
+                  <p className="mx-auto max-w-md text-[13px] leading-5 text-muted-foreground">
+                    {t('chat.empty.subtitle')}
                   </p>
                 </div>
                 {quickPrompts.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-2xl mt-4">
+                  <div className="mt-1 grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
                     {quickPrompts.map((prompt) => (
                       <SuggestionCard
                         key={prompt.id}
@@ -1339,13 +1353,13 @@ export function ChatThread({ threadId, onThreadCreated }) {
           </>
         )}
 
-        <div className="h-24 shrink-0" />
+        <div className="h-20 shrink-0" />
 
-        <div className="sticky bottom-0 mx-auto mt-auto flex w-full max-w-[--thread-max-width] flex-col gap-4 overflow-visible rounded-t-2xl bg-background pb-4 pt-2">
+        <div className="sticky bottom-0 mx-auto mt-auto flex w-full max-w-[720px] flex-col gap-2 overflow-visible bg-background pb-3 pt-2">
           {inferenceNotReady && (
-            <div className="mx-auto w-full px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-sm flex items-center gap-2">
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-              <span>LLM 推理服务正在启动中，请稍候...</span>
+            <div className="mx-auto flex w-full items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              <span>{t('chat.starting')}</span>
             </div>
           )}
           {isQueued && !thread.isLoading && <QueueStatus position={queuePosition} />}

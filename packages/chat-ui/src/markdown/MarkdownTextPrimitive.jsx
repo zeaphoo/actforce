@@ -1,11 +1,51 @@
 import { useContext, useMemo, createContext } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
+import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import langBash from 'react-syntax-highlighter/dist/esm/languages/prism/bash'
+import langCss from 'react-syntax-highlighter/dist/esm/languages/prism/css'
+import langGo from 'react-syntax-highlighter/dist/esm/languages/prism/go'
+import langJava from 'react-syntax-highlighter/dist/esm/languages/prism/java'
+import langJavascript from 'react-syntax-highlighter/dist/esm/languages/prism/javascript'
+import langJson from 'react-syntax-highlighter/dist/esm/languages/prism/json'
+import langJsx from 'react-syntax-highlighter/dist/esm/languages/prism/jsx'
+import langMarkdown from 'react-syntax-highlighter/dist/esm/languages/prism/markdown'
+import langPython from 'react-syntax-highlighter/dist/esm/languages/prism/python'
+import langRust from 'react-syntax-highlighter/dist/esm/languages/prism/rust'
+import langSql from 'react-syntax-highlighter/dist/esm/languages/prism/sql'
+import langTsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx'
+import langTypescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript'
+import langYaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml'
+
 import { MessagePartContext } from '../runtime/context.js'
 import { useAuiState } from '../state/useAuiState.js'
 import { useSmoothText } from './useSmoothText.js'
+
+// Register only the languages we actually render in chat. Registering Prism's
+// full language set pulls hundreds of KB into the first screen.
+for (const [name, language] of Object.entries({
+  bash: langBash,
+  css: langCss,
+  go: langGo,
+  java: langJava,
+  javascript: langJavascript,
+  json: langJson,
+  jsx: langJsx,
+  markdown: langMarkdown,
+  python: langPython,
+  rust: langRust,
+  sql: langSql,
+  tsx: langTsx,
+  typescript: langTypescript,
+  yaml: langYaml,
+})) {
+  SyntaxHighlighter.registerLanguage(name, language)
+}
+SyntaxHighlighter.registerLanguage('js', langJavascript)
+SyntaxHighlighter.registerLanguage('ts', langTypescript)
+SyntaxHighlighter.registerLanguage('sh', langBash)
+SyntaxHighlighter.registerLanguage('yml', langYaml)
 
 // Context to pass pre props from PreOverride to CodeBlock (like assistant-ui)
 const PreContext = createContext(null)

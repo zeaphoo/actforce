@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { renderAsync } from 'docx-preview'
 import JSZip from 'jszip'
+import { getAuthHeaders } from '../lib/auth'
+import { useI18n } from '../lib/i18n'
 
 function DocxPreview({ src, blob, arrayBuffer, filename = '', className = '' } = {}) {
+  const { t } = useI18n()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const containerRef = useRef(null)
@@ -35,14 +38,11 @@ function DocxPreview({ src, blob, arrayBuffer, filename = '', className = '' } =
           data = await blob.arrayBuffer()
         }
         if (!data) {
-          const token = localStorage.getItem('token')
-          const headers = {}
-          if (token) headers.Authorization = `Bearer ${token}`
           const resp = await fetch(String(src), {
             credentials: 'include',
-            headers,
+            headers: getAuthHeaders(),
           })
-          if (!resp.ok) throw new Error(resp.statusText || '下载失败')
+          if (!resp.ok) throw new Error(resp.statusText || t('files.downloadFailed'))
           data = await resp.arrayBuffer()
         }
         if (loadReqIdRef.current.v !== rid) return
@@ -52,7 +52,7 @@ function DocxPreview({ src, blob, arrayBuffer, filename = '', className = '' } =
         
         const container = containerRef.current
         if (!container) {
-          throw new Error('渲染容器不可用')
+          throw new Error('DOCX_NO_CONTAINER')
         }
         
         // 清空容器内容，避免重复渲染
@@ -60,7 +60,7 @@ function DocxPreview({ src, blob, arrayBuffer, filename = '', className = '' } =
 
         // 验证数据是否有效
         if (!data || data.byteLength === 0) {
-          throw new Error('文件数据为空')
+          throw new Error('DOCX_EMPTY')
         }
 
         // 验证 docx 文件结构是否有效
@@ -70,28 +70,17 @@ function DocxPreview({ src, blob, arrayBuffer, filename = '', className = '' } =
           if (!zip.file('word/document.xml')) {
             // 可能是旧的 .doc 格式或其他格式
             const isDocExt = ext === 'doc'
-            throw new Error(
-              isDocExt 
-                ? '此文件是 .doc 格式，不是 .docx 格式。请用 Word 打开后另存为 .docx 格式'
-                : '此文件不是有效的 .docx 格式'
-            )
+            throw new Error(isDocExt ? 'DOCX_LEGACY' : 'DOCX_INVALID')
           }
           // 如果 .doc 文件包含 word/document.xml，说明它实际上是 docx 格式
           if (ext === 'doc') {
             console.log('File has .doc extension but contains docx structure, will render normally')
           }
         } catch (zipError) {
-          // JSZip 验证失败，直接抛出友好的错误信息
-          if (zipError.message.includes('不是有效的') || zipError.message.includes('请用 Word 打开')) {
-            throw zipError
-          }
-          // 其他 ZIP 解析错误
+          // JSZip 验证失败：.doc 视为旧格式，其它视为损坏
+          if (zipError.message.startsWith('DOCX_')) throw zipError
           const isDocExt = ext === 'doc'
-          throw new Error(
-            isDocExt
-              ? '⚠️ 此 .doc 文件不是 ZIP 格式（可能是旧的 .doc 二进制格式或文件已损坏）。\n\n解决方案：\n1. 用 Word 或 WPS 打开此文件\n2. 另存为 ".docx" 格式\n3. 重新上传'
-              : '文件不是有效的 ZIP 格式（.docx 文件应该是 ZIP 压缩包）。文件可能已损坏。'
-          )
+          throw new Error(isDocExt ? 'DOCX_LEGACY' : 'DOCX_CORRUPT')
         }
 
         await renderAsync(data, container, container, {
@@ -109,20 +98,15 @@ function DocxPreview({ src, blob, arrayBuffer, filename = '', className = '' } =
         if (loadReqIdRef.current.v !== rid) return
         console.error('DocxPreview render error:', e)
         
-        // 提供更友好的错误信息
-        let errorMsg = e?.message || String(e || '解析失败')
-        
-        // 检测特定错误类型并提供针对性建议
-        if (errorMsg.includes('childNodes') || errorMsg.includes('null')) {
-          errorMsg = '文档格式不兼容或已损坏，无法预览。建议：1) 尝试用 Word 打开并另存为新文件 2) 下载后查看'
-        } else if (errorMsg.includes('不是 ZIP 格式') || errorMsg.includes('二进制格式')) {
-          // 真正的 .doc 二进制格式
-          if (!errorMsg.includes('⚠️')) {
-            errorMsg = '⚠️ 此文件是旧的 .doc 二进制格式，不支持在线预览。\n\n解决方案：\n1. 用 Microsoft Word 或 WPS 打开此文件\n2. 点击"文件" → "另存为"\n3. 选择格式为 ".docx"\n4. 重新上传新文件'
-          }
-        }
-        // 其他错误保持原样（包括扩展名不匹配的情况）
-        
+        const code = e?.message || ''
+        let errorMsg
+        if (code === 'DOCX_EMPTY') errorMsg = t('files.docxEmpty')
+        else if (code === 'DOCX_INVALID' || code === 'DOCX_NO_CONTAINER') errorMsg = t('files.docxInvalid')
+        else if (code === 'DOCX_LEGACY') errorMsg = t('files.docxLegacy')
+        else if (code === 'DOCX_CORRUPT' || code.includes('childNodes') || code.includes('null'))
+          errorMsg = t('files.docxCorrupt')
+        else errorMsg = t('files.docxRenderFailed')
+
         setError(errorMsg)
       } finally {
         if (loadReqIdRef.current.v !== rid) return
@@ -134,7 +118,7 @@ function DocxPreview({ src, blob, arrayBuffer, filename = '', className = '' } =
   const title = filename || (src ? String(src).split('/').pop() || '' : '')
 
   if (!src && !blob && !arrayBuffer) {
-    return <div className={`text-sm text-muted-foreground ${className}`}>暂无预览内容</div>
+    return <div className={`text-sm text-muted-foreground ${className}`}>{t('files.noContent')}</div>
   }
 
   return (
@@ -142,9 +126,9 @@ function DocxPreview({ src, blob, arrayBuffer, filename = '', className = '' } =
       <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
         <div className="min-w-0">
           <div className="text-sm font-semibold truncate" title={title}>
-            {title || 'Word 文档'}
+            {title || t('files.wordDocument')}
           </div>
-          <div className="text-xs text-muted-foreground">Word 文档预览</div>
+          <div className="text-xs text-muted-foreground">{t('files.wordPreview')}</div>
         </div>
       </div>
 

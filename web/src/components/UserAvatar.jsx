@@ -16,7 +16,7 @@ export function UserAvatar({ user, size = 'md', className = '' }) {
   // 匿名用户显示灰色头像
   if (!user) {
     return (
-      <div className={`${sizeClasses[size]} rounded-full bg-muted flex items-center justify-center text-muted-foreground ${className}`}>
+      <div className={`${sizeClasses[size]} rounded-full bg-surface-2 flex items-center justify-center text-muted-foreground ${className}`}>
         <User className="h-1/2 w-1/2" />
       </div>
     )
@@ -27,7 +27,7 @@ export function UserAvatar({ user, size = 'md', className = '' }) {
   const isAdmin = user.role === 'admin'
   
   return (
-    <div className={`${sizeClasses[size]} rounded-full ${isAdmin ? 'bg-amber-500/20 text-amber-600' : 'bg-primary/20 text-primary'} flex items-center justify-center font-medium ${className}`}>
+    <div className={`${sizeClasses[size]} rounded-full ${isAdmin ? 'bg-warning/15 text-warning' : 'bg-primary-soft text-primary-text'} flex items-center justify-center font-medium ${className}`}>
       {initial.toUpperCase()}
     </div>
   )

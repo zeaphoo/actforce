@@ -78,6 +78,9 @@ pnpm dev     # http://127.0.0.1:5193，/api 代理到 5020
 pnpm build   # 产物输出到 web/dist
 ```
 
+前端结构：顶部导航（`/chat`、`/files`）+ 路由化设置（`/settings/*`）；支持中英双语与明暗主题，
+构建基线 Chrome 84+。设计与样张见 `docs/frontend-redesign-spec.md`、`docs/mockups/`。
+
 后端从仓库根目录读取 `web/dist`。
 
 ### 桌面
