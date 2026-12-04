@@ -17,7 +17,7 @@ export default function ChatPage() {
   const navigate = useNavigate()
   const { t } = useI18n()
   const { identityId } = useAuth()
-  const { threads, loading, createThread, addThread, deleteThread } = useThreads(identityId)
+  const { threads, loading, createThread, addThread, updateThread, deleteThread } = useThreads(identityId)
   const isRunning = useThreadIsRunning(threadId)
   const collapsed = useUiStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useUiStore((s) => s.toggleSidebar)
@@ -27,6 +27,7 @@ export default function ChatPage() {
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [creating, setCreating] = useState(false)
   const [artifactVisible, setArtifactVisible] = useState(Boolean(artifact))
+  const [pendingModelId, setPendingModelId] = useState(null)
 
   useEffect(() => {
     if (artifact) setArtifactVisible(true)
@@ -51,7 +52,8 @@ export default function ChatPage() {
     if (creating) return
     setCreating(true)
     try {
-      const thread = await createThread()
+      const thread = await createThread(pendingModelId)
+      setPendingModelId(null)
       navigate(`/chat/ai/${thread.id}`)
     } catch (error) {
       toast.error(error.message || t('chat.errorSend'))
@@ -64,6 +66,16 @@ export default function ChatPage() {
     if (!thread?.id) return
     addThread(thread)
     navigate(`/chat/ai/${thread.id}`, { replace: true })
+  }
+
+  const handleModelChanged = (threadId, conversation) => {
+    if (!threadId || !conversation) return
+    updateThread(threadId, {
+      llmModelId: conversation.llm_model_id || null,
+      effectiveModelId: conversation.effective_model_id || null,
+      effectiveModelName: conversation.effective_model_name || null,
+      modelFallback: Boolean(conversation.model_fallback),
+    })
   }
 
   const confirmDelete = async () => {
@@ -155,6 +167,12 @@ export default function ChatPage() {
               key={threadId || 'new'}
               threadId={threadId}
               onThreadCreated={handleThreadCreated}
+              llmModelId={activeThread?.llmModelId || null}
+              effectiveModelId={activeThread?.effectiveModelId || null}
+              effectiveModelName={activeThread?.effectiveModelName || null}
+              modelFallback={activeThread?.modelFallback || false}
+              onModelChanged={handleModelChanged}
+              onModelSelected={setPendingModelId}
             />
           </div>
           {artifactVisible ? (

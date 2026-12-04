@@ -26,7 +26,8 @@
 
 **Non-Goals:**
 
-- OAuth provider 登录、内置 provider 目录、models.dev 自动补全。
+- OAuth provider 登录、models.dev 或任何在线模型目录服务。
+- 自动发现 provider 的最新模型列表；内置预设只是可编辑的起点。
 - 本地推理服务与 LangPower 状态。
 - 每轮请求级别的临时模型覆盖；模型以会话为单位。
 - 模型级并发配额、计费、用量统计。
@@ -96,6 +97,16 @@ CREATE INDEX IF NOT EXISTS ix_llm_models_provider
 ```
 
 `model_id` 是上游 ID，`name` 是显示名；成本单位为每百万 token 的美元。`is_enabled` 承担 pi-star `enabledModels` 的简化职责，首版不做 glob 白名单。
+
+### 1b. 内置离线 Provider 预设
+
+添加 provider 时，UI 先展示编译进二进制的常用 provider 预设；选择后填入
+`name`、`api`、`base_url` 和一组常用模型，管理员只需补 API Key 再保存。
+预设不发起网络请求，也不依赖 models.dev、pi-star 运行时或任何外部目录。
+
+预设只作为起点：每个字段仍可编辑，保存时仍走正常的 provider/model 校验。
+它和“从上游 `/models` 发现模型”不同——后者需要管理员明确点击并访问自己配置的
+provider，前者完全离线。
 
 ### 2. 会话模型引用模型内部 ID
 

@@ -66,6 +66,10 @@ cargo run -p actforce
 Agent 引擎是**会话级**的：记录在 `conversations.agent_backend`，新建会话默认
 **QuickPI**（vendored 工具调用引擎）；内置的 **AgentCore** 可按会话切换（暂无 UI/环境变量）。
 
+在线大模型也是**会话级**的：管理员在「设置 → 系统管理 → 模型」配置 provider/model，
+每个会话通过 `conversations.llm_model_id` 保留自己的选择。没有数据库模型时回退到
+`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`。详见 [docs/online-llm-models.md](docs/online-llm-models.md)。
+
 QuickPI 的状态固定写在 `$ACTFORCE_DATA_ROOT/agent`（`ACTFORCE_AGENT_DIR` 可覆盖），
 不会触碰 pi 的 `~/.pi`；详见 [crates/quickpi/README.md](crates/quickpi/README.md)。
 

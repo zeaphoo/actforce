@@ -13,6 +13,10 @@ const defaultThread = {
   startedAt: null,
   isLoading: false,
   initialized: false,
+  llmModelId: null,
+  effectiveModelId: null,
+  effectiveModelName: null,
+  modelFallback: false,
 }
 
 // 每个 threadId 的 init 取消控制器
@@ -470,6 +474,23 @@ export const useThreadStore = create((set, get) => ({
       return { threads: { ...s.threads, [threadId]: { ...t, isQueued, queuePosition } } }
     }),
 
+  setThreadModel: (threadId, model) =>
+    set((s) => {
+      const t = s.threads[threadId]
+      return {
+        threads: {
+          ...s.threads,
+          [threadId]: {
+            ...(t || defaultThread),
+            llmModelId: model.llmModelId ?? null,
+            effectiveModelId: model.effectiveModelId ?? null,
+            effectiveModelName: model.effectiveModelName ?? null,
+            modelFallback: Boolean(model.modelFallback),
+          },
+        },
+      }
+    }),
+
   setThreadLoading: (threadId, isLoading) =>
     set((s) => {
       const t = s.threads[threadId]
@@ -501,14 +522,14 @@ export const useThreadStore = create((set, get) => ({
   },
 
   // ========== 发送消息 ==========
-  sendMessage: async (threadId, { text, identityId, attachments, onThreadCreated, onClearAttach, onFillToInput, inferenceReady }) => {
+  sendMessage: async (threadId, { text, identityId, attachments, onThreadCreated, onClearAttach, onFillToInput, inferenceReady, modelId }) => {
     if (!text) return
 
     const store = get()
     store.setThreadStepStatuses(threadId, {})
 
-    // 快速检查推理引擎就绪状态
-    if (!inferenceReady) {
+    // 快速检查推理引擎就绪状态。在线模型由数据库配置提供，不依赖本地推理进程。
+    if (!inferenceReady && !modelId) {
       try {
         const health = await getInferenceHealth()
         if (!health.is_ready && !health.ready) {
@@ -527,13 +548,17 @@ export const useThreadStore = create((set, get) => ({
     if (!currentThreadId) {
       store.setThreadRunning(threadId || 'pending', true)
       try {
-        const newConversation = await createConversation()
+        const newConversation = await createConversation(null, modelId)
         currentThreadId = String(newConversation.id)
         onThreadCreated?.({
           id: currentThreadId,
           title: newConversation.title || '新对话',
           createdAt: newConversation.created_at,
           updatedAt: newConversation.updated_at,
+          llmModelId: newConversation.llm_model_id || null,
+          effectiveModelId: newConversation.effective_model_id || null,
+          effectiveModelName: newConversation.effective_model_name || null,
+          modelFallback: Boolean(newConversation.model_fallback),
         })
       } catch (e) {
         console.error('Failed to create conversation:', e)

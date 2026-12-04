@@ -50,6 +50,8 @@ pub struct Conversation {
     pub id: String,
     pub title: Option<String>,
     pub owner_identity_id: String,
+    #[sqlx(default)]
+    pub llm_model_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -155,6 +157,8 @@ impl From<Message> for MessageResponse {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ConversationCreate {
     pub title: Option<String>,
+    #[serde(default)]
+    pub llm_model_id: Option<String>,
 }
 
 /// Conversation response
@@ -163,6 +167,13 @@ pub struct ConversationResponse {
     pub id: String,
     pub title: Option<String>,
     pub owner_identity_id: String,
+    pub llm_model_id: Option<String>,
+    #[serde(default)]
+    pub effective_model_id: Option<String>,
+    #[serde(default)]
+    pub effective_model_name: Option<String>,
+    #[serde(default)]
+    pub model_fallback: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
@@ -175,6 +186,10 @@ impl From<Conversation> for ConversationResponse {
             id: conv.id,
             title: conv.title,
             owner_identity_id: conv.owner_identity_id,
+            llm_model_id: conv.llm_model_id,
+            effective_model_id: None,
+            effective_model_name: None,
+            model_fallback: false,
             created_at: conv.created_at,
             updated_at: conv.updated_at,
             running: false,

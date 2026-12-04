@@ -7,6 +7,7 @@ import { SkillManagement } from '../../components/SkillManagement'
 import { QuickPromptManagement } from '../../components/QuickPromptManagement'
 import { SystemSettings } from '../../components/SystemSettings'
 import { SystemStatus } from '../../components/SystemStatus'
+import { ModelManagement } from '../../components/ModelManagement'
 
 const SECTIONS = {
   users: {
@@ -23,6 +24,11 @@ const SECTIONS = {
     titleKey: 'settings.prompts',
     descKey: 'admin.promptsDesc',
     Component: QuickPromptManagement,
+  },
+  models: {
+    titleKey: 'settings.models',
+    descKey: 'admin.modelsDesc',
+    Component: ModelManagement,
   },
   system: {
     titleKey: 'settings.system',

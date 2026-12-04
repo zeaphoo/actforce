@@ -37,7 +37,7 @@ use crate::env::{AllowedEnv, AllowedRoots};
 use crate::events::{format_duration, QuickPiEvent, QuickPiStep};
 use crate::paths::AgentPaths;
 use crate::prompt::{build_system_prompt, PromptInput};
-use crate::provider::{ModelConfig, PROVIDER_ID};
+use crate::provider::ModelConfig;
 use crate::tools::build_tools;
 
 /// A prior turn, loaded from ActForce's conversation store.
@@ -117,6 +117,8 @@ pub struct QuickPiRuntime {
     emitter: Arc<CurrentRunEmitter>,
     running: Arc<AtomicBool>,
     tool_names: Vec<String>,
+    provider_id: String,
+    api: Api,
 }
 
 impl QuickPiRuntime {
@@ -209,6 +211,8 @@ impl QuickPiRuntime {
         let session = Session::new(Arc::new(storage), None);
 
         let emitter = Arc::new(CurrentRunEmitter::new());
+        let runtime_provider_id = model.provider.clone();
+        let runtime_api = model.api.clone();
         let options = AgentHarnessOptions {
             model,
             thinking_level: quickpi_ai::types::ThinkingLevel::Off,
@@ -253,6 +257,8 @@ impl QuickPiRuntime {
             emitter,
             running: Arc::new(AtomicBool::new(false)),
             tool_names: tools.names,
+            provider_id: runtime_provider_id,
+            api: runtime_api,
         });
 
         runtime.hydrate(history).await?;
@@ -275,7 +281,7 @@ impl QuickPiRuntime {
             }
             let agent_message = match message.role.as_str() {
                 "user" => user_message(&message.content),
-                "assistant" => assistant_message(&message.content),
+                "assistant" => assistant_message(&message.content, &self.provider_id, &self.api),
                 // Tool/system messages are not part of ActForce's stored
                 // transcript; skip anything we cannot faithfully restore.
                 _ => continue,
@@ -539,10 +545,10 @@ fn user_message(text: &str) -> AgentMessage {
     })
 }
 
-fn assistant_message(text: &str) -> AgentMessage {
+fn assistant_message(text: &str, provider_id: &str, api: &Api) -> AgentMessage {
     let mut message = AssistantMessage::empty(
-        Api::OpenaiCompletions,
-        PROVIDER_ID,
+        api.clone(),
+        provider_id,
         "history",
         Utc::now().timestamp_millis(),
     );
@@ -607,12 +613,13 @@ fn truncate(value: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider::PROVIDER_ID;
 
     #[test]
     fn history_messages_round_trip_to_agent_messages() {
         let user = user_message("hello");
         assert_eq!(user.role().as_str(), "user");
-        let assistant = assistant_message("hi");
+        let assistant = assistant_message("hi", PROVIDER_ID, &Api::OpenaiCompletions);
         let text = assistant.as_assistant().and_then(assistant_text);
         assert_eq!(text.as_deref(), Some("hi"));
     }
@@ -631,8 +638,15 @@ mod tests {
                 base_url: "http://127.0.0.1:0/v1".into(),
                 api_key: None,
                 model: "faux".into(),
+                name: "Faux".into(),
+                api: "openai-completions".into(),
                 context_window: 32768,
                 max_tokens: 4096,
+                reasoning: false,
+                input: vec!["text".into()],
+                headers: Default::default(),
+                compat: None,
+                thinking_level_map: None,
             },
             allowed_roots: Vec::new(),
             system_prompt_extra: None,

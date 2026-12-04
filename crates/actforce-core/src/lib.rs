@@ -18,6 +18,7 @@ mod disks;
 mod file_ops;
 mod file_processing;
 mod inference;
+mod llm;
 mod markdown_export;
 mod models;
 mod process;

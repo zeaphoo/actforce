@@ -20,7 +20,7 @@ export async function getConversations() {
 }
 
 // 创建新对话
-export async function createConversation(title = null) {
+export async function createConversation(title = null, llmModelId = null) {
   const identityId = getStoredIdentity()
   if (!identityId) {
     throw new Error('No identity found')
@@ -31,7 +31,7 @@ export async function createConversation(title = null) {
       'Content-Type': 'application/json',
       ...getAuthHeaders(),
     },
-    body: JSON.stringify({ title }),
+    body: JSON.stringify({ title, llm_model_id: llmModelId || undefined }),
   })
   if (!response.ok) {
     throw new Error('Failed to create conversation')
@@ -123,14 +123,44 @@ export async function updateConversationTitle(threadId, title) {
   if (!identityId) {
     throw new Error('No identity found')
   }
-  const response = await fetch(`${API_BASE_URL}/conversations/${threadId}?identity_id=${encodeURIComponent(identityId)}&title=${encodeURIComponent(title)}`, {
+  const response = await fetch(`${API_BASE_URL}/conversations/${threadId}?identity_id=${encodeURIComponent(identityId)}`, {
     method: 'PATCH',
     headers: {
+      'Content-Type': 'application/json',
       ...getAuthHeaders(),
     },
+    body: JSON.stringify({ title }),
   })
   if (!response.ok) {
     throw new Error('Failed to update conversation title')
+  }
+  return await response.json()
+}
+
+
+// 更新会话模型
+export async function updateConversationModel(threadId, llmModelId) {
+  const identityId = getStoredIdentity()
+  if (!identityId) {
+    throw new Error('No identity found')
+  }
+  const response = await fetch(`${API_BASE_URL}/conversations/${threadId}?identity_id=${encodeURIComponent(identityId)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    },
+    body: JSON.stringify({ llm_model_id: llmModelId }),
+  })
+  if (!response.ok) {
+    let detail = 'Failed to update conversation model'
+    try {
+      const data = await response.json()
+      detail = data.detail || detail
+    } catch {}
+    const error = new Error(detail)
+    error.status = response.status
+    throw error
   }
   return await response.json()
 }

@@ -28,6 +28,7 @@ pub async fn init_db() -> anyhow::Result<DbPool> {
     let options = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(&CONFIG.db_path)
         .create_if_missing(true)
+        .foreign_keys(true)
         .busy_timeout(std::time::Duration::from_secs(5));
     
     let pool = SqlitePoolOptions::new()
@@ -73,24 +74,88 @@ pub async fn create_conversation(
     title: Option<String>,
     owner_identity_id: &str,
 ) -> anyhow::Result<String> {
+    create_conversation_with_model(pool, title, owner_identity_id, None).await
+}
+
+/// Create a conversation and snapshot its model.
+///
+/// `llm_model_id` wins when supplied. Otherwise the current global default is
+/// recorded so a later default change does not silently switch this
+/// conversation. `None` is valid when no model has been configured yet; the
+/// runtime then falls back to the environment (or reports a clear error).
+pub async fn create_conversation_with_model(
+    pool: &DbPool,
+    title: Option<String>,
+    owner_identity_id: &str,
+    llm_model_id: Option<&str>,
+) -> anyhow::Result<String> {
     let id = gen_prefix_time_random_id("cv", 4);
     // Snapshot the engine choice so a future default change does not silently
     // switch an existing conversation to another runtime.
     let agent_backend = AgentBackend::default().as_str();
+    let model_id = match llm_model_id {
+        Some(value) if !value.trim().is_empty() => Some(value.to_string()),
+        _ => default_llm_model_id(pool).await?,
+    };
     sqlx::query(
         r#"
-        INSERT INTO conversations (id, title, owner_identity_id, agent_backend, updated_at)
-        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+        INSERT INTO conversations (id, title, owner_identity_id, agent_backend, llm_model_id, updated_at)
+        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         "#,
     )
     .bind(&id)
     .bind(title)
     .bind(owner_identity_id)
     .bind(agent_backend)
+    .bind(model_id)
     .execute(pool)
     .await?;
     
     Ok(id)
+}
+
+/// Model recorded for a conversation, if any.
+pub async fn get_conversation_llm_model(
+    pool: &DbPool,
+    conversation_id: &str,
+) -> Option<String> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT llm_model_id FROM conversations WHERE id = ?")
+            .bind(conversation_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    row.and_then(|(value,)| value).filter(|value| !value.trim().is_empty())
+}
+
+/// Record (or clear) the model for a conversation.
+pub async fn set_conversation_llm_model(
+    pool: &DbPool,
+    conversation_id: &str,
+    llm_model_id: Option<&str>,
+) -> anyhow::Result<()> {
+    sqlx::query("UPDATE conversations SET llm_model_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(llm_model_id.filter(|value| !value.trim().is_empty()))
+        .bind(conversation_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+async fn default_llm_model_id(pool: &DbPool) -> anyhow::Result<Option<String>> {
+    let row: Option<(String,)> = sqlx::query_as(
+        r#"
+        SELECT m.id
+        FROM llm_models m
+        JOIN llm_providers p ON p.id = m.provider_id
+        WHERE m.is_default = 1 AND m.is_enabled = 1 AND p.is_enabled = 1
+        LIMIT 1
+        "#,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(id,)| id))
 }
 
 /// The engine recorded for a conversation, if any.
@@ -157,7 +222,7 @@ pub async fn get_conversations_by_identity(
         
         sqlx::query_as::<_, crate::models::Conversation>(
             r#"
-            SELECT id, title, owner_identity_id, created_at, updated_at
+            SELECT id, title, owner_identity_id, llm_model_id, created_at, updated_at
             FROM conversations
             WHERE owner_identity_id = ? AND updated_at >= datetime(?, 'unixepoch')
             ORDER BY updated_at DESC
@@ -171,7 +236,7 @@ pub async fn get_conversations_by_identity(
         // No retention limit, get all conversations
         sqlx::query_as::<_, crate::models::Conversation>(
             r#"
-            SELECT id, title, owner_identity_id, created_at, updated_at
+            SELECT id, title, owner_identity_id, llm_model_id, created_at, updated_at
             FROM conversations
             WHERE owner_identity_id = ?
             ORDER BY updated_at DESC
@@ -302,7 +367,7 @@ pub async fn get_conversation_by_id_any(
     // Build IN clause with placeholders
     let placeholders: Vec<String> = owner_identity_ids.iter().map(|_| "?".to_string()).collect();
     let query = format!(
-        "SELECT id, title, owner_identity_id, created_at, updated_at FROM conversations WHERE id = ? AND owner_identity_id IN ({})",
+        "SELECT id, title, owner_identity_id, llm_model_id, created_at, updated_at FROM conversations WHERE id = ? AND owner_identity_id IN ({})",
         placeholders.join(",")
     );
     let mut q = sqlx::query_as::<_, crate::models::Conversation>(&query)
@@ -332,7 +397,7 @@ pub async fn auto_name_conversation_if_empty(
     // Check if title is NULL or empty
     let conv = sqlx::query_as::<_, crate::models::Conversation>(
         r#"
-        SELECT id, title, owner_identity_id, created_at, updated_at
+        SELECT id, title, owner_identity_id, llm_model_id, created_at, updated_at
         FROM conversations
         WHERE id = ?
         "#,

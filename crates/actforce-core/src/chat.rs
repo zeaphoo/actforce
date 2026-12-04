@@ -27,37 +27,14 @@ use quickpi::HistoryMessage;
 
 use crate::{
     database::{
-        create_conversation, create_message, create_message_with_id, get_messages_by_conversation, 
-        get_conversations_by_identity, get_identity_ids_for_user, DbPool, update_conversation_title,
-        get_conversation_by_id_any, auto_name_conversation_if_empty
+        create_conversation, create_conversation_with_model, create_message, create_message_with_id,
+        get_messages_by_conversation, get_conversations_by_identity, get_identity_ids_for_user, DbPool,
+        update_conversation_title, get_conversation_by_id_any, auto_name_conversation_if_empty,
+        set_conversation_llm_model
     },
     models::{ChatRequest, MessageResponse, ConversationResponse, ConversationCreate},
     attachment_handler::{save_single_attachment_from_base64, get_attachment_file_path},
 };
-
-/// LLM client configuration - dynamically built from environment
-fn get_llm_base_url() -> String {
-    let auto_start = std::env::var("INFERENCE_AUTO_START")
-        .map(|v| v.to_lowercase() == "true")
-        .unwrap_or(false);
-
-    if auto_start {
-        // 使用本地启动的推理服务
-        format!("http://{}:{}/v1", CONFIG.inference_host, CONFIG.inference_port)
-    } else {
-        // 使用远端 LLM 服务
-        std::env::var("LLM_BASE_URL")
-            .unwrap_or_else(|_| format!("http://{}:{}/v1", CONFIG.inference_host, CONFIG.inference_port))
-    }
-}
-
-fn get_llm_api_key() -> Option<String> {
-    std::env::var("LLM_API_KEY").ok()
-}
-
-fn get_llm_model() -> String {
-    CONFIG.llm_model.clone()
-}
 
 /// Chat completion message (supports both text and multimodal)
 #[derive(Debug, Clone, Serialize)]
@@ -424,7 +401,13 @@ async fn send_message(
     // Build messages with attachments
     let messages = build_messages_with_attachments(history, &request.message, attachments_meta);
     
-    // Call LLM
+    // Call LLM with the conversation's resolved model.
+    let selection = crate::llm::resolve_model(pool, Some(&conversation_id))
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if selection.model.api != "openai-completions" {
+        return Err(StatusCode::CONFLICT);
+    }
     let response_content = call_llm(
         messages,
         request.temperature,
@@ -432,6 +415,7 @@ async fn send_message(
         request.max_tokens,
         request.enable_thinking,
         request.chat_template_args,
+        &selection.model,
     ).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     
@@ -674,11 +658,32 @@ async fn handle_ws_send(tx: WsTx, state: ChatState, identity_id: String, data: s
         identity_id: Some(identity_id.clone()),
         user_id: None,
     };
+    let selection = match crate::llm::resolve_model(&state.db_pool, Some(&conversation_id)).await {
+        Ok(selection) => selection,
+        Err(error) => {
+            error!("AgentCore model resolution failed: {}", error);
+            ws_send_err(&tx, &conversation_id, "没有可用的模型，请先在系统管理中配置在线模型").await;
+            return;
+        }
+    };
+    if selection.model.api != "openai-completions" {
+        ws_send_err(
+            &tx,
+            &conversation_id,
+            "当前会话的模型协议需要 QuickPI 引擎；请切换模型或使用 QuickPI 会话",
+        )
+        .await;
+        return;
+    }
     let llm_config = LLMConfig {
-        base_url: get_llm_base_url(), api_key: get_llm_api_key(),
-        model: Some(get_llm_model()), debug: crate::config::CONFIG.llm_debug,
-        max_retries: 3, retry_min_wait_secs: 1, retry_max_wait_secs: 10,
-        max_seq_len: crate::config::CONFIG.llm_max_seq_len,
+        base_url: selection.model.base_url.clone(),
+        api_key: selection.model.api_key.clone(),
+        model: Some(selection.model.model_id.clone()),
+        debug: crate::config::CONFIG.llm_debug,
+        max_retries: 3,
+        retry_min_wait_secs: 1,
+        retry_max_wait_secs: 10,
+        max_seq_len: selection.model.context_window as usize,
     };
 
     state.loop_manager.mark_in_flight(&conversation_id, 1).await;
@@ -874,6 +879,46 @@ async fn conversation_agent_backend(pool: &DbPool, conversation_id: &str) -> Age
 }
 
 
+/// Fill the effective model fields used by the chat model picker.
+async fn enrich_conversation_response(
+    pool: &DbPool,
+    mut response: ConversationResponse,
+) -> ConversationResponse {
+    match crate::llm::resolve_model(pool, Some(&response.id)).await {
+        Ok(selection) => {
+            response.effective_model_name = Some(selection.model.name.clone());
+            response.effective_model_id = if selection.model.provider_id == "env" {
+                None
+            } else {
+                Some(selection.model.model_row_id.clone())
+            };
+            response.model_fallback = selection.fallback;
+        }
+        Err(_) => {
+            response.effective_model_id = None;
+            response.effective_model_name = None;
+            response.model_fallback = false;
+        }
+    }
+    response
+}
+
+async fn conversation_is_running(state: &ChatState, conversation_id: &str) -> bool {
+    if state.quickpi.is_running(conversation_id).await {
+        return true;
+    }
+    state
+        .loop_manager
+        .is_running_by_subject(conversation_id)
+        .await
+}
+
+#[derive(Debug, Deserialize)]
+struct ConversationUpdate {
+    title: Option<String>,
+    llm_model_id: Option<String>,
+}
+
 /// Stream a QuickPI run into the websocket.
 async fn run_quickpi_send(
     tx: WsTx,
@@ -884,6 +929,15 @@ async fn run_quickpi_send(
     attachments: Option<Vec<Attachment>>,
 ) {
     let cid = conversation_id.as_str();
+
+    let selection = match crate::llm::resolve_model(&state.db_pool, Some(cid)).await {
+        Ok(selection) => selection,
+        Err(error) => {
+            error!("QuickPI model resolution failed: {}", error);
+            ws_send_err(&tx, cid, "没有可用的模型，请先在系统管理中配置在线模型").await;
+            return;
+        }
+    };
 
     // History comes from SQLite (the product's source of truth). Drop the user
     // turn we just inserted: it is sent explicitly below.
@@ -910,7 +964,16 @@ async fn run_quickpi_send(
         }
     };
 
-    let session = match state.quickpi.get_or_create(cid, &history).await {
+    let session = match state
+        .quickpi
+        .get_or_create(
+            cid,
+            &history,
+            Some(selection.model.to_quickpi_config()),
+            Some(selection.model.fingerprint.clone()),
+        )
+        .await
+    {
         Ok(session) => session,
         Err(error) => {
             error!("QuickPI session create failed: {}", error);
@@ -1139,6 +1202,7 @@ pub async fn call_llm(
     max_tokens: Option<i32>,
     enable_thinking: Option<bool>,
     chat_template_args: Option<Value>,
+    model: &crate::llm::ResolvedModel,
 ) -> anyhow::Result<String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
@@ -1163,12 +1227,12 @@ pub async fn call_llm(
     }
     
     // Token-aware truncation
-    let max_seq_len = crate::config::CONFIG.llm_max_seq_len;
+    let max_seq_len = model.context_window as usize;
     let output_budget = std::cmp::max(2048, max_seq_len / 5);
     let messages = truncate_completion_messages(messages, max_seq_len, output_budget);
 
     let request = ChatCompletionRequest {
-        model: get_llm_model().to_string(),
+        model: model.model_id.clone(),
         messages,
         temperature: temperature.or(Some(0.6)),
         top_p: top_p.or(Some(0.9)),
@@ -1182,8 +1246,15 @@ pub async fn call_llm(
         tracing::debug!("LLM 请求: {}", serde_json::to_string_pretty(&request).unwrap_or_default());
     }
     
-    let response = client
-        .post(format!("{}/chat/completions", get_llm_base_url()))
+    let mut request_builder = client
+        .post(format!("{}/chat/completions", model.base_url.trim_end_matches('/')));
+    if let Some(key) = model.api_key.as_deref() {
+        request_builder = request_builder.header("Authorization", format!("Bearer {key}"));
+    }
+    for (name, value) in &model.headers {
+        request_builder = request_builder.header(name, value);
+    }
+    let response = request_builder
         .json(&request)
         .send()
         .await?;
@@ -1237,11 +1308,11 @@ async fn list_conversations(
     let mut seen = std::collections::HashSet::new();
     all_conversations.retain(|c| seen.insert(c.id.clone()));
 
-    // Check running status for each conversation
+    // Check running status and resolve the effective model for each conversation.
     let mut responses = Vec::new();
     for conv in all_conversations {
-        let running = state.loop_manager.is_running_by_subject(&conv.id).await;
-        let mut resp = ConversationResponse::from(conv);
+        let running = conversation_is_running(&state, &conv.id).await;
+        let mut resp = enrich_conversation_response(&state.db_pool, ConversationResponse::from(conv)).await;
         resp.running = running;
         responses.push(resp);
     }
@@ -1260,8 +1331,23 @@ async fn create_conversation_handler(
     let identity_id = extract_identity_id(&headers)
         .ok_or(StatusCode::UNAUTHORIZED)?;
     
-    let id = create_conversation(&state.db_pool, request.title, &identity_id).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let requested_model = request.llm_model_id.filter(|value| !value.trim().is_empty());
+    if let Some(model_id) = requested_model.as_deref() {
+        match crate::llm::model_is_enabled(&state.db_pool, model_id).await {
+            Ok(true) => {}
+            Ok(false) => return Err(StatusCode::CONFLICT),
+            Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    }
+
+    let id = create_conversation_with_model(
+        &state.db_pool,
+        request.title,
+        &identity_id,
+        requested_model.as_deref(),
+    )
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     
     // Get the created conversation
     let conversations = get_conversations_by_identity(&state.db_pool, &identity_id).await
@@ -1271,7 +1357,9 @@ async fn create_conversation_handler(
         .find(|c| c.id == id)
         .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     
-    Ok(AxumJson(ConversationResponse::from(conversation)))
+    Ok(AxumJson(
+        enrich_conversation_response(&state.db_pool, ConversationResponse::from(conversation)).await,
+    ))
 }
 
 /// Get messages handler
@@ -1362,13 +1450,17 @@ async fn get_conversation_running_handler(
     })))
 }
 
-/// Update conversation title handler
+/// Update conversation title / model.
+///
+/// JSON `{title?, llm_model_id?}` is the current API; the legacy `?title=`
+/// query is accepted for one release.
 async fn update_conversation_handler(
     State(state): State<ChatState>,
     headers: HeaderMap,
     axum::extract::Path(id): axum::extract::Path<String>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> Result<AxumJson<serde_json::Value>, StatusCode> {
+    payload: Option<Json<ConversationUpdate>>,
+) -> Result<AxumJson<ConversationResponse>, StatusCode> {
     check_anonymous_allowed(&state.db_pool, &headers).await?;
 
     let identity_id = extract_identity_id(&headers)
@@ -1376,23 +1468,53 @@ async fn update_conversation_handler(
 
     let identity_ids = resolve_identity_ids(&state.db_pool, &headers, &identity_id).await;
     
-    let title = params.get("title")
-        .ok_or(StatusCode::BAD_REQUEST)?;
-    
-    // Verify ownership
-    get_conversation_by_id_any(&state.db_pool, &id, &identity_ids).await
+    let conversation = get_conversation_by_id_any(&state.db_pool, &id, &identity_ids).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    
-    // Update title
-    update_conversation_title(&state.db_pool, &id, title).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    
-    Ok(AxumJson(json!({
-        "status": "ok",
-        "message": "conversation updated",
-        "title": title
-    })))
+
+    let body = payload.map(|Json(body)| body).unwrap_or(ConversationUpdate {
+        title: None,
+        llm_model_id: None,
+    });
+    let title = body.title.or_else(|| params.get("title").cloned());
+
+    if title.is_none() && body.llm_model_id.is_none() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    if let Some(title) = title.as_deref() {
+        update_conversation_title(&state.db_pool, &id, title)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+
+    if let Some(model_id) = body.llm_model_id {
+        if conversation_is_running(&state, &id).await {
+            return Err(StatusCode::CONFLICT);
+        }
+        let requested = if model_id.trim().is_empty() {
+            None
+        } else {
+            Some(model_id)
+        };
+        if let Some(model_id) = requested.as_deref() {
+            match crate::llm::model_is_enabled(&state.db_pool, model_id).await {
+                Ok(true) => {}
+                Ok(false) => return Err(StatusCode::CONFLICT),
+                Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+            }
+        }
+        set_conversation_llm_model(&state.db_pool, &id, requested.as_deref())
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+
+    let updated = get_conversation_by_id_any(&state.db_pool, &id, &identity_ids).await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(AxumJson(
+        enrich_conversation_response(&state.db_pool, ConversationResponse::from(updated)).await,
+    ))
 }
 
 /// Delete conversation handler

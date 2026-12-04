@@ -54,6 +54,30 @@
 - **WHEN** 管理员只填写输入成本，未填写输出、缓存读、缓存写
 - **THEN** 返回 400，不保存该模型
 
+### Requirement: 离线 Provider 预设
+
+系统 SHALL 内置一组常用在线 provider 预设，包含名称、协议、Base URL 与常用模型。预设 MUST 编译在应用内，读取预设 MUST NOT 发起任何网络请求或访问第三方目录服务。选择预设后，系统 SHALL 用预设值填充新增 provider 表单，并保留所有字段可编辑；保存时仍执行正常的 provider/model 校验。
+
+#### Scenario: 打开新增 Provider
+
+- **WHEN** 管理员点击新增 provider
+- **THEN** 立即看到内置预设列表与自定义 Provider 选项，不等待网络请求
+
+#### Scenario: 选择预设
+
+- **WHEN** 管理员选择 DeepSeek
+- **THEN** 表单填入 DeepSeek 的协议、Base URL 与常用模型，管理员只需补充 API Key 并可修改任意字段
+
+#### Scenario: 自定义 Provider
+
+- **WHEN** 管理员选择自定义 Provider
+- **THEN** 表单保持空白，由管理员手填协议与 Base URL
+
+#### Scenario: 不访问第三方目录
+
+- **WHEN** 管理员打开或使用预设列表
+- **THEN** 服务端与浏览器都不请求 models.dev 或其他外部目录
+
 ### Requirement: 密钥保护
 
 所有 provider 读取接口 MUST NOT 返回 API Key 明文。详情 SHALL 返回 `api_key_set` 与可选末四位提示。更新 MUST 支持三态：字段缺省表示保持原值，空字符串表示清除，非空字符串表示替换。服务端 MUST NOT 在日志、错误响应或模型目录中输出 API Key。

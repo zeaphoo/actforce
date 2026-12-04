@@ -316,7 +316,8 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/chat", chat_router().with_state(chat_state.clone()))
             // The frontend posts to /api/chat/ (trailing slash); register a
             // root-only router at /api/chat/ too (agentlite 307-redirects it).
-            .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state))
+            .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
+            .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
             .nest("/api/skills", skills_router().with_state(skills_state))
@@ -339,7 +340,8 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/chat", chat_router().with_state(chat_state.clone()))
             // The frontend posts to /api/chat/ (trailing slash); register a
             // root-only router at /api/chat/ too (agentlite 307-redirects it).
-            .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state))
+            .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
+            .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
             .nest("/api/skills", skills_router().with_state(skills_state))

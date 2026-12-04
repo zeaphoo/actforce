@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { KeyRound, ListChecks, MonitorDot, Settings2, ShieldCheck, Users, Wrench } from 'lucide-react'
+import { Cpu, KeyRound, ListChecks, MonitorDot, Settings2, ShieldCheck, Users, Wrench } from 'lucide-react'
 import { useAuth } from '../../lib/AuthContext'
 import { useI18n } from '../../lib/i18n'
 import { useExtensions } from '../../lib/extensions'
@@ -21,6 +21,7 @@ export default function SettingsLayout() {
         { path: '/settings/admin/users', label: t('settings.users'), icon: Users },
         { path: '/settings/admin/skills', label: t('settings.skills'), icon: Wrench },
         { path: '/settings/admin/prompts', label: t('settings.prompts'), icon: ListChecks },
+        { path: '/settings/admin/models', label: t('settings.models'), icon: Cpu },
         { path: '/settings/admin/system', label: t('settings.system'), icon: Settings2 },
         { path: '/settings/admin/status', label: t('settings.status'), icon: MonitorDot },
         ...adminTabs

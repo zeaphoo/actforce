@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agent_core::{ChatEvent, StepStatusInfo};
-use quickpi::{HistoryMessage, QuickPiEvent, QuickPiRuntime, QuickPiRuntimeConfig};
+use quickpi::{HistoryMessage, ModelConfig, QuickPiEvent, QuickPiRuntime, QuickPiRuntimeConfig};
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
@@ -25,6 +25,9 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
 pub struct QuickPiSession {
     pub runtime: Arc<QuickPiRuntime>,
+    /// Fingerprint of the provider/model configuration used to build this
+    /// session. A change means the cached harness must be rebuilt.
+    model_fingerprint: String,
     /// Events of the active/last run, replayed by `sync`.
     pub buffer: RwLock<Vec<ChatEvent>>,
     pub streaming_message_id: RwLock<Option<String>>,
@@ -34,9 +37,10 @@ pub struct QuickPiSession {
 }
 
 impl QuickPiSession {
-    fn new(runtime: Arc<QuickPiRuntime>) -> Self {
+    fn new(runtime: Arc<QuickPiRuntime>, model_fingerprint: String) -> Self {
         Self {
             runtime,
+            model_fingerprint,
             buffer: RwLock::new(Vec::new()),
             streaming_message_id: RwLock::new(None),
             started_at: RwLock::new(None),
@@ -134,18 +138,36 @@ impl QuickPiManager {
     }
 
     /// Get the conversation's session, creating and hydrating it if needed.
+    ///
+    /// `model` overrides the process-level fallback for this conversation.
+    /// `fingerprint` identifies the resolved provider/model configuration; when
+    /// it differs from the cached session, the old harness is dropped and the
+    /// transcript is rehydrated from SQLite.
     pub async fn get_or_create(
         &self,
         conversation_id: &str,
         history: &[HistoryMessage],
+        model: Option<ModelConfig>,
+        fingerprint: Option<String>,
     ) -> anyhow::Result<Arc<QuickPiSession>> {
+        let fingerprint = fingerprint.unwrap_or_default();
         if let Some(session) = self.get(conversation_id).await {
-            session.touch().await;
-            return Ok(session);
+            if session.model_fingerprint == fingerprint {
+                session.touch().await;
+                return Ok(session);
+            }
+            if session.is_running() || session.in_flight().await > 0 {
+                anyhow::bail!("conversation is running; model cannot change yet");
+            }
+            self.remove(conversation_id).await;
         }
 
-        let runtime = QuickPiRuntime::create(conversation_id, self.config.clone(), history).await?;
-        let session = Arc::new(QuickPiSession::new(runtime));
+        let mut config = self.config.clone();
+        if let Some(model) = model {
+            config.model = model;
+        }
+        let runtime = QuickPiRuntime::create(conversation_id, config, history).await?;
+        let session = Arc::new(QuickPiSession::new(runtime, fingerprint));
         let mut guard = self.sessions.write().await;
         // Another task may have created it while we were awaiting.
         if let Some(existing) = guard.get(conversation_id) {

@@ -31,6 +31,10 @@ export function useThreads(identityId) {
         title: conv.title || '',
         createdAt: conv.created_at,
         updatedAt: conv.updated_at,
+        llmModelId: conv.llm_model_id || null,
+        effectiveModelId: conv.effective_model_id || null,
+        effectiveModelName: conv.effective_model_name || null,
+        modelFallback: Boolean(conv.model_fallback),
       }))
       setThreads(mapped)
 
@@ -67,13 +71,17 @@ export function useThreads(identityId) {
     return () => window.removeEventListener('thread-title-updated', onTitle)
   }, [identityId, loadThreads])
 
-  const createThread = useCallback(async () => {
-    const conversation = await createConversation()
+  const createThread = useCallback(async (llmModelId = null) => {
+    const conversation = await createConversation(null, llmModelId)
     const thread = {
       id: String(conversation.id),
       title: conversation.title || '',
       createdAt: conversation.created_at,
       updatedAt: conversation.updated_at,
+      llmModelId: conversation.llm_model_id || null,
+      effectiveModelId: conversation.effective_model_id || null,
+      effectiveModelName: conversation.effective_model_name || null,
+      modelFallback: Boolean(conversation.model_fallback),
     }
     setThreads((prev) => [thread, ...prev.filter((item) => item.id !== thread.id)])
     return thread
@@ -84,12 +92,18 @@ export function useThreads(identityId) {
     setThreads((prev) => [thread, ...prev.filter((item) => item.id !== String(thread.id))])
   }, [])
 
+  const updateThread = useCallback((threadId, patch) => {
+    setThreads((prev) => prev.map((thread) => (
+      String(thread.id) === String(threadId) ? { ...thread, ...patch } : thread
+    )))
+  }, [])
+
   const deleteThread = useCallback(async (threadId) => {
     await deleteThreadMessages(threadId)
     setThreads((prev) => prev.filter((thread) => thread.id !== threadId))
   }, [])
 
-  return { threads, loading, reload: loadThreads, createThread, addThread, deleteThread }
+  return { threads, loading, reload: loadThreads, createThread, addThread, updateThread, deleteThread }
 }
 
 export function ThreadSidebar({

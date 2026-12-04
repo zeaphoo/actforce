@@ -10,7 +10,7 @@ import {
   useExternalStoreRuntime,
   AssistantRuntimeProvider,
 } from '@actforce/chat-ui'
-import { Send, Bot, User, ArrowUp, Copy, Check, Paperclip, X, Image, FileText, Sparkles, Code, FileQuestion, Lightbulb, Download, Eye, Loader2, PanelRight } from 'lucide-react'
+import { Send, Bot, User, ArrowUp, Copy, Check, ChevronDown, Paperclip, X, Image, FileText, Sparkles, Code, FileQuestion, Lightbulb, Download, Eye, Loader2, PanelRight } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback, useMemo, createContext, useContext, Component, lazy, Suspense } from 'react'
 
 // Error boundary to catch useAuiState errors gracefully
@@ -35,6 +35,8 @@ import { useInferenceHealthContext } from '../lib/inferenceHealth'
 import { useI18n } from '../lib/i18n'
 import useUiStore from '../lib/uiStore'
 import { getAuthHeaders } from '../lib/auth'
+import { getModelCatalog } from '../lib/llm'
+import { updateConversationModel } from '../lib/api'
 import { useAuth } from '../lib/AuthContext'
 import { useAppConfig } from '../lib/AppConfigContext'
 import FileIcon from './FileIcon'
@@ -56,6 +58,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
 import { StepStatusContainer } from './StepStatus'
@@ -857,7 +860,7 @@ const AttachmentPreview = ({ attachment, onRemove, onPreview }) => {
 }
 
 // 输入框组件
-const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, disabled }) => {
+const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, disabled, modelPicker }) => {
   const { t } = useI18n()
   const [attachments, setAttachments] = useState([])
   const [previewModal, setPreviewModal] = useState({ open: false, attachment: null, content: null })
@@ -1011,6 +1014,7 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
   const isAuPage = (file) => file?.name?.endsWith('.aupage.json') || file?.name?.endsWith('.aupage')
 
   return (
+    <>
     <ComposerPrimitive.Root
       ref={inputRef}
       className="mx-auto w-full max-w-[720px] rounded-lg border border-border bg-card transition-colors focus-within:border-primary"
@@ -1174,13 +1178,111 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
         </div>
       )}
     </ComposerPrimitive.Root>
+    {modelPicker ? (
+      <div className="mx-auto mt-1 flex w-full max-w-[720px] px-1">
+        {modelPicker}
+      </div>
+    ) : null}
+    </>
   )
 }
 
-export function ChatThread({ threadId, onThreadCreated }) {
+function ModelPicker({ providers, value, effectiveName, fallback, disabled, onChange }) {
+  const { t } = useI18n()
+  const allModels = (providers || []).flatMap((provider) =>
+    (provider.models || []).map((model) => ({ ...model, providerName: provider.name }))
+  )
+  const current = allModels.find((model) => model.id === value)
+  const label = current?.name || current?.model_id || effectiveName || t('chat.model.none')
+  const hasModels = allModels.length > 0
+
+  return (
+    <div className="relative shrink-0">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            disabled={disabled || !hasModels}
+            title={fallback ? t('chat.model.fallback') : t('chat.model.select')}
+            className="flex h-6 max-w-[190px] items-center gap-1 rounded-sm border border-transparent bg-transparent px-1.5 text-[11px] leading-none text-muted-foreground transition-colors hover:border-border hover:bg-surface-2 hover:text-foreground focus-visible:border-border focus-visible:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <span className="truncate">{label}</span>
+            <ChevronDown className="h-2.5 w-2.5 shrink-0" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="max-h-[320px] w-[260px] overflow-y-auto">
+          {!hasModels ? (
+            <div className="px-2 py-2 text-[11px] text-muted-foreground">{t('chat.model.none')}</div>
+          ) : null}
+          {(providers || []).map((provider) => (
+            <div key={provider.id}>
+              <DropdownMenuLabel className="text-[10px] uppercase tracking-[0.06em] text-muted-foreground">
+                {provider.name}
+              </DropdownMenuLabel>
+              {(provider.models || []).map((model) => (
+                <DropdownMenuItem
+                  key={model.id}
+                  onSelect={() => onChange(model.id)}
+                  className="text-[12px]"
+                >
+                  <span className="min-w-0 flex-1 truncate">{model.name || model.model_id}</span>
+                  {model.id === value ? <Check className="h-3.5 w-3.5" /> : null}
+                </DropdownMenuItem>
+              ))}
+            </div>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {fallback ? (
+        <span className="absolute right-0 top-0 h-1.5 w-1.5 rounded-full bg-warning" title={t('chat.model.fallback')} />
+      ) : null}
+    </div>
+  )
+}
+
+export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveModelId, effectiveModelName, modelFallback, onModelChanged, onModelSelected }) {
   const { t } = useI18n()
   const { productName } = useAppConfig()
   const [quickPrompts, setQuickPrompts] = useState([])
+  const [modelProviders, setModelProviders] = useState([])
+  const [selectedModelId, setSelectedModelId] = useState(llmModelId || effectiveModelId || null)
+
+  useEffect(() => {
+    setSelectedModelId(llmModelId || effectiveModelId || null)
+  }, [threadId, llmModelId, effectiveModelId])
+
+  useEffect(() => {
+    let cancelled = false
+    getModelCatalog()
+      .then((data) => {
+        if (cancelled) return
+        const providers = data?.providers || []
+        setModelProviders(providers)
+        if (!llmModelId && !effectiveModelId) {
+          const models = providers.flatMap((provider) => provider.models || [])
+          const fallback = models.find((model) => model.is_default) || models[0]
+          if (fallback) setSelectedModelId(fallback.id)
+        }
+      })
+      .catch(() => { if (!cancelled) setModelProviders([]) })
+    return () => { cancelled = true }
+  }, [llmModelId, effectiveModelId])
+
+  const handleModelChange = useCallback(async (modelId) => {
+    if (!modelId || modelId === selectedModelId) return
+    if (!threadId) {
+      setSelectedModelId(modelId)
+      onModelSelected?.(modelId)
+      return
+    }
+    try {
+      const conversation = await updateConversationModel(threadId, modelId)
+      setSelectedModelId(conversation.llm_model_id || modelId)
+      onModelChanged?.(threadId, conversation)
+    } catch (error) {
+      toast.error(error.message || t('chat.model.updateFailed'))
+    }
+  }, [onModelChanged, onModelSelected, selectedModelId, t, threadId])
 
   // 从 store 读取当前 thread 的全部状态，组件销毁时数据仍在 store 中
   const defaultThread = useMemo(() => ({
@@ -1224,7 +1326,7 @@ export function ChatThread({ threadId, onThreadCreated }) {
   // LLM simply isn't running — don't mislead with a "starting" banner.
   const startingStates = ['starting', 'warming_up', 'restarting']
   const isInferenceStarting = startingStates.includes(String(processState || '').toLowerCase())
-  const inferenceNotReady = isInferenceStarting
+  const inferenceNotReady = isInferenceStarting && !selectedModelId
   const { identityId } = useAuth()
 
   // 初始化 thread：检查 running 状态、加载历史、重连 SSE（逻辑在 store 中）
@@ -1250,8 +1352,9 @@ export function ChatThread({ threadId, onThreadCreated }) {
       onClearAttach: () => clearAttachmentsRef.current?.(),
       onFillToInput: (text) => fillToInputRef.current?.(text),
       inferenceReady,
+      modelId: selectedModelId,
     })
-  }, [threadId, identityId, onThreadCreated, inferenceReady])
+  }, [threadId, identityId, onThreadCreated, inferenceReady, selectedModelId])
 
   // ========== 消息转换 ==========
   const convertMessage = useCallback((message) => {
@@ -1364,7 +1467,22 @@ export function ChatThread({ threadId, onThreadCreated }) {
           )}
           {isQueued && !thread.isLoading && <QueueStatus position={queuePosition} />}
           <ThreadScrollToBottom />
-          <Composer onAttachmentsChange={handleAttachmentsChange} clearAttachmentsRef={clearAttachmentsRef} fillToInputRef={fillToInputRef} disabled={inferenceNotReady || isRunning} />
+          <Composer
+            onAttachmentsChange={handleAttachmentsChange}
+            clearAttachmentsRef={clearAttachmentsRef}
+            fillToInputRef={fillToInputRef}
+            disabled={inferenceNotReady || isRunning}
+            modelPicker={
+              <ModelPicker
+                providers={modelProviders}
+                value={selectedModelId}
+                effectiveName={effectiveModelName}
+                fallback={modelFallback}
+                disabled={isRunning}
+                onChange={handleModelChange}
+              />
+            }
+          />
         </div>
       </ThreadPrimitive.Viewport>
     </ThreadPrimitive.Root>
