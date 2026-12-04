@@ -5,9 +5,14 @@ edition.workspace = true
 license.workspace = true
 
 
+[features]
+# Toggle with: RUSTFLAGS="--cfg tokio_unstable" cargo build --features tokio-console
+tokio-console = ["dep:console-subscriber", "tokio/tracing"]
+
 [dependencies]
 async-trait = "0.1"
 tokio = { workspace = true, features = ["signal"] }
+console-subscriber = { version = "0.5", optional = true }
 axum = { workspace = true, features = ["multipart", "ws"]}
 axum-server = { workspace = true }
 futures = { workspace = true }

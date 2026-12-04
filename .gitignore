@@ -33,3 +33,4 @@ yarn-error.log*
 # qsv build outputs (compiled locally, not committed)
 distribution/docker/vendor/qsv/dist/
 distribution/docker/vendor/qsv/dist-musl-static/
+target-console/

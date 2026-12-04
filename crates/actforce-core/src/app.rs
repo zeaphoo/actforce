@@ -82,6 +82,8 @@ pub fn run_with_factory(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     // 解析 CLI 参数
     let cli = cli::Cli::parse();
     
+    init_tracing();
+
     // Build the runtime explicitly so shutdown is controllable. With
     // #[tokio::main] the runtime is dropped implicitly after main returns,
     // and Runtime::drop WAITS for any in-flight spawn_blocking tasks
@@ -112,34 +114,71 @@ pub fn run_with_factory(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     std::process::exit(if result.is_ok() { 0 } else { 1 });
 }
 
-/// 启动服务器
-async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
-    dotenvy::dotenv().ok();
-    
-    // 根据 ACTFORCE_SQL_ECHO 配置设置 SQL 日志级别
+/// Builds the env filter used by both the plain and the console-enabled
+/// subscriber. `ACTFORCE_SQL_ECHO=true` turns on SQL statement logging.
+fn env_filter() -> tracing_subscriber::EnvFilter {
     let sql_echo = std::env::var("ACTFORCE_SQL_ECHO")
         .map(|v| v.to_lowercase() == "true")
         .unwrap_or(false);
-    
-    let env_filter = tracing_subscriber::EnvFilter::from_default_env()
+
+    let filter = tracing_subscriber::EnvFilter::from_default_env()
         .add_directive(tracing::Level::INFO.into());
-    
-    let env_filter = if sql_echo {
-        // 开启 SQL 语句输出
-        env_filter
+
+    if sql_echo {
+        filter
             .add_directive("sqlx::query=debug".parse().unwrap())
             .add_directive("sqlx=info".parse().unwrap())
     } else {
-        // 关闭 SQL 语句输出，只显示警告和错误
-        env_filter
+        filter
             .add_directive("sqlx::query=warn".parse().unwrap())
             .add_directive("sqlx=warn".parse().unwrap())
-    };
-    
-    tracing_subscriber::fmt()
-        .with_env_filter(env_filter)
-        .init();
-    
+    }
+}
+
+/// Installs the global tracing subscriber. Must run before the runtime is
+/// created so the console layer sees every task from the start.
+///
+/// With `--features tokio-console` and `ACTFORCE_TOKIO_CONSOLE=1`, tokio's task
+/// instrumentation is exported over gRPC on 127.0.0.1:6669 for `tokio-console`.
+/// The console server gets its own thread + runtime inside `ConsoleLayer::spawn`,
+/// so it stays reachable even when the main runtime stops making progress.
+fn init_tracing() {
+    #[cfg(feature = "tokio-console")]
+    {
+        let enabled = matches!(
+            std::env::var("ACTFORCE_TOKIO_CONSOLE").as_deref(),
+            Ok("1") | Ok("true")
+        );
+        if enabled {
+            use tracing_subscriber::prelude::*;
+
+            // The console layer must NOT sit behind the EnvFilter: tokio emits
+            // task spans at DEBUG/TRACE level, and EnvFilter added as a layer
+            // disables callsites globally (that would silently record nothing).
+            // Scope the filter to the fmt layer instead.
+            tracing_subscriber::registry()
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_filter(env_filter()),
+                )
+                .with(
+                    console_subscriber::ConsoleLayer::builder()
+                        .with_default_env()
+                        .spawn(),
+                )
+                .init();
+            tracing::info!("tokio-console: serving on grpc://127.0.0.1:6669");
+            return;
+        }
+    }
+
+    tracing_subscriber::fmt().with_env_filter(env_filter()).init();
+}
+
+/// 启动服务器
+async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+
     info!("Starting ActForce v{}", VERSION);
     info!("Data root: {}", CONFIG.data_root.display());
     // Inject storage paths into agent-core (chat loops, attachments, outputs)
@@ -395,11 +434,29 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
         }
     });
     
-    // Spawn shutdown handler
+    // Spawn shutdown handler.
+    //
+    // The second phase is the important part: a single `ctrl_c()` future is
+    // one-shot, so once the first signal fired, tokio's signal driver kept
+    // swallowing every later SIGINT and the process could no longer be stopped
+    // with Ctrl+C if shutdown stalled (wedged accept loop, inference process
+    // that will not die, blocking pool join). Always keep a listener armed and
+    // force-exit on a second signal or after a hard deadline.
     tokio::spawn(async move {
         tokio::signal::ctrl_c().await.ok();
-        info!("Received shutdown signal, cleaning up...");
+        info!("Received shutdown signal, cleaning up... (press Ctrl+C again to force quit)");
         shutdown_handle.shutdown();
+
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                warn!("Second shutdown signal, forcing exit");
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {
+                warn!("Graceful shutdown did not finish within 15s, forcing exit");
+            }
+        }
+
+        std::process::exit(130);
     });
     
     if has_tls {

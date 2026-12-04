@@ -965,8 +965,12 @@ pub async fn start_file_monitoring() {
 async fn start_file_watcher(raw_dir: &Path, tx: tokio_mpsc::Sender<()>) -> Result<()> {
     use tokio::time::sleep;
     
-    let (sync_tx, sync_rx) = std::sync::mpsc::channel();
-    
+    // Tokio channel: the notify callback runs on notify's own thread, so the
+    // send must never block. A `std::sync::mpsc` receiver would block the
+    // async task's worker thread for up to a second per `recv_timeout` and the
+    // loop below never yields, permanently occupying one runtime worker.
+    let (sync_tx, mut sync_rx) = tokio_mpsc::unbounded_channel();
+
     // 创建 watcher
     let mut watcher: RecommendedWatcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
         match res {
@@ -989,29 +993,23 @@ async fn start_file_watcher(raw_dir: &Path, tx: tokio_mpsc::Sender<()>) -> Resul
     
     // 转发事件到 async channel
     loop {
-        match sync_rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(()) => {
-                // 等待防抖时间
-                sleep(debounce_duration).await;
-                
-                // 清空队列中的所有事件
-                while sync_rx.try_recv().is_ok() {}
-                
-                // 触发处理
-                if tx.send(()).await.is_err() {
-                    break;
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // 超时，继续等待
-                continue;
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                break;
-            }
+        // 等待第一个事件（挂起而不是阻塞线程）
+        if sync_rx.recv().await.is_none() {
+            break;
+        }
+
+        // 等待防抖时间
+        sleep(debounce_duration).await;
+
+        // 清空队列中的所有事件
+        while sync_rx.try_recv().is_ok() {}
+
+        // 触发处理
+        if tx.send(()).await.is_err() {
+            break;
         }
     }
-    
+
     Ok(())
 }
 
