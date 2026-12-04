@@ -191,7 +191,13 @@ function AppFrame() {
       ) : null}
       <main className="min-h-0 flex-1 overflow-hidden">
         <Suspense fallback={<Splash />}>
-        <ErrorBoundary key={location.pathname}>
+        {/*
+          Reset the error boundary per top-level section, not per URL. Keying it
+          by `pathname` remounted the whole route on every navigation, so
+          switching conversations rebuilt the chat page (sidebar refetch,
+          skeleton flash, scroll reset) even though only :threadId changed.
+        */}
+        <ErrorBoundary key={location.pathname.split('/')[1] || 'root'}>
         <Routes>
           <Route path="/" element={<Navigate to="/chat" replace />} />
           <Route
