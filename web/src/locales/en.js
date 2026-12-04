@@ -95,6 +95,8 @@ const en = {
       updateFailed: 'Failed to switch model',
     },
     search: 'Search conversations…',
+    searchEmpty: 'No matching conversations.',
+    searchClear: 'Clear search',
     untitled: 'New chat',
     groups: {
       direct: 'Direct',

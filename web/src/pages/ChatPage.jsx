@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Loader2, PanelLeft, PanelLeftOpen, PanelRight, Plus } from 'lucide-react'
+import { PanelLeft, PanelLeftOpen, PanelRight } from 'lucide-react'
 import { ChatThread } from '../components/Thread'
 import { ThreadSidebar, useThreads } from '../components/ThreadSidebar'
 import { ArtifactPane } from '../components/chat/ArtifactPane'
@@ -97,7 +97,6 @@ export default function ChatPage() {
         activeThreadId={threadId}
         loading={loading}
         collapsed={collapsed}
-        onToggle={toggleSidebar}
         onSelect={(id) => navigate(`/chat/ai/${id}`)}
         onCreate={handleCreate}
         onDelete={setDeleteTarget}
@@ -105,64 +104,52 @@ export default function ChatPage() {
         onCloseMobile={() => setMobileOpen(false)}
       />
 
-      <section className="flex min-w-0 flex-1 flex-col bg-background">
-        <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border bg-card px-3">
-          <button
-            type="button"
-            onClick={() => {
-              if (window.matchMedia('(max-width: 899px)').matches) setMobileOpen(true)
-              else toggleSidebar()
-            }}
-            title={collapsed ? t('chat.expand') : t('chat.collapse')}
-            aria-label={collapsed ? t('chat.expand') : t('chat.collapse')}
-            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
-          >
-            {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeft className="h-4 w-4" />}
-          </button>
-
-          <div className="flex min-w-0 items-baseline gap-2">
-            <span className="truncate text-[14px] font-semibold">{title}</span>
-            <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:flex">
-              <span
-                className={cn(
-                  'h-1.5 w-1.5 rounded-full',
-                  isRunning ? 'bg-action' : 'bg-success',
-                )}
-              />
-              {isRunning ? t('chat.running') : t('chat.ready')}
-            </span>
-          </div>
-
-          <div className="flex-1" />
-
-          <div className="flex items-center gap-1">
+      <section className="flex min-h-0 min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border bg-card px-3">
             <button
               type="button"
-              onClick={handleCreate}
-              disabled={creating}
-              title={t('chat.new')}
-              aria-label={t('chat.new')}
+              onClick={() => {
+                if (window.matchMedia('(max-width: 899px)').matches) setMobileOpen(true)
+                else toggleSidebar()
+              }}
+              title={collapsed ? t('chat.expand') : t('chat.collapse')}
+              aria-label={collapsed ? t('chat.expand') : t('chat.collapse')}
               className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
             >
-              {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+              {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeft className="h-4 w-4" />}
             </button>
+
+            <div className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate text-[14px] font-semibold">{title}</span>
+              <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:flex">
+                <span
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    isRunning ? 'bg-action' : 'bg-success',
+                  )}
+                />
+                {isRunning ? t('chat.running') : t('chat.ready')}
+              </span>
+            </div>
+
+            <div className="flex-1" />
+
             <button
               type="button"
               onClick={() => setArtifactVisible((v) => !v)}
               title={t('chat.artifact.title')}
               aria-label={t('chat.artifact.title')}
               className={cn(
-                'grid h-7 w-7 place-items-center rounded-md hover:bg-surface-2 hover:text-foreground',
+                'grid h-7 w-7 place-items-center rounded-md transition-colors hover:bg-surface-2 hover:text-foreground',
                 artifactVisible ? 'text-primary-text' : 'text-muted-foreground',
               )}
             >
               <PanelRight className="h-4 w-4" />
             </button>
-          </div>
-        </header>
+          </header>
 
-        <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col bg-background">
             <ChatThread
               key={threadId || 'new'}
               threadId={threadId}
@@ -175,10 +162,11 @@ export default function ChatPage() {
               onModelSelected={setPendingModelId}
             />
           </div>
-          {artifactVisible ? (
-            <ArtifactPane onHide={() => setArtifactVisible(false)} />
-          ) : null}
         </div>
+
+        {artifactVisible ? (
+          <ArtifactPane onHide={() => setArtifactVisible(false)} />
+        ) : null}
       </section>
 
       <ConfirmDialog

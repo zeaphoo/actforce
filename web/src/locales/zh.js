@@ -95,6 +95,8 @@ const zh = {
       updateFailed: '切换模型失败',
     },
     search: '搜索对话…',
+    searchEmpty: '没有匹配的对话。',
+    searchClear: '清除搜索',
     untitled: '新对话',
     groups: {
       direct: '直接对话',

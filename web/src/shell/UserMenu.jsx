@@ -18,7 +18,11 @@ export function UserMenu() {
   const { user, isLoggedIn, isLoading, logout } = useAuth()
 
   if (isLoading) {
-    return <div className="h-7 w-7 animate-pulse rounded-full bg-surface-2" />
+    return (
+      <div className="ml-1 grid h-8 w-8 place-items-center">
+        <div className="h-6 w-6 animate-pulse rounded-full bg-surface-2" />
+      </div>
+    )
   }
 
   if (!isLoggedIn) {
@@ -45,9 +49,13 @@ export function UserMenu() {
           type="button"
           title={displayName}
           aria-label={displayName}
-          className="ml-1 grid h-8 w-8 place-items-center rounded-full bg-primary-soft text-[12px] font-semibold text-primary-text ring-1 ring-primary/20 transition-colors hover:ring-primary/40"
+          className="ml-1 grid h-8 w-8 place-items-center rounded-md transition-colors hover:bg-surface-2"
         >
-          {initial}
+          <span
+            className="grid h-6 w-6 place-items-center rounded-full bg-primary-soft text-[11px] font-semibold leading-none text-primary-text ring-1 ring-primary/15 transition-colors hover:ring-primary/30"
+          >
+            {initial}
+          </span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">

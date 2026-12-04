@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, MessageSquare, PanelLeftClose, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { Check, MessageSquare, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import {
   createConversation,
   deleteThreadMessages,
@@ -114,19 +114,29 @@ export function ThreadSidebar({
   onCreate,
   onDelete,
   collapsed,
-  onToggle,
   mobileOpen,
   onCloseMobile,
 }) {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
   const [editingId, setEditingId] = useState(null)
   const [editingValue, setEditingValue] = useState('')
   const inputRef = useRef(null)
+  const searchRef = useRef(null)
 
   useEffect(() => {
     if (editingId) inputRef.current?.focus()
   }, [editingId])
+
+  useEffect(() => {
+    if (searchOpen) searchRef.current?.focus()
+  }, [searchOpen])
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false)
+    setQuery('')
+  }, [])
 
   const titleOf = (thread) =>
     !thread.title || thread.title === '新对话' ? t('chat.untitled') : thread.title
@@ -184,15 +194,24 @@ export function ThreadSidebar({
               <Plus className="h-3.5 w-3.5" />
               {t('chat.new')}
             </button>
-            <button
-              type="button"
-              onClick={onToggle}
-              title={t('chat.collapse')}
-              aria-label={t('chat.collapse')}
-              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground max-[899px]:hidden"
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </button>
+            {threads.length > 0 || query ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (searchOpen) closeSearch()
+                  else setSearchOpen(true)
+                }}
+                title={t('chat.search')}
+                aria-label={t('chat.search')}
+                aria-expanded={searchOpen}
+                className={cn(
+                  'grid h-7 w-7 shrink-0 place-items-center rounded-md transition-colors hover:bg-surface-2 hover:text-foreground',
+                  searchOpen ? 'bg-surface-2 text-foreground' : 'text-muted-foreground',
+                )}
+              >
+                <Search className="h-4 w-4" />
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={onCloseMobile}
@@ -203,15 +222,42 @@ export function ThreadSidebar({
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <label className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2 text-[12px] text-muted-foreground">
-            <Search className="h-3.5 w-3.5" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('chat.search')}
-              className="w-full bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70"
-            />
-          </label>
+          {searchOpen ? (
+            <div className="flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2 transition-colors focus-within:border-primary">
+              <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <input
+                ref={searchRef}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return
+                  e.preventDefault()
+                  if (query) setQuery('')
+                  else closeSearch()
+                }}
+                onBlur={() => {
+                  if (!query.trim()) closeSearch()
+                }}
+                placeholder={t('chat.search')}
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70"
+              />
+              {query ? (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setQuery('')
+                    searchRef.current?.focus()
+                  }}
+                  title={t('chat.searchClear')}
+                  aria-label={t('chat.searchClear')}
+                  className="grid h-5 w-5 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto px-1.5 pb-3">
@@ -226,7 +272,23 @@ export function ThreadSidebar({
             </div>
           ) : filtered.length === 0 ? (
             <div className="px-2 py-6 text-center text-[12px] text-muted-foreground">
-              {query ? t('files.noResults') : t('chat.empty.subtitle')}
+              {query ? (
+                <span className="flex flex-col items-center gap-1.5">
+                  <span>{t('chat.searchEmpty')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('')
+                      searchRef.current?.focus()
+                    }}
+                    className="text-[12px] text-primary-text hover:underline"
+                  >
+                    {t('chat.searchClear')}
+                  </button>
+                </span>
+              ) : (
+                t('chat.empty.subtitle')
+              )}
             </div>
           ) : (
             filtered.map((thread) => {
