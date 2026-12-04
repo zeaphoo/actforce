@@ -116,6 +116,7 @@ export function ThreadSidebar({
   collapsed,
   mobileOpen,
   onCloseMobile,
+  width = 280,
 }) {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
@@ -177,8 +178,9 @@ export function ThreadSidebar({
         <div className="fixed inset-0 z-30 bg-black/40 min-[900px]:hidden" onClick={onCloseMobile} />
       ) : null}
       <aside
+        style={{ '--pane-w': `${width}px` }}
         className={cn(
-          'flex h-full w-[280px] shrink-0 flex-col border-r border-border bg-surface-1',
+          'flex h-full w-[280px] shrink-0 flex-col bg-surface-1 min-[900px]:w-[var(--pane-w)]',
           'max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:left-0 max-[899px]:z-40 max-[899px]:transition-transform',
           'min-[900px]:static min-[900px]:z-auto min-[900px]:translate-x-0',
           mobileOpen ? 'max-[899px]:translate-x-0' : 'max-[899px]:-translate-x-full',

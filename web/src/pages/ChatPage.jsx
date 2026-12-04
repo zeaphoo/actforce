@@ -5,6 +5,7 @@ import { ChatThread } from '../components/Thread'
 import { ThreadSidebar, useThreads } from '../components/ThreadSidebar'
 import { ArtifactPane } from '../components/chat/ArtifactPane'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { SplitHandle, useSplitWidth } from '../components/ui/splitter'
 import { useAuth } from '../lib/AuthContext'
 import { useI18n } from '../lib/i18n'
 import { useThreadIsRunning } from '../lib/threadStore'
@@ -27,6 +28,9 @@ export default function ChatPage() {
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [creating, setCreating] = useState(false)
   const [artifactVisible, setArtifactVisible] = useState(Boolean(artifact))
+  // Resizable columns: conversation list (left) and artifact pane (right).
+  const sidebarSplit = useSplitWidth('chat.sidebar', { initial: 280, min: 220, max: 420 })
+  const artifactSplit = useSplitWidth('chat.artifact', { initial: 380, min: 300, max: 640, invert: true })
   const [pendingModelId, setPendingModelId] = useState(null)
 
   useEffect(() => {
@@ -102,7 +106,16 @@ export default function ChatPage() {
         onDelete={setDeleteTarget}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
+        width={sidebarSplit.width}
       />
+      {collapsed ? null : (
+        <SplitHandle
+          className="max-[899px]:hidden"
+          dragging={sidebarSplit.dragging}
+          onPointerDown={sidebarSplit.onPointerDown}
+          onReset={sidebarSplit.reset}
+        />
+      )}
 
       <section className="flex min-h-0 min-w-0 flex-1 bg-background">
         <div className="flex min-w-0 flex-1 flex-col">
@@ -165,7 +178,18 @@ export default function ChatPage() {
         </div>
 
         {artifactVisible ? (
-          <ArtifactPane onHide={() => setArtifactVisible(false)} />
+          <>
+            <SplitHandle
+              className="hidden xl:block"
+              dragging={artifactSplit.dragging}
+              onPointerDown={artifactSplit.onPointerDown}
+              onReset={artifactSplit.reset}
+            />
+            <ArtifactPane
+              onHide={() => setArtifactVisible(false)}
+              width={artifactSplit.width}
+            />
+          </>
         ) : null}
       </section>
 

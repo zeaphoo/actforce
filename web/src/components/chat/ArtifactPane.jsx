@@ -3,7 +3,7 @@ import { FilePreviewPane } from '../preview/FilePreviewPane'
 import useUiStore from '../../lib/uiStore'
 import { useI18n } from '../../lib/i18n'
 
-export function ArtifactPane({ onHide }) {
+export function ArtifactPane({ onHide, width = 380 }) {
   const { t } = useI18n()
   const { artifact, closeArtifact } = useUiStore()
   const close = () => {
@@ -14,9 +14,12 @@ export function ArtifactPane({ onHide }) {
   return (
     <>
       <div className="fixed inset-0 z-30 bg-black/30 xl:hidden" onClick={close} />
-      <aside className="fixed inset-y-0 right-0 z-40 flex w-[min(420px,100%)] flex-col border-l border-border bg-background xl:static xl:z-auto xl:w-[380px] 2xl:w-[400px]">
+      <aside
+        style={{ '--pane-w': `${width}px` }}
+        className="fixed inset-y-0 right-0 z-40 flex w-[min(420px,100%)] flex-col bg-background xl:static xl:z-auto xl:w-[var(--pane-w)]"
+      >
       <div className="flex h-pageheader shrink-0 items-center gap-2 px-3">
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">
+        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-foreground/90">
           {artifact?.name || t('chat.artifact.title')}
         </span>
         {artifact?.url ? (

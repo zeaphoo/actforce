@@ -19,6 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu'
+import { SplitHandle, useSplitWidth } from '../components/ui/splitter'
 import { Modal } from '../components/ui/modal'
 import { Input } from '../components/ui/input'
 import { Button } from '../components/ui/button'
@@ -78,6 +79,9 @@ export default function FilesPage() {
   const previewPath = searchParams.get('preview') || ''
 
   const service = useFileService({ basePath: BASE })
+  // Resizable columns; widths persist across reloads.
+  const treeSplit = useSplitWidth('files.tree', { initial: 220, min: 180, max: 380 })
+  const previewSplit = useSplitWidth('files.preview', { initial: 340, min: 280, max: 640, invert: true })
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState(null)
   const [dialogValue, setDialogValue] = useState('')
@@ -243,9 +247,18 @@ export default function FilesPage() {
 
   return (
     <div className="flex h-full min-h-0 bg-background">
-      <aside className="hidden w-[220px] shrink-0 flex-col border-r border-border bg-surface-1 min-[900px]:flex">
+      <aside
+        style={{ '--pane-w': `${treeSplit.width}px` }}
+        className="hidden w-[var(--pane-w)] shrink-0 flex-col bg-surface-1 min-[900px]:flex"
+      >
         <FileTree key={treeVersion} currentPath={path} onNavigate={navigateTo} />
       </aside>
+      <SplitHandle
+        className="hidden min-[900px]:block"
+        dragging={treeSplit.dragging}
+        onPointerDown={treeSplit.onPointerDown}
+        onReset={treeSplit.reset}
+      />
 
       <div
         className={cn(
@@ -301,7 +314,7 @@ export default function FilesPage() {
             <RefreshCw className={cn('h-3.5 w-3.5', service.loading && 'animate-spin')} />
           </button>
 
-          <label className="hidden h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-transparent px-2 text-[12px] text-muted-foreground transition-colors focus-within:border-primary md:flex">
+          <label className="hidden h-7 shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2 text-[12px] text-muted-foreground transition-colors hover:border-border focus-within:border-primary md:flex">
             <Search className="h-3.5 w-3.5" />
             <input
               value={query}
@@ -355,7 +368,7 @@ export default function FilesPage() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-surface-2"
+            className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border/70 bg-transparent px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
           >
             <Upload className="h-3.5 w-3.5" />
             {t('files.upload')}
@@ -372,16 +385,16 @@ export default function FilesPage() {
             <table className="w-full border-collapse text-[13px]">
               <thead>
                 <tr className="sticky top-0 z-[1] bg-background/85 backdrop-blur">
-                  <th className="h-[30px] px-2 text-left text-[11px] font-semibold uppercase tracking-[0.02em] text-muted-foreground">
+                  <th className="h-[30px] px-2 text-left text-[11px] font-medium uppercase tracking-[0.02em] text-muted-foreground/80">
                     {t('files.name')}
                   </th>
-                  <th className="hidden h-[30px] w-[90px] px-2 text-right text-[11px] font-semibold uppercase tracking-[0.02em] text-muted-foreground sm:table-cell">
+                  <th className="hidden h-[30px] w-[90px] px-2 text-right text-[11px] font-medium uppercase tracking-[0.02em] text-muted-foreground/80 sm:table-cell">
                     {t('files.size')}
                   </th>
-                  <th className="hidden h-[30px] w-[120px] px-2 text-right text-[11px] font-semibold uppercase tracking-[0.02em] text-muted-foreground md:table-cell">
+                  <th className="hidden h-[30px] w-[120px] px-2 text-right text-[11px] font-medium uppercase tracking-[0.02em] text-muted-foreground/80 md:table-cell">
                     {t('files.modified')}
                   </th>
-                  <th className="hidden h-[30px] w-[90px] px-2 text-left text-[11px] font-semibold uppercase tracking-[0.02em] text-muted-foreground lg:table-cell">
+                  <th className="hidden h-[30px] w-[90px] px-2 text-left text-[11px] font-medium uppercase tracking-[0.02em] text-muted-foreground/80 lg:table-cell">
                     {t('files.type')}
                   </th>
                   <th className="h-[30px] w-[110px] px-2 text-right text-[11px] font-semibold tracking-[0.02em] text-muted-foreground">
@@ -532,9 +545,18 @@ export default function FilesPage() {
         {previewEntry ? (
           <>
           <div className="fixed inset-0 z-30 bg-black/30 min-[1200px]:hidden" onClick={closePreview} />
-          <aside className="fixed inset-y-0 right-0 z-40 flex w-[min(400px,100%)] flex-col border-l border-border bg-surface-1 min-[1200px]:static min-[1200px]:z-auto min-[1200px]:w-[340px] 2xl:w-[360px]">
+          <SplitHandle
+            className="hidden min-[1200px]:block"
+            dragging={previewSplit.dragging}
+            onPointerDown={previewSplit.onPointerDown}
+            onReset={previewSplit.reset}
+          />
+          <aside
+            style={{ '--pane-w': `${previewSplit.width}px` }}
+            className="fixed inset-y-0 right-0 z-40 flex w-[min(400px,100%)] flex-col bg-surface-1 min-[1200px]:static min-[1200px]:z-auto min-[1200px]:w-[var(--pane-w)]"
+          >
             <div className="flex h-pageheader shrink-0 items-center gap-2 px-3">
-              <span className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={previewEntry.name}>
+              <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-foreground/90" title={previewEntry.name}>
                 {previewEntry.name}
               </span>
               <a
