@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, Folder, FolderOpen, Home, Loader2 } from 'lucide-react'
+import { ChevronRight, Folder, FolderOpen, Loader2 } from 'lucide-react'
 import { apiJson } from '@actforce/file-manager/lib/api'
 import { useI18n } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
@@ -134,24 +134,18 @@ export function FileTree({ currentPath = '/', onNavigate }) {
               )}
               style={{ paddingLeft: 4 + depth * 12 }}
             >
-              {isRoot ? (
-                <span className="grid h-5 w-5 place-items-center">
-                  <Home className="h-3.5 w-3.5" />
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => toggle(path)}
-                  aria-label={expandedNow ? t('files.collapseTree') : t('files.expandTree')}
-                  className="grid h-5 w-5 place-items-center rounded-sm hover:bg-surface-2"
-                >
-                  {loading.has(path) ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', expandedNow && 'rotate-90')} />
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => toggle(path)}
+                aria-label={expandedNow ? t('files.collapseTree') : t('files.expandTree')}
+                className="grid h-5 w-5 place-items-center rounded-sm hover:bg-surface-2"
+              >
+                {loading.has(path) ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', expandedNow && 'rotate-90')} />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => onNavigate?.(path)}
