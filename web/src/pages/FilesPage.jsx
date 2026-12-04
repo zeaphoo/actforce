@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
-  ChevronLeft, ChevronRight, Download, ExternalLink, Eye, File as FileIcon,
-  FilePlus2, Folder, FolderPlus, Loader2, Pencil, RefreshCw, Search,
-  Trash2, Upload, X,
+  ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Eye,
+  File as FileIcon, FilePlus2, Folder, FolderPlus, Loader2, Pencil, Plus,
+  RefreshCw, Search, Trash2, Upload, X,
 } from 'lucide-react'
 import { useFileService } from '@actforce/file-manager/hooks/useFileService'
 import { apiFetch } from '@actforce/file-manager/lib/api'
@@ -13,6 +13,12 @@ import { toast } from '../components/Toast'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { FileTree } from '../components/files/FileTree'
 import { FilePreviewPane } from '../components/preview/FilePreviewPane'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../components/ui/dropdown-menu'
 import { Modal } from '../components/ui/modal'
 import { Input } from '../components/ui/input'
 import { Button } from '../components/ui/button'
@@ -83,7 +89,7 @@ export default function FilesPage() {
 
   useEffect(() => {
     if (service.currentPath !== path) service.navigateTo(path)
-  }, [path]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [path, service.currentPath]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (previewPath) {
@@ -236,132 +242,172 @@ export default function FilesPage() {
   const page = service.page || 1
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border bg-card px-3">
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[12px] text-muted-foreground">
-          {breadcrumbs.map((item, index) => (
-            <span key={item.path} className="flex min-w-0 items-center gap-1 whitespace-nowrap">
-              {index > 0 ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground/50" /> : null}
-              <button
-                type="button"
-                onClick={() => navigateTo(item.path)}
-                className={cn(
-                  'h-7 max-w-[220px] truncate rounded-sm px-1.5 hover:bg-surface-2 hover:text-foreground',
-                  index === breadcrumbs.length - 1 && 'font-medium text-foreground',
-                )}
-              >
-                {item.label}
-              </button>
+    <div className="flex h-full min-h-0 bg-background">
+      <aside className="hidden w-[220px] shrink-0 flex-col border-r border-border bg-surface-1 min-[900px]:flex">
+        <FileTree key={treeVersion} currentPath={path} onNavigate={navigateTo} />
+      </aside>
+
+      <div
+        className={cn(
+          'relative flex min-w-0 flex-1 flex-col',
+          dragging && 'bg-primary-soft/40',
+        )}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setDragging(false)
+          uploadFiles(e.dataTransfer.files)
+        }}
+      >
+        <header className="flex h-pageheader shrink-0 items-center gap-2 px-3">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[12px] text-muted-foreground">
+            {breadcrumbs.map((item, index) => {
+              const isCurrent = index === breadcrumbs.length - 1
+              return (
+                <span key={item.path} className="flex min-w-0 items-center gap-1 whitespace-nowrap">
+                  {index > 0 ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground/50" /> : null}
+                  <button
+                    type="button"
+                    onClick={() => navigateTo(item.path)}
+                    disabled={isCurrent}
+                    className={cn(
+                      'h-7 max-w-[220px] truncate rounded-sm px-1.5',
+                      isCurrent
+                        ? 'font-medium text-foreground'
+                        : 'hover:bg-surface-2 hover:text-foreground',
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                </span>
+              )
+            })}
+            <span className="shrink-0 pl-1 text-[11px] tabular-nums text-muted-foreground/70">
+              · {t('files.items', { count: service.total || entries.length })}
             </span>
-          ))}
-        </div>
+          </div>
 
-        <label className="hidden h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface-1 px-2 text-[12px] text-muted-foreground md:flex">
-          <Search className="h-3.5 w-3.5" />
-          <input
-            value={query}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={t('files.searchPlaceholder')}
-            className="w-44 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70"
-          />
-          {query ? (
-            <button type="button" onClick={() => onSearchChange('')} aria-label={t('common.close')}>
-              <X className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
-        </label>
-
-        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={() => service.listDir(path)}
             title={t('files.refresh')}
             aria-label={t('files.refresh')}
-            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
           >
             <RefreshCw className={cn('h-3.5 w-3.5', service.loading && 'animate-spin')} />
           </button>
+
+          <label className="hidden h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-transparent px-2 text-[12px] text-muted-foreground transition-colors focus-within:border-primary md:flex">
+            <Search className="h-3.5 w-3.5" />
+            <input
+              value={query}
+              onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') onSearchChange('')
+              }}
+              placeholder={t('files.searchPlaceholder')}
+              className="w-40 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70"
+            />
+            {query ? (
+              <button type="button" onClick={() => onSearchChange('')} aria-label={t('common.close')}>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </label>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('files.new')}
+                <ChevronDown className="h-3 w-3" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-40">
+              <DropdownMenuItem className="h-8 cursor-pointer" onSelect={() => openDialog('folder')}>
+                <FolderPlus className="h-4 w-4 text-muted-foreground" />
+                {t('files.newFolder')}
+              </DropdownMenuItem>
+              <DropdownMenuItem className="h-8 cursor-pointer" onSelect={() => openDialog('file')}>
+                <FilePlus2 className="h-4 w-4 text-muted-foreground" />
+                {t('files.newFile')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              uploadFiles(e.target.files)
+              e.target.value = ''
+            }}
+          />
           <button
             type="button"
-            onClick={() => openDialog('folder')}
-            title={t('files.newFolder')}
-            aria-label={t('files.newFolder')}
-            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-surface-2"
           >
-            <FolderPlus className="h-3.5 w-3.5" />
+            <Upload className="h-3.5 w-3.5" />
+            {t('files.upload')}
           </button>
-          <button
-            type="button"
-            onClick={() => openDialog('file')}
-            title={t('files.newFile')}
-            aria-label={t('files.newFile')}
-            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
-          >
-            <FilePlus2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        </header>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            uploadFiles(e.target.files)
-            e.target.value = ''
-          }}
-        />
-        <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
-          <Upload className="h-3.5 w-3.5" />
-          {t('files.upload')}
-        </Button>
-      </header>
-
-      <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-[220px] shrink-0 border-r border-border bg-surface-1 min-[900px]:block">
-          <FileTree key={treeVersion} currentPath={path} onNavigate={navigateTo} />
-        </aside>
-
-        <div
-          className={cn(
-            'relative flex min-w-0 flex-1 flex-col',
-            dragging && 'bg-primary-soft/40',
-          )}
-          onDragOver={(e) => {
-            e.preventDefault()
-            setDragging(true)
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault()
-            setDragging(false)
-            uploadFiles(e.dataTransfer.files)
-          }}
-        >
+        <div className="relative min-h-0 flex-1 overflow-auto">
           {dragging ? (
             <div className="pointer-events-none absolute inset-3 z-10 grid place-items-center rounded-md border border-dashed border-primary bg-primary-soft/80 text-xs font-medium text-primary-text">
               {t('files.dropHint')}
             </div>
           ) : null}
 
-          <div className="min-h-0 flex-1 overflow-auto">
             <table className="w-full border-collapse text-[13px]">
               <thead>
-                <tr className="sticky top-0 z-[1] bg-surface-1">
-                  <th className="h-[30px] px-2 text-left text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                <tr className="sticky top-0 z-[1] bg-background/85 backdrop-blur">
+                  <th className="h-[30px] px-2 text-left text-[11px] font-semibold uppercase tracking-[0.02em] text-muted-foreground">
                     {t('files.name')}
                   </th>
-                  <th className="hidden h-[30px] w-[90px] px-2 text-right text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground sm:table-cell">
+                  <th className="hidden h-[30px] w-[90px] px-2 text-right text-[11px] font-semibold uppercase tracking-[0.02em] text-muted-foreground sm:table-cell">
                     {t('files.size')}
                   </th>
-                  <th className="hidden h-[30px] w-[120px] px-2 text-right text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground md:table-cell">
+                  <th className="hidden h-[30px] w-[120px] px-2 text-right text-[11px] font-semibold uppercase tracking-[0.02em] text-muted-foreground md:table-cell">
                     {t('files.modified')}
                   </th>
-                  <th className="hidden h-[30px] w-[90px] px-2 text-left text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground lg:table-cell">
+                  <th className="hidden h-[30px] w-[90px] px-2 text-left text-[11px] font-semibold uppercase tracking-[0.02em] text-muted-foreground lg:table-cell">
                     {t('files.type')}
                   </th>
-                  <th className="h-[30px] w-[96px] px-2 text-right text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-                    {t('files.actions')}
+                  <th className="h-[30px] w-[110px] px-2 text-right text-[11px] font-semibold tracking-[0.02em] text-muted-foreground">
+                    {totalPages > 1 ? (
+                      <span className="flex items-center justify-end gap-0.5 normal-case">
+                        <button
+                          type="button"
+                          disabled={page <= 1}
+                          onClick={() => service.setPage(page - 1)}
+                          className="grid h-5 w-5 place-items-center rounded-sm hover:bg-surface-2 disabled:opacity-40"
+                          aria-label={t('common.previous')}
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="tabular-nums">{page}/{totalPages}</span>
+                        <button
+                          type="button"
+                          disabled={page >= totalPages}
+                          onClick={() => service.setPage(page + 1)}
+                          className="grid h-5 w-5 place-items-center rounded-sm hover:bg-surface-2 disabled:opacity-40"
+                          aria-label={t('common.next')}
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </span>
+                    ) : null}
                   </th>
                 </tr>
               </thead>
@@ -381,15 +427,6 @@ export default function FilesPage() {
                     </td>
                   </tr>
                 ) : null}
-                {!service.loading && !service.error && entries.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="h-32 text-center">
-                      <Folder className="mx-auto mb-2 h-7 w-7 text-muted-foreground/40" />
-                      <div className="text-[13px] text-muted-foreground">{t('files.empty')}</div>
-                      <div className="mt-1 text-[11px] text-muted-foreground/70">{t('files.emptyHint')}</div>
-                    </td>
-                  </tr>
-                ) : null}
                 {entries.map((entry) => {
                   const entryPath = joinPath(path, entry.name)
                   const selected = previewPath === entryPath
@@ -398,7 +435,7 @@ export default function FilesPage() {
                       key={entry.name}
                       onClick={() => (entry.is_dir ? navigateTo(entryPath) : openPreview(entry))}
                       className={cn(
-                        'group cursor-default border-b border-border/70 hover:bg-surface-2',
+                        'group cursor-default hover:bg-surface-2',
                         selected && 'bg-primary-soft',
                       )}
                     >
@@ -479,38 +516,15 @@ export default function FilesPage() {
                 })}
               </tbody>
             </table>
-          </div>
 
-          <div className="flex h-8 shrink-0 items-center gap-2 border-t border-border bg-surface-1 px-3 text-[11px] text-muted-foreground">
-            <span className="truncate">
-              {query ? t('files.searchResults', { query }) : t('files.path')}: {path}
-            </span>
-            <span className="flex-1" />
-            <span className="tabular-nums">{t('files.items', { count: service.total || entries.length })}</span>
-            {totalPages > 1 ? (
-              <span className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => service.setPage(page - 1)}
-                  className="grid h-6 w-6 place-items-center rounded-sm hover:bg-surface-2 disabled:opacity-40"
-                  aria-label="Previous page"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </button>
-                <span className="tabular-nums">
-                  {page}/{totalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => service.setPage(page + 1)}
-                  className="grid h-6 w-6 place-items-center rounded-sm hover:bg-surface-2 disabled:opacity-40"
-                  aria-label="Next page"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </span>
+            {!service.loading && !service.error && entries.length === 0 ? (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 top-[30px] grid place-items-center">
+                <div className="text-center">
+                  <Folder className="mx-auto mb-2 h-7 w-7 text-muted-foreground/40" />
+                  <div className="text-[13px] text-muted-foreground">{t('files.empty')}</div>
+                  <div className="mt-1 text-[11px] text-muted-foreground/70">{t('files.emptyHint')}</div>
+                </div>
+              </div>
             ) : null}
           </div>
         </div>
@@ -519,7 +533,7 @@ export default function FilesPage() {
           <>
           <div className="fixed inset-0 z-30 bg-black/30 min-[1200px]:hidden" onClick={closePreview} />
           <aside className="fixed inset-y-0 right-0 z-40 flex w-[min(400px,100%)] flex-col border-l border-border bg-surface-1 min-[1200px]:static min-[1200px]:z-auto min-[1200px]:w-[340px] 2xl:w-[360px]">
-            <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-card px-3">
+            <div className="flex h-pageheader shrink-0 items-center gap-2 px-3">
               <span className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={previewEntry.name}>
                 {previewEntry.name}
               </span>
@@ -560,7 +574,7 @@ export default function FilesPage() {
                 compact
               />
             </div>
-            <div className="flex shrink-0 items-center justify-between border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+            <div className="flex shrink-0 items-center justify-between px-3 py-2 text-[11px] text-muted-foreground">
               <span className="truncate">{typeLabel(previewEntry, t)}</span>
               <span className="tabular-nums">
                 {previewEntry.is_dir ? '' : formatSize(previewEntry.size)}
@@ -569,7 +583,6 @@ export default function FilesPage() {
           </aside>
           </>
         ) : null}
-      </div>
 
       <Modal
         open={Boolean(dialog)}

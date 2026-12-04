@@ -2,6 +2,12 @@
 import { create } from 'zustand';
 import { apiJson, apiFetch } from './api.js';
 
+// Monotonic token so an older (slower) listing/search response can never
+// overwrite the state produced by a newer request. Without it, mounting the
+// page (which loads '/') races a deep-link navigation and leaves the root
+// listing rendered under a sub-folder breadcrumb.
+let requestSeq = 0;
+
 export const useFileStore = create((set, get) => ({
   // State
   entries: [],
@@ -24,6 +30,7 @@ export const useFileStore = create((set, get) => ({
   // List directory
   listDir: async (dirPath, opts = {}) => {
     const { basePath, sort, order, limit } = get();
+    const seq = ++requestSeq;
     set({ loading: true, error: null, searchResults: null });
     try {
       const s = opts.sort || sort;
@@ -32,6 +39,7 @@ export const useFileStore = create((set, get) => ({
       const dir = dirPath || '/';
       const params = new URLSearchParams({ json: 'true', sort: s, order: o, page: String(p), limit: String(limit) });
       const data = await apiJson(`${basePath}${dir}?${params}`);
+      if (seq !== requestSeq) return;
       set({
         entries: data.entries || [],
         total: data.total || 0,
@@ -42,9 +50,9 @@ export const useFileStore = create((set, get) => ({
         ...(opts.page ? { page: p } : {}),
       });
     } catch (e) {
-      set({ error: e.message });
+      if (seq === requestSeq) set({ error: e.message });
     } finally {
-      set({ loading: false });
+      if (seq === requestSeq) set({ loading: false });
     }
   },
 
@@ -56,19 +64,21 @@ export const useFileStore = create((set, get) => ({
       get().listDir(currentPath);
       return;
     }
+    const seq = ++requestSeq;
     set({ loading: true, error: null });
     try {
       const params = new URLSearchParams({ q: query, json: 'true', sort, order });
       const data = await apiJson(`${basePath}/?${params}`);
+      if (seq !== requestSeq) return;
       set({
         searchResults: data,
         entries: data.entries || [],
         total: data.total || 0,
       });
     } catch (e) {
-      set({ error: e.message });
+      if (seq === requestSeq) set({ error: e.message });
     } finally {
-      set({ loading: false });
+      if (seq === requestSeq) set({ loading: false });
     }
   },
 

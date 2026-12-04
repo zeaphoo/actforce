@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Folder, FolderOpen, Home, Loader2 } from 'lucide-react'
 import { apiJson } from '@actforce/file-manager/lib/api'
 import { useI18n } from '../../lib/i18n'
@@ -28,8 +28,16 @@ export function FileTree({ currentPath = '/', onNavigate }) {
   const [expanded, setExpanded] = useState(() => new Set(['/']))
   const [loading, setLoading] = useState(() => new Set())
   const [error, setError] = useState('')
+  // Tracks in-flight and already-attempted listings. Without these, a failed
+  // listing leaves `children[path]` empty while `loading` clears, which makes
+  // the auto-expand effect fire again on every render — an unbounded request
+  // loop that hammers the server and freezes the UI.
+  const inflight = useRef(new Set())
+  const attempted = useRef(new Set())
 
   const load = useCallback(async (path) => {
+    if (inflight.current.has(path)) return
+    inflight.current.add(path)
     setLoading((prev) => new Set(prev).add(path))
     setError('')
     try {
@@ -46,6 +54,7 @@ export function FileTree({ currentPath = '/', onNavigate }) {
     } catch (e) {
       setError(e.message)
     } finally {
+      inflight.current.delete(path)
       setLoading((prev) => {
         const next = new Set(prev)
         next.delete(path)
@@ -68,9 +77,11 @@ export function FileTree({ currentPath = '/', onNavigate }) {
       return next
     })
     for (const path of parents) {
-      if (!children[path] && !loading.has(path)) load(path)
+      if (children[path] || attempted.current.has(path)) continue
+      attempted.current.add(path)
+      load(path)
     }
-  }, [currentPath, children, loading, load])
+  }, [currentPath, children, load])
 
   const toggle = (path) => {
     setExpanded((prev) => {
@@ -79,7 +90,9 @@ export function FileTree({ currentPath = '/', onNavigate }) {
       else next.add(path)
       return next
     })
-    if (!children[path] && !loading.has(path)) load(path)
+    // Expanding is the user's explicit retry: allow a previously failed
+    // listing to be attempted again, but only on demand.
+    if (!children[path] && !inflight.current.has(path)) load(path)
   }
 
   const isExpanded = (path) => expanded.has(path)
@@ -101,11 +114,11 @@ export function FileTree({ currentPath = '/', onNavigate }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-8 shrink-0 items-center justify-between border-b border-border px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+      <div className="flex h-pageheader shrink-0 items-center justify-between px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
         <span>{t('files.tree')}</span>
         {loading.size > 0 ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto py-1">
+      <div className="min-h-0 flex-1 overflow-auto pb-2">
         {rows.map(({ path, depth, isRoot }) => {
           const dirs = children[path]
           const expandedNow = isExpanded(path)
