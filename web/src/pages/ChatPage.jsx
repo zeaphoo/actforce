@@ -104,9 +104,9 @@ export default function ChatPage() {
         onCloseMobile={() => setMobileOpen(false)}
       />
 
-      <section className="flex min-h-0 min-w-0 flex-1">
+      <section className="flex min-h-0 min-w-0 flex-1 bg-background">
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border bg-card px-3">
+          <header className="flex h-pageheader shrink-0 items-center gap-2 px-3">
             <button
               type="button"
               onClick={() => {
