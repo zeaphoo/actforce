@@ -326,7 +326,16 @@ async function uploadFiles(files, tid) {
       headers: getAuthHeaders(),
       body: formData,
     })
-    if (!response.ok) throw new Error(translate('chat.errorUpload', { name: attachment.name }))
+    if (!response.ok) {
+      // Surface the backend reason (e.g. "文件过大") instead of a bare 400.
+      let detail = ''
+      try {
+        const body = await response.json()
+        detail = body?.detail || ''
+      } catch {}
+      const message = translate('chat.errorUpload', { name: attachment.name })
+      throw new Error(detail ? `${message} (${detail})` : message)
+    }
     const result = await response.json()
     uploaded.push({
       file_id: result.file_id,
@@ -583,6 +592,20 @@ export const useThreadStore = create((set, get) => ({
         onClearAttach?.()
       } catch (error) {
         console.error('文件上传失败:', error)
+        // Previously this only logged to the console, so a failed attachment
+        // looked like the send button did nothing. Leave the text in the
+        // composer and show the failure in the thread.
+        const message = error?.message || translate('chat.errorUpload', {
+          name: attachments.map((a) => a.name || a.file?.name).filter(Boolean).join(', '),
+        })
+        store.setThreadMessages(currentThreadId, (prev) => [
+          ...prev,
+          {
+            id: `error-${Date.now()}`,
+            role: 'assistant',
+            content: [{ type: 'text', text: message }],
+          },
+        ])
         onFillToInput?.(text)
         store.setThreadStreamDone(currentThreadId)
         return

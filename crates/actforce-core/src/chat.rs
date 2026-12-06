@@ -122,7 +122,17 @@ pub fn chat_router() -> Router<ChatState> {
         .route("/", post(send_message))
         // WebSocket 聊天接口（替代 SSE，支持持久连接和多轮对话）
         .route("/ws", get(chat_websocket))
-        .route("/upload", post(upload_file))
+        // axum's Multipart extractor defaults to a 2 MB body limit, which made
+        // every attachment above ~2 MB fail with a bare 400 even though the
+        // handler accepts up to UPLOAD_MAX_SIZE_MB (35 MB by default). Override
+        // the limit for this route only; leave a little room for the multipart
+        // boundaries and the conversation_id field.
+        .route(
+            "/upload",
+            post(upload_file).layer(axum::extract::DefaultBodyLimit::max(
+                CONFIG.upload_max_size.saturating_add(1024 * 1024),
+            )),
+        )
         .route("/conversations", get(list_conversations).post(create_conversation_handler))
         .route("/conversations/{id}/messages", get(get_messages_handler))
         .route("/conversations/{id}/running", get(get_conversation_running_handler))
@@ -1570,13 +1580,26 @@ async fn delete_conversation_handler(
 }
 
 /// File upload handler
-use axum::extract::{Multipart, Path as AxumPath};
+use axum::extract::{multipart::MultipartError, Multipart, Path as AxumPath};
 use axum::response::Response;
 use axum::body::Body;
 use std::path::PathBuf;
 use uuid::Uuid;
 use tokio::fs;
 use http::header;
+
+fn multipart_error(error: MultipartError) -> (StatusCode, axum::Json<serde_json::Value>) {
+    let status = error.status();
+    let detail = if status == StatusCode::PAYLOAD_TOO_LARGE {
+        format!(
+            "文件过大，最大允许 {}MB",
+            CONFIG.upload_max_size / (1024 * 1024)
+        )
+    } else {
+        "Bad request".to_string()
+    };
+    (status, axum::Json(json!({ "detail": detail })))
+}
 
 pub async fn upload_file(
     State(_state): State<ChatState>,
@@ -1588,7 +1611,7 @@ pub async fn upload_file(
     let mut content_type: Option<String> = None;
     
     // Extract file data from multipart form
-    while let Some(field) = multipart.next_field().await.map_err(|_| (StatusCode::BAD_REQUEST, axum::Json(json!({"detail": "Bad request"}))))? {
+    while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
         let name = field.name().unwrap_or("").to_string();
         
         match name.as_str() {
@@ -1597,7 +1620,7 @@ pub async fn upload_file(
                 // it back and uses it to detect images for the multimodal channel)
                 content_type = field.content_type().map(|m| m.to_string());
                 file_name = field.file_name().unwrap_or("unknown").to_string();
-                file_data = field.bytes().await.map_err(|_| (StatusCode::BAD_REQUEST, axum::Json(json!({"detail": "Bad request"}))))?.to_vec();
+                file_data = field.bytes().await.map_err(multipart_error)?.to_vec();
             }
             "conversation_id" => {
                 conversation_id = field.text().await.ok();
