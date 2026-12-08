@@ -1,0 +1,236 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要构建的标签（如 v0.1.0；publish=true 时必填）'
+        type: string
+        required: false
+        default: ''
+      publish:
+        description: '创建 GitHub Release（否则只上传 artifacts）'
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  verify:
+    name: Verify version and tag
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Resolve tag
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+            publish=true
+          else
+            tag="$INPUT_TAG"
+            publish="${INPUT_PUBLISH:-false}"
+          fi
+          if [[ "$publish" == "true" && -z "$tag" ]]; then
+            echo "::error::publish=true 时必须提供 tag（如 v0.1.0）"
+            exit 1
+          fi
+          if [[ -n "$tag" ]]; then
+            version="$(./scripts/check-desktop-version.sh "$tag")"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          else
+            version="$(./scripts/check-desktop-version.sh)"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "version=$version tag=$tag publish=$publish"
+      - name: Check CHANGELOG has this version
+        run: ./scripts/release-notes.sh "${{ steps.version.outputs.version }}" > /dev/null
+
+  linux:
+    name: Linux app (deb + AppImage)
+    needs: verify
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ubuntu-22.04-release
+          workspaces: |
+            . -> target
+            app -> target
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libgtk-3-dev libxdo-dev patchelf file
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --locked
+      - name: Build
+        run: ./scripts/package-desktop.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-app
+          path: dist/desktop/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows app (NSIS + MSI)
+    needs: verify
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-2022-release
+          workspaces: |
+            . -> target
+            app -> target
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Enable long paths
+        run: |
+          git config --global core.longpaths true
+          powershell.exe -NoProfile -Command "New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force | Out-Null"
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --locked
+      - name: Build
+        run: ./scripts/package-desktop.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-app
+          path: |
+            dist/desktop/*.exe
+            dist/desktop/*.msi
+          if-no-files-found: error
+
+  macos:
+    name: macOS app (${{ matrix.arch }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.runner }}-release
+          workspaces: |
+            . -> target
+            app -> target
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --locked
+      - name: Build
+        run: ./scripts/package-desktop.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/desktop/*.dmg
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [verify, linux, windows, macos]
+    if: needs.verify.outputs.publish == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Extract release notes
+        run: |
+          ./scripts/release-notes.sh "${{ needs.verify.outputs.version }}" > release-notes.md
+          cat >> release-notes.md <<'EOF'
+
+          ---
+
+          The macOS and Windows installers are not signed or notarized yet: on first launch,
+          allow the app in the system security settings (macOS: right-click → Open, or
+          "Privacy & Security → Open Anyway"; Windows: "More info → Run anyway").
+
+          安装包暂未签名/公证：首次启动需在系统安全设置里放行（macOS：右键 → 打开，或在
+          「隐私与安全性 → 仍要打开」；Windows：「更多信息 → 仍要运行」）。
+          EOF
+      - name: List artifacts
+        run: find artifacts -type f -printf '%p %s bytes\n' | sort
+      - name: Clear stale release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release view "$TAG" --json assets --jq '.assets[].name' |
+              while IFS= read -r name; do
+                [[ -n "$name" ]] && gh release delete-asset "$TAG" "$name" --yes
+              done
+          fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.verify.outputs.tag }}
+          name: ActForce ${{ needs.verify.outputs.version }}
+          body_path: release-notes.md
+          prerelease: ${{ contains(needs.verify.outputs.version, '-') }}
+          files: |
+            artifacts/linux-app/*
+            artifacts/windows-app/*
+            artifacts/macos-*/*
