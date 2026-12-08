@@ -15,7 +15,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="$(node -p "require('$ROOT/app/tauri.conf.json').version")"
+VERSION="$("$ROOT/scripts/check-desktop-version.sh")"
 PROFILE="${PROFILE:-release}"
 DIST_DIR="${DIST_DIR:-$ROOT/dist/desktop}"
 STAGE_DIR="$ROOT/app/.bundle-stage"
