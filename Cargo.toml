@@ -1,5 +1,7 @@
 [workspace]
 resolver = "2"
+# Tauri 桌面壳（app/）是独立的 crate/workspace，与 pi-star 的组织方式一致。
+exclude = ["app"]
 members = [
     "crates/common",
     "crates/agent-core",

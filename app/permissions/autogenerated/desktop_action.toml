@@ -1,0 +1,12 @@
+# 由 ActForce 桌面壳维护（等价于 tauri CLI 生成的自动权限文件）。
+# 只授权给内置 splash 页面，见 capabilities/default.json。
+
+[[permission]]
+identifier = "allow-desktop-action"
+description = "Enables the desktop_action command without any pre-configured scope."
+commands.allow = ["desktop_action"]
+
+[[permission]]
+identifier = "deny-desktop-action"
+description = "Denies the desktop_action command without any pre-configured scope."
+commands.deny = ["desktop_action"]

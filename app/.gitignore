@@ -1,0 +1,10 @@
+# Rust
+/target/
+/gen/schemas/
+
+# 打包时生成（见 scripts/package-desktop.sh）
+/.bundle-stage/
+/.bundle-resources.json
+
+# 本地运行时
+/pi-runtime/

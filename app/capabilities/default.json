@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "ActForce 桌面壳：只有内置 splash 页可以调用桌面动作",
+  "local": true,
+  "windows": ["splash"],
+  "permissions": ["allow-desktop-action", "allow-read-credentials"]
+}

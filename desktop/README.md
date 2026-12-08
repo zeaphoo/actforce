@@ -1,6 +1,10 @@
-# ActForce Desktop
+# ActForce Desktop（Electron，保留）
 
 ActForce Web UI 的 Electron 桌面壳。
+
+> 新的桌面应用在 [`app/`](../app/README.md)（Tauri）：随包分发 `actforce` 服务和前端产物，
+> 双击即用。这个 Electron 壳保留可用，但不再演进；它只加载已在运行的 Web 服务
+> （默认 `http://localhost:5020`）。
 
 ## 开发
 

@@ -4,7 +4,7 @@
   "displayName": "元力场",
   "productName": "ActForce",
   "description": "ActForce Desktop",
-  "defaultUrl": "http://localhost:6173",
+  "defaultUrl": "http://localhost:5020",
   "theme": {
     "backgroundColor": "#1a1a1a",
     "titlebarColor": "#1a1a1a",

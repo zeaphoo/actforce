@@ -1,0 +1,104 @@
+# ActForce 桌面应用（Tauri）
+
+ActForce 的跨平台桌面壳：启动并守护本地 `actforce` 服务，然后用系统 WebView 打开它的
+Web UI。壳本身不实现业务逻辑，所有功能都来自 `crates/actforce-core`。
+
+> 仓库里还有 `desktop/`（Electron）壳，保留但不再演进；新功能只加到 `app/`。
+
+## 结构
+
+```text
+app/
+  src/main.rs        入口：单实例、偏好、托盘、监督器
+  src/config.rs      数据目录、端口、actforce 定位、前端资源目录、/health 探测
+  src/supervisor.rs  spawn / 健康确认 / 崩溃退避重启 / 退出清理 / 日志轮转
+  src/window.rs      splash、主窗口、新窗口与外链、状态注入
+  src/commands.rs    仅 splash 可调用的桌面动作
+  src/prefs.rs       <data_root>/desktop.toml
+  src/desktop.rs     开机自启、关窗策略、托盘勾选项
+  ui/                splash 页（打包时编进二进制）
+  icons/             tauri icon 生成的各平台图标
+```
+
+## 运行时布局
+
+| 路径 | 内容 |
+| --- | --- |
+| `~/.local/share/net.actforce.app`（Linux）/ `~/Library/Application Support/net.actforce.app`（macOS）/ `%APPDATA%\net.actforce.app`（Windows） | 壳的数据目录：`desktop.toml`、`actforce.log`、`desktop.log` |
+| `<app data>/data` | 传给 `actforce` 的 `ACTFORCE_DATA_ROOT`：`actforce.db`、技能、附件、`admin_password.txt` |
+| `<resources>/bin/actforce` | 随包分发的服务端二进制 |
+| `<resources>/web` | 随包分发的前端产物（`ACTFORCE_PUBLIC_DIR`） |
+
+发布构建的查找顺序是「可执行文件同目录 → `<resources>/bin` → 资源目录」，不会从 `PATH`
+里随便捡一个 `actforce`；debug 构建额外查仓库 `target/{debug,release}` 和 `PATH`。
+
+壳传给子进程的环境变量：`ACTFORCE_HOST=127.0.0.1`、`ACTFORCE_PORT`、`ACTFORCE_DATA_ROOT`、
+`ACTFORCE_PUBLIC_DIR`、`PATH`（前置 `<resources>/bin`）。
+
+## 启动流程
+
+1. 端口上已有 ActForce（`GET /health` 返回 `{"name":"actforce"}`）→ 直接接管，不重复启动，
+   退出时也不会杀掉它。
+2. 端口被别的程序占用 → splash 报「端口已被其他程序占用」，不会加载陌生页面。
+3. 否则 spawn `actforce`，每 300ms 探测 `/health`，60 秒内就绪就关掉 splash 打开主窗口。
+4. 子进程意外退出 → 1/2/4/8/16 秒退避重启，最多 5 次；端口冲突和无权限不重试。
+5. 关闭窗口默认留在托盘（可在托盘菜单关掉），退出时先 SIGTERM 整个进程组，8 秒后 SIGKILL。
+
+`desktop.toml` 里的 `port` 决定 webview 的 origin（`http://127.0.0.1:6173`），改端口会重置
+登录态与前端本地存储。
+
+首次启动的 admin 初始密码由服务端写入 `<app data>/data/admin_password.txt`；splash 上的
+「登录凭据」按钮会把它显示出来。
+
+## 开发
+
+```bash
+# 服务端 + 前端
+cargo build -p actforce
+(cd web && pnpm install && pnpm build)
+
+# 桌面壳（debug 会自动找仓库 target/debug/actforce 和 web/dist）
+cd app && cargo tauri dev
+```
+
+只想改前端时，把壳指向 Vite（仅 debug 生效，跳过 spawn）：
+
+```bash
+(cd web && pnpm dev)
+ACTFORCE_DESKTOP_URL=http://127.0.0.1:5193 cargo tauri dev
+```
+
+## 打包
+
+```bash
+./scripts/package-desktop.sh                 # 当前平台
+TAURI_BUNDLES=deb ./scripts/package-desktop.sh
+SKIP_UI_BUILD=1 SKIP_SERVER_BUILD=1 ./scripts/package-desktop.sh
+```
+
+脚本会构建 `web/dist`、`cargo build --release -p actforce`（以及 `agent-doc`），把它们暂存到
+`app/.bundle-stage/{bin,web}`，再用 `--config .bundle-resources.json` 注入
+`bundle.resources` 后调用 `cargo tauri build`。产物（deb/AppImage/dmg/NSIS/MSI）复制到
+`dist/desktop/`。
+
+## 随包依赖
+
+已随包：`actforce`（服务端）、`agent-doc`（文档转换）、`web/`（前端）。
+
+仍依赖系统安装（缺失时对应功能静默降级）：`qsv`（表格）、`pandoc` / `mutool` / `pdftoppm`
+（文档转图）、`llama-server`（本地模型）、`git`。需要完全自包含时，参照 pi-star 的
+`scripts/prepare-pi-runtime.mjs` 增加一个固定版本的运行时准备脚本。
+
+## 与 pi-star 桌面壳的差异
+
+借鉴自 [pi-star](https://github.com/zeaphoo/pi-star) 的 `app/`：单实例、托盘、splash 状态
+注入、端口冲突分类、崩溃退避重启、进程组清理都保持一致。暂未移植：
+
+- 渲染器看门狗（`window.rs` 的心跳 + `/api/desktop/alive`）：actforce 服务端还没有心跳端点；
+- 关闭窗口到托盘的「首启提示」等细节文案。
+
+## 已知限制
+
+- 托盘依赖平台的 appindicator（Linux 需要 `libayatana-appindicator3`）；托盘创建失败不会
+  阻止应用启动，只是没有常驻入口。
+- 没有做 macOS 公证/Windows 代码签名，分发包需要在系统设置里放行。

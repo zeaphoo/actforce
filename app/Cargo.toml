@@ -1,0 +1,37 @@
+[package]
+name = "actforce-app"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+description = "ActForce 桌面壳：启动并守护本地 ActForce 服务，再用系统 WebView 打开界面"
+
+# 独立于仓库根的 crates workspace（根 workspace 已 exclude = ["app"]），
+# 与 pi-star 的 app/ 组织方式一致。
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+# 信号处理与进程组（仅 Unix）
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Job Object：壳异常退出时一并结束 actforce 子进程树（仅 Windows）
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3"

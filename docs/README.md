@@ -5,3 +5,4 @@
 - [产品命名](product-naming.md)
 - [在线大模型](online-llm-models.md)
 - [用 tokio-console 调试卡死](tokio-console.md)
+- [桌面应用（Tauri）](../app/README.md)

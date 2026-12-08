@@ -34,7 +34,8 @@ crates/
 web/               公开 Web UI（AppShell + Entitlements）
 packages/          共享前端包（chat-ui / file-manager）
 docs/              产品与标准设计文档（AuPage 等）
-desktop/           Electron 桌面壳
+app/               Tauri 桌面应用（推荐，随包分发服务端 + 前端）
+desktop/           Electron 桌面壳（保留，需外部服务）
 distribution/      Docker / 安装器发行文件（含 qsv vendor）
 ```
 
@@ -89,15 +90,35 @@ pnpm build   # 产物输出到 web/dist
 
 ### 桌面
 
+默认是 Tauri 桌面应用（`app/`）：随包分发 `actforce` 服务和前端产物，双击即用，不需要单独
+启动后端或安装 Node。
+
+```bash
+./scripts/package-desktop.sh      # 当前平台：deb/AppImage、dmg、NSIS/MSI
+
+# 开发
+cargo build -p actforce && (cd web && pnpm install && pnpm build)
+cd app && cargo tauri dev
+```
+
+详见 [app/README.md](app/README.md)（数据目录、端口、启动流程、随包依赖）。
+
+旧的 Electron 壳 `desktop/` 保留但不再演进，需要单独跑后端：
+
 ```bash
 cd desktop
 pnpm install
-pnpm dev:actforce
+pnpm dev:actforce    # 需先 cargo run -p actforce
 pnpm build:actforce
 ```
 
 ### 发行
 
+- 桌面应用：`scripts/package-desktop.sh` 本地产出安装包；推送 `v*` tag 由
+  `.github/workflows/release.yml` 构建三平台安装包并创建 GitHub Release，说明取自
+  `CHANGELOG.md`（英文在前、中文在后）
+- `.github/workflows/ci.yml`：workspace 检查/测试、桌面壳测试与构建、前端构建
+- `CHANGELOG.md`：每个版本对用户的变化与意义，发布前先补条目
 - `distribution/docker/`：Docker 构建，镜像内包含 `qsv`（qsv 构建脚本在 `vendor/qsv/`）
 - `distribution/installer/`：安装/升级工具
 

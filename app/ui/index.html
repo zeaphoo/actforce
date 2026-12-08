@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>元力场 ActForce</title>
+    <style>
+      :root {
+        --bg: #1a1a1a;
+        --fg: #e5e5e5;
+        --muted: #9a9a9a;
+        --accent: #e0b062;
+        --danger: #ff8b8b;
+        --line: rgba(229, 229, 229, 0.14);
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at 50% 0%, #262626, var(--bg) 62%);
+        color: var(--fg);
+        font-family: ui-sans-serif, system-ui, "Segoe UI", "Noto Sans SC", sans-serif;
+        user-select: none;
+      }
+      main { width: min(560px, 88vw); text-align: center; padding: 18px 0; }
+      .mark { width: 60px; height: 60px; margin: 0 auto 16px; display: block; }
+      h1 { font-size: 20px; font-weight: 650; letter-spacing: 0.01em; margin: 0 0 8px; }
+      #status { margin: 0; color: var(--accent); font-size: 14px; min-height: 20px; }
+      #status.error { color: var(--danger); }
+      #hint {
+        margin: 10px 0 0;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.65;
+        display: none;
+        white-space: pre-wrap;
+      }
+      #hint.show { display: block; }
+      #detail {
+        margin: 16px 0 0;
+        padding: 12px 14px;
+        max-height: 34vh;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.22);
+        color: var(--muted);
+        font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        text-align: left;
+        white-space: pre-wrap;
+        word-break: break-word;
+        display: none;
+        user-select: text;
+      }
+      #detail.show { display: block; }
+      #logPath {
+        margin-top: 12px;
+        color: var(--muted);
+        font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        word-break: break-all;
+        display: none;
+        user-select: text;
+      }
+      #logPath.show { display: block; }
+      #actions {
+        display: flex;
+        justify-content: center;
+        gap: 10px;
+        margin-top: 20px;
+        flex-wrap: wrap;
+      }
+      button {
+        appearance: none;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: rgba(229, 229, 229, 0.06);
+        color: var(--fg);
+        font: inherit;
+        font-size: 13px;
+        padding: 8px 16px;
+        cursor: pointer;
+        transition: background 0.12s, border-color 0.12s;
+      }
+      button:hover { background: rgba(229, 229, 229, 0.14); border-color: rgba(229, 229, 229, 0.3); }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #2a2113; font-weight: 650; }
+      button.primary:hover { background: #eec27c; }
+      button[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img class="mark" src="actforce-logo.svg" alt="" aria-hidden="true" />
+      <h1>元力场 ActForce</h1>
+      <p id="status">正在启动…</p>
+      <p id="hint"></p>
+      <pre id="detail"></pre>
+      <p id="logPath"></p>
+      <div id="actions">
+        <button id="retry" class="primary" type="button" hidden>重试</button>
+        <button id="credentials" type="button" hidden>登录凭据</button>
+        <button id="openLog" type="button" hidden>打开日志</button>
+        <button id="quit" type="button">退出</button>
+      </div>
+    </main>
+
+    <script>
+      (function () {
+        var invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke
+
+        function action(name) {
+          if (!invoke) return
+          invoke('desktop_action', { action: name }).catch(function () {})
+        }
+
+        function setDetail(text) {
+          var detailEl = document.getElementById('detail')
+          if (text) {
+            detailEl.textContent = text
+            detailEl.classList.add('show')
+          } else {
+            detailEl.textContent = ''
+            detailEl.classList.remove('show')
+          }
+        }
+
+        window.actforceSetStatus = function (status, hint, detail, failed, logPath) {
+          var statusEl = document.getElementById('status')
+          statusEl.textContent = status || ''
+          statusEl.classList.toggle('error', Boolean(failed))
+
+          var hintEl = document.getElementById('hint')
+          if (hint) {
+            hintEl.textContent = hint
+            hintEl.classList.add('show')
+          } else {
+            hintEl.textContent = ''
+            hintEl.classList.remove('show')
+          }
+
+          setDetail(detail)
+
+          var logEl = document.getElementById('logPath')
+          if (logPath) {
+            logEl.textContent = '日志：' + logPath
+            logEl.classList.add('show')
+          } else {
+            logEl.textContent = ''
+            logEl.classList.remove('show')
+          }
+
+          document.getElementById('retry').hidden = !failed
+          document.getElementById('openLog').hidden = !logPath
+        }
+
+        document.getElementById('retry').addEventListener('click', function () { action('retry') })
+        document.getElementById('openLog').addEventListener('click', function () { action('open-log') })
+        document.getElementById('quit').addEventListener('click', function () { action('quit') })
+
+        // 首次启动时服务端会把初始 admin 密码写进数据目录；这里按需展示。
+        document.getElementById('credentials').addEventListener('click', function () {
+          if (!invoke) return
+          invoke('read_credentials')
+            .then(function (text) {
+              setDetail(text)
+              document.getElementById('hint').classList.remove('show')
+            })
+            .catch(function (error) {
+              setDetail(String(error))
+            })
+        })
+
+        if (invoke) {
+          invoke('read_credentials')
+            .then(function () {
+              document.getElementById('credentials').hidden = false
+            })
+            .catch(function () {})
+        }
+
+        // Rust 侧可能在页面加载完成前就写好状态；页面脚本加载后再触发一次。
+        window.actforceReady && window.actforceReady()
+        window.actforceSplashLoaded = true
+      })()
+    </script>
+  </body>
+</html>
