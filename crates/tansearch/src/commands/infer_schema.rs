@@ -182,34 +182,34 @@ mod tests {
 
     #[test]
     fn root_object_field_is_json() {
-        let schema = infer(&[r#"{\"custom\":{\"k\":1}}"#]);
+        let schema = infer(&[r#"{"custom":{"k":1}}"#]);
         assert_eq!(field_type(&schema, "custom"), Some(InferredType::Json));
     }
 
     #[test]
     fn numeric_mixture_promotes_to_f64() {
-        let schema = infer(&[r#"{\"a\":1}"#, r#"{\"a\":1.5}"#]);
+        let schema = infer(&[r#"{"a":1}"#, r#"{"a":1.5}"#]);
         assert_eq!(field_type(&schema, "a"), Some(InferredType::F64));
     }
 
     #[test]
     fn array_with_object_becomes_json() {
-        let schema = infer(&[r#"{\"arr\":[{\"x\":1}]}"#]);
+        let schema = infer(&[r#"{"arr":[{"x":1}]}"#]);
         assert_eq!(field_type(&schema, "arr"), Some(InferredType::Json));
     }
 
     #[test]
     fn mixed_string_kinds_fallback_to_text() {
         let schema = infer(&[
-            r#"{\"msg\":\"2025-10-24T17:45:38.379Z\"}"#,
-            r#"{\"msg\":\"plain text\"}"#,
+            r#"{"msg":"2025-10-24T17:45:38.379Z"}"#,
+            r#"{"msg":"plain text"}"#,
         ]);
         assert_eq!(field_type(&schema, "msg"), Some(InferredType::Text));
     }
 
     #[test]
     fn number_plus_string_becomes_json() {
-        let schema = infer(&[r#"{\"x\":1}"#, r#"{\"x\":\"hello\"}"#]);
+        let schema = infer(&[r#"{"x":1}"#, r#"{"x":"hello"}"#]);
         assert_eq!(field_type(&schema, "x"), Some(InferredType::Json));
     }
 
