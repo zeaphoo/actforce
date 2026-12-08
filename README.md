@@ -2,6 +2,52 @@
 
 > 中文名：**元力场**（产品线：元力场 → 元力场 Pro / Super，见 [docs/product-naming.md](docs/product-naming.md)）
 
+## Overview
+
+**Agent-first. The agent is the core — customers, social channels and teammates are what it reaches
+out to. It connects to them directly, then assigns and executes the work on its own initiative.**
+
+This is not a chat app with an agent bolted on, and not a copilot that waits for a prompt. The chat
+UI, the file workspace and the desktop shell are all just views onto one thing: the agent. It keeps
+working whether or not anyone is typing.
+
+How the agent runs:
+
+1. **Connects** — talks to customers, social media and internal members directly; no human relay.
+2. **Decides** — turns raw conversations into what needs to happen next.
+3. **Executes** — does the work itself: reads files, calls tools, produces artifacts.
+4. **Assigns** — hands the rest to the right human or agent, with full context.
+5. **Follows up** — tracks it until it is closed, then reports back.
+
+- **Agent as the core** — the surrounding UI and channels are its senses and hands, not the product.
+- **Proactive execution** — triggered by messages and channels, never by a prompt box.
+- **The agent assigns the work** — collaboration stops being *people assigning tasks to people*,
+  which is a deeper change than faster vibe coding.
+- **Local-first** — single-user open-source build, ships as a desktop app.
+
+## 简介
+
+**以智能体为核心。** 客户、社交媒体与内部成员是智能体触达的对象：它直连这些真实对话，然后**主动**决定、
+派活并执行。
+
+它不是「聊天应用里塞了个 agent」，也不是等提示的 copilot。聊天界面、文件工作区、桌面壳都只是同一个东西的
+不同视图——那个东西就是智能体。无论有没有人在打字，它都在运转。
+
+智能体的运转方式：
+
+1. **连接**：直接与客户、社交媒体、内部成员对话，不经过人转述。
+2. **判断**：把原始对话转成「接下来该发生什么」。
+3. **执行**：自己干活——读文件、调工具、产出结果。
+4. **派活**：剩下的带着完整上下文交给合适的人或智能体。
+5. **跟进**：盯到闭环，再回来汇报。
+
+- **智能体是核心**：外围界面和渠道是它的感官和手脚，而不是产品本身。
+- **主动执行**：由消息和渠道驱动，而不是由输入框驱动。
+- **智能体派活**：协作不再是「人给人派活」，这比更快的 vibe coding 更根本。
+- **本地优先**：开源单用户版，桌面应用开箱即用。
+
+---
+
 ActForce 开源单用户版：通用授权层 + 业务引擎 + 社区版二进制 + 公开 Web UI + 桌面壳 + 发行工具。
 
 产品关系：
