@@ -443,12 +443,12 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     // that will not die, blocking pool join). Always keep a listener armed and
     // force-exit on a second signal or after a hard deadline.
     tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
+        wait_for_shutdown_signal().await;
         info!("Received shutdown signal, cleaning up... (press Ctrl+C again to force quit)");
         shutdown_handle.shutdown();
 
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
+            _ = wait_for_shutdown_signal() => {
                 warn!("Second shutdown signal, forcing exit");
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {
@@ -492,6 +492,33 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 等待一次关闭信号：Ctrl+C，Unices 上还包括 SIGTERM。
+///
+/// 桌面壳（`app/`）和进程管理器都用 SIGTERM 请求优雅关闭；只监听 SIGINT 会让
+/// 这些入口只能强杀进程，遗留 inference 子进程。
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(error) => {
+                warn!("Failed to install SIGTERM handler: {error}");
+                tokio::signal::ctrl_c().await.ok();
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await.ok();
+    }
+}
+
 async fn root_handler() -> axum::Json<Map<String, Value>> {
     let mut response = CONFIG.version_info();
     response.insert("message".to_string(), Value::String("Welcome to ActForce".to_string()));
@@ -499,7 +526,12 @@ async fn root_handler() -> axum::Json<Map<String, Value>> {
 }
 
 async fn health_handler() -> axum::Json<Value> {
-    axum::Json(json!({"status": "ok"}))
+    // `name` 是桌面壳（app/）识别“端口上跑的是不是 ActForce”的标记，别改。
+    axum::Json(json!({
+        "status": "ok",
+        "name": "actforce",
+        "version": crate::config::VERSION,
+    }))
 }
 
 /// Generic authorization status consumed by the frontend. The community
