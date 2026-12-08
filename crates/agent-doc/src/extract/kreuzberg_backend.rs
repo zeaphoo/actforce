@@ -209,9 +209,11 @@ mod tests {
     #[test]
     fn test_is_supported_format() {
         assert!(KreuzbergExtractor::is_supported_format("test.docx"));
-        assert!(KreuzbergExtractor::is_supported_format("test.pdf"));
         assert!(KreuzbergExtractor::is_supported_format("test.html"));
-        assert!(KreuzbergExtractor::is_supported_format("test.png"));
+        // PDF 由 native 的 pdf-extract 处理，OCR 图片格式也需要额外系统依赖：
+        // 两者都不在 Kreuzberg 后端的声明范围内，Auto 模式会回退到 native。
+        assert!(!KreuzbergExtractor::is_supported_format("test.pdf"));
+        assert!(!KreuzbergExtractor::is_supported_format("test.png"));
         assert!(!KreuzbergExtractor::is_supported_format("test.xyz"));
     }
 
