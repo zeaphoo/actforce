@@ -97,8 +97,21 @@ SKIP_UI_BUILD=1 SKIP_SERVER_BUILD=1 ./scripts/package-desktop.sh
 - 渲染器看门狗（`window.rs` 的心跳 + `/api/desktop/alive`）：actforce 服务端还没有心跳端点；
 - 关闭窗口到托盘的「首启提示」等细节文案。
 
+## 签名与公证
+
+macOS 安装包在 CI 里签名并公证，用到的仓库 secrets（名称与 pi-star 一致）：
+
+| Secret | 用途 |
+| --- | --- |
+| `MAC_SIGN_IDENTITY` | Developer ID Application 身份名；设置后 `package-desktop.sh` 只产出 `.app`，交给 `scripts/notarize-mac.sh` 签名、公证并重建 dmg |
+| `MAC_CERT_P12_BASE64` / `MAC_CERT_PASSWORD` | 导入临时 keychain 的签名证书 |
+| `MAC_NOTARY_API_KEY_ID` / `MAC_NOTARY_API_ISSUER_ID` / `MAC_NOTARY_API_KEY_P8_BASE64` | App Store Connect API key，供 `notarytool` 公证 |
+
+没有这些 secrets 时，macOS 产物退化为未签名的 dmg（本地开发就是这样）。Windows 安装包
+目前未做代码签名。
+
 ## 已知限制
 
 - 托盘依赖平台的 appindicator（Linux 需要 `libayatana-appindicator3`）；托盘创建失败不会
   阻止应用启动，只是没有常驻入口。
-- 没有做 macOS 公证/Windows 代码签名，分发包需要在系统设置里放行。
+- Windows 安装包未签名，首次运行需要「更多信息 → 仍要运行」。

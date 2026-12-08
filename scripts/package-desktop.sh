@@ -90,9 +90,24 @@ fs.writeFileSync(
 ' "$STAGE_DIR" "$ROOT/web/dist" "$INJECT_CONFIG"
 
 # ---------------------------------------------------------------- 打包
+# macOS + 签名身份时由 notarize-mac.sh 负责 dmg（Tauri 的 dmg 不含签名后的 app）。
+SIGN_MAC=0
 case "$(uname -s)" in
     Linux*) DEFAULT_BUNDLES="deb,appimage" ;;
-    Darwin*) DEFAULT_BUNDLES="app,dmg" ;;
+    Darwin*)
+        if [[ -n "${MAC_SIGN_IDENTITY:-}" ]]; then
+            DEFAULT_BUNDLES="app"
+            SIGN_MAC=1
+            for command in codesign xcrun spctl security; do
+                command -v "$command" >/dev/null 2>&1 || {
+                    echo "缺少 macOS 签名/公证工具: $command" >&2
+                    exit 1
+                }
+            done
+        else
+            DEFAULT_BUNDLES="app,dmg"
+        fi
+        ;;
     *) DEFAULT_BUNDLES="nsis,msi" ;;
 esac
 BUNDLES="${TAURI_BUNDLES:-$DEFAULT_BUNDLES}"
@@ -100,6 +115,11 @@ BUNDLES="${TAURI_BUNDLES:-$DEFAULT_BUNDLES}"
 (cd "$ROOT/app" && cargo tauri build --config "$INJECT_CONFIG" --bundles "$BUNDLES")
 
 mkdir -p "$DIST_DIR"
+if (( SIGN_MAC )); then
+    # 签名内层 Mach-O、公证 .app、钉票、重建并公证 dmg；产物直接落到 DIST_DIR。
+    "$ROOT/scripts/notarize-mac.sh"
+fi
+
 find "$ROOT/app/target/$PROFILE/bundle" -maxdepth 2 -type f \
     \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.exe' -o -name '*.msi' \) \
     -exec cp -f {} "$DIST_DIR/" \;

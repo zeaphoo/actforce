@@ -20,6 +20,8 @@ English first, then 中文（见每节末尾）。
   `CHANGELOG.md` records what each release changes for users.
 - CI checks the workspace, the desktop shell and the web build; pushing a `v*` tag builds all
   installers and publishes a GitHub Release whose body comes from this file.
+- macOS installers are signed with a Developer ID certificate and notarized by Apple, so
+  Gatekeeper opens them without the "unidentified developer" workaround.
 
 ### Changed
 
@@ -48,6 +50,7 @@ English first, then 中文（见每节末尾）。
   `CHANGELOG.md` 记录每个版本对用户的变化。
 - CI 检查 workspace、桌面壳与前端构建；推送 `v*` tag 会自动构建各平台安装包并创建 GitHub
   Release，Release 说明取自本文件。
+- macOS 安装包使用 Developer ID 证书签名并经 Apple 公证，不再出现「无法验证开发者」拦截。
 
 ### 变更
 
