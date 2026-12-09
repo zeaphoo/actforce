@@ -13,7 +13,8 @@
 bash 路径。这些是 pi-star 时期留下的兼容点，本变更直接复用。
 
 当前随包二进制（上一个变更已完成）：`actforce`、`agent-doc`、`aupage`、`tansearch`、
-`agent-image`、`agent-gui`、`ofd-file`，共约 184 MB（Linux release，实测）。
+`agent-image`、`agent-gui`，共约 177 MB（Linux release，实测；`ofd-file` 只作为库被链接，
+不随包 CLI）。
 
 ## Goals / Non-Goals
 
@@ -62,7 +63,7 @@ bash 路径。这些是 pi-star 时期留下的兼容点，本变更直接复用
 
 ```text
 <resources>/
-  bin/            actforce agent-doc aupage tansearch agent-image agent-gui ofd-file
+  bin/            actforce agent-doc aupage tansearch agent-image agent-gui
                   fd  rg  (+ 需要时的 git 兜底二进制)
   node/           官方 Node 发行包整目录（bin/node、bin/npm、lib/node_modules/npm、LICENSE）
   python/         python-build-standalone install_only 目录树（bin/python3、lib/python3.12、…）

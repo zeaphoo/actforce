@@ -93,14 +93,18 @@ SKIP_UI_BUILD=1 SKIP_SERVER_BUILD=1 ./scripts/package-desktop.sh
 | `tansearch` | 全文索引与检索 | 服务端文件索引；agent |
 | `agent-image` | 图片/PDF/OFD 转换（pdf2img、ofd2img、切图） | agent |
 | `agent-gui` | 桌面自动化（鼠标/键盘/截图/剪贴板/pty） | agent |
-| `ofd-file` | OFD 转换 CLI | agent |
+
+`ofd-file` 只作为**库**被 `agent-doc` / `agent-image` 链接（OFD 解析已内置），它的 CLI 没有调用
+方，因此不随包。
 
 另外 `web/` 是前端产物，编进资源目录由服务端以 `ACTFORCE_PUBLIC_DIR` 提供。
 
 仍依赖系统安装（缺失时对应功能降级，不影响启动）：
 
 - `qsv`（agent 表格工具）、`llama-server`（本地推理模型）
-- `pandoc`、`mutool`、`pdftoppm`、`pdfinfo`、`fc-match`（`agent-doc` / `agent-image` 内部调用）
+- `pandoc`、`mutool`、`pdftoppm`、`pdfinfo`、`fc-match`（`agent-doc` / `agent-image` 内部调用；
+  这些都能用已有纯 Rust 依赖替掉，见
+  [openspec/changes/remove-external-tool-deps](../openspec/changes/remove-external-tool-deps/design.md)）
 - `google-chrome` / `chromium`（`aupage` 的高质量 PDF 渲染路径，缺失时走 native 回退）
 - `git`、`rg`、`jq`、`node`、`python`（agent 的 bash 白名单）
 

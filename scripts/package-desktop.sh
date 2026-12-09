@@ -66,8 +66,7 @@ BIN_SUFFIX=""
 #   tansearch    全文索引/检索（服务端 which("tansearch")）
 #   agent-image  图片/PDF/OFD 转换（agent 工具）
 #   agent-gui    桌面自动化（agent 工具）
-#   ofd-file     OFD 转换 CLI
-BUNDLED_BINS=(actforce agent-doc aupage tansearch agent-image agent-gui ofd-file)
+BUNDLED_BINS=(actforce agent-doc aupage tansearch agent-image agent-gui)
 
 if [[ "${SKIP_SERVER_BUILD:-0}" != "1" ]]; then
     for pkg in "${BUNDLED_BINS[@]}"; do

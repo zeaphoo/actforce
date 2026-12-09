@@ -23,7 +23,7 @@ English first, then 中文（见每节末尾）。
 - macOS installers are signed with a Developer ID certificate and notarized by Apple, so
   Gatekeeper opens them without the "unidentified developer" workaround.
 - The desktop app ships its own tool binaries (`agent-doc`, `aupage`, `tansearch`,
-  `agent-image`, `agent-gui`, `ofd-file`), so document conversion, AuPage export, full-text
+  `agent-image`, `agent-gui`), so document conversion, AuPage export, full-text
   search, image/OFD conversion and desktop automation work right after install. Windows builds
   get them too (CHM extraction stays Linux/macOS-only, the other document formats are unaffected).
 
@@ -55,8 +55,8 @@ English first, then 中文（见每节末尾）。
 - CI 检查 workspace、桌面壳与前端构建；推送 `v*` tag 会自动构建各平台安装包并创建 GitHub
   Release，Release 说明取自本文件。
 - macOS 安装包使用 Developer ID 证书签名并经 Apple 公证，不再出现「无法验证开发者」拦截。
-- 桌面应用自带工具二进制（`agent-doc`、`aupage`、`tansearch`、`agent-image`、`agent-gui`、
-  `ofd-file`），文档转换、AuPage 导出、全文检索、图片/OFD 转换与桌面自动化装完即可用。
+- 桌面应用自带工具二进制（`agent-doc`、`aupage`、`tansearch`、`agent-image`、`agent-gui`），
+  文档转换、AuPage 导出、全文检索、图片/OFD 转换与桌面自动化装完即可用。
   Windows 也一并提供（CHM 提取仅 Linux/macOS，其他文档格式不受影响）。
 
 ### 变更
