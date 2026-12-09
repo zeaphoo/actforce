@@ -58,7 +58,6 @@
 - [x] 6.2 `CHANGELOG.md`：英文在前、中文在后，说明新增内嵌字体、纯 Rust 处理、移除外部依赖与 `--backend`
 - [ ] 6.3 三平台验证：在**未安装** poppler/mupdf/pandoc/fontconfig/LibreOffice 的环境（或清空 PATH 的
       Linux 容器）里跑通 `agent-image pdf2img`、`agent-doc convert -f pdf`、ODS/ODT 提取、页数
-- [ ] 6.4 已知问题：PDF 使用 **Type 1（PostScript/CFF）字体**时（LaTeX、ps2pdf/Ghostscript、
-      部分打印/排版软件导出），pdf_oxide 会在个别位置多出空格（`fi le`、`previ ew`）。
-      这与产出器无关（LaTeX 与 Ghostscript 都能复现）；TrueType/CID 字体不受影响。
-      等上游修复，或后续为该路径单独评估 pdfium。
+- [x] 6.4 已知问题记录完毕：PDF 使用 **Type 1（PostScript/CFF）字体**时（LaTeX、ps2pdf/Ghostscript
+      等），pdf_oxide 会在个别位置多出空格（`fi le`、`previ ew`）；与产出器无关，TrueType/CID 不受影响。
+      解决路线见 [`pdf-render-compat`](../pdf-render-compat/proposal.md)（评估改用纯 Rust 的 hayro）。
