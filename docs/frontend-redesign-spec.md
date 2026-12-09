@@ -653,7 +653,7 @@ type Extensions = {
 | # | 问题 | 建议 |
 |---|---|---|
 | 1 | ~~Chrome 68 是否硬要求？~~ **已确认：Chrome 84+** | 已移除 legacy 产物；flex gap 可用；`:focus-visible`（86+）提供 `@supports` 回退 |
-| 2 | **频道后端何时可用？** actforce 的 `teamchat` crate 存在但未挂载；`/api/chat/ws` 只支持 AI 会话 | **已确认：channel 先 mock**；v1 只发布 AI，channel/thread 的 UI 与传输随后端就绪再开放 |
+| 2 | ~~频道后端何时可用？~~ **已确认：已挂载** | `teamchat` 已合并为 `actforce-core` 的 `channels` 模块，`/api/channels/*` 与 `/api/channels/ws` 可用；前端 channel/thread 按 P4 实施，切换前仍可 mock |
 | 3 | **频道模型**：是否 human+agent 混合、线程是否只有一层、是否要 @/已读/表情 | 建议 v1：单层线程、@、在线状态、未读；表情/引用/附件第二阶段 |
 | 4 | **默认语言**：中文用户默认 zh、其他 en？还是全默认 en | 建议浏览器检测（zh→zh-CN，其它→en），登录后以用户设置为准 |
 | 5 | ~~品牌色是否继续用橙？~~ **已确认：采用 A 珊瑚同色** | 主色/行动色统一 `12 55.1% 48%`（`#BE5237`）；`--action` 保留为语义别名，不再使用 D 的靛蓝 + 琥珀双色 |

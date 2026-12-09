@@ -14,7 +14,6 @@ members = [
     "crates/entitlement",
     "crates/ofd-file",
     "crates/tansearch",
-    "crates/teamchat",
     "crates/actforce-core",
     "crates/actforce",
     # Vendored QuickPI agent engine (from zeaphoo/pi-star, Apache-2.0).

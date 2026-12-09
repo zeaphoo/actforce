@@ -278,6 +278,11 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
         quickpi: quickpi_manager.clone(),
     };
 
+    // Team channels run in-process against the same SQLite pool. Membership /
+    // visibility is a seam (v1: workspace-wide); see channels/visibility.rs.
+    let channels_state = crate::channels::ChannelsState::new(db_pool.clone());
+    crate::channels::spawn_retention(db_pool.clone());
+
     // Register builtin skills from compiled .skill.json files
     {
         let mut builtins = crate::builtin_skills::get_builtin_skills();
@@ -356,6 +361,15 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             // The frontend posts to /api/chat/ (trailing slash); register a
             // root-only router at /api/chat/ too (agentlite 307-redirects it).
             .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
+            .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
+            // `nest` puts the collection at `/api/channels`; accept the
+            // trailing-slash form too so clients can use either.
+            .route(
+                "/api/channels/",
+                get(crate::channels::routes::list)
+                    .post(crate::channels::routes::create)
+                    .with_state(channels_state.clone()),
+            )
             .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
@@ -380,6 +394,15 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             // The frontend posts to /api/chat/ (trailing slash); register a
             // root-only router at /api/chat/ too (agentlite 307-redirects it).
             .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
+            .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
+            // `nest` puts the collection at `/api/channels`; accept the
+            // trailing-slash form too so clients can use either.
+            .route(
+                "/api/channels/",
+                get(crate::channels::routes::list)
+                    .post(crate::channels::routes::create)
+                    .with_state(channels_state.clone()),
+            )
             .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
@@ -760,3 +783,108 @@ impl tower::Service<Request<Body>> for SpaFallbackService {
     }
 }
 
+
+#[cfg(test)]
+mod entitlement_guard_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use entitlement::{EntitlementStatus, Entitlements};
+    use sqlx::sqlite::SqlitePoolOptions;
+    use tower::ServiceExt;
+
+    struct FixedProvider(Entitlements);
+
+    #[async_trait::async_trait]
+    impl EntitlementProvider for FixedProvider {
+        async fn entitlements(&self) -> Entitlements {
+            self.0.clone()
+        }
+    }
+
+    fn entitlements(status: EntitlementStatus) -> Entitlements {
+        Entitlements {
+            tier: "pro".to_string(),
+            status,
+            features: Default::default(),
+            limits: Default::default(),
+            expires_at: None,
+            grace_until: None,
+            messages: Vec::new(),
+        }
+    }
+
+    async fn app(status: EntitlementStatus) -> (Router, DbPool) {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let service = Arc::new(
+            EntitlementService::new(Arc::new(FixedProvider(entitlements(status))))
+                .await
+                .unwrap(),
+        );
+        let channels_state = crate::channels::ChannelsState::new(pool.clone());
+        let app = Router::new()
+            .route("/health", get(health_handler))
+            .nest(
+                "/api/channels",
+                crate::channels::router().with_state(channels_state),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                service,
+                entitlement_guard,
+            ));
+        (app, pool)
+    }
+
+    async fn call(app: &Router, uri: &str, identity: Option<&str>) -> (StatusCode, Value) {
+        let mut builder = Request::builder().method("GET").uri(uri);
+        if let Some(identity) = identity {
+            builder = builder.header("X-Identity-Id", identity);
+        }
+        let response = app
+            .clone()
+            .oneshot(builder.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn unlicensed_build_blocks_channel_apis() {
+        let (app, _pool) = app(EntitlementStatus::Unlicensed).await;
+
+        // Business API is gated...
+        let (status, body) = call(&app, "/api/channels", Some("ui_1")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "license_required");
+
+        // ...while health and non-API paths stay reachable for activation.
+        let (status, body) = call(&app, "/health", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["name"], "actforce");
+    }
+
+    #[tokio::test]
+    async fn licensed_build_passes_through_to_channels() {
+        let (app, _pool) = app(EntitlementStatus::Active).await;
+        let (status, body) = call(&app, "/api/channels", Some("ui_1")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!([]));
+    }
+
+    #[tokio::test]
+    async fn community_build_is_never_blocked() {
+        let (app, _pool) = app(EntitlementStatus::Community).await;
+        let (status, _body) = call(&app, "/api/channels", Some("ui_1")).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+}

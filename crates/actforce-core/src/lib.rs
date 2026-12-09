@@ -10,6 +10,7 @@ mod auto_start;
 mod aupage;
 mod builtin_knowledge;
 mod builtin_skills;
+mod channels;
 mod chat;
 mod cli;
 mod config;

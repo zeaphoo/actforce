@@ -76,7 +76,6 @@ crates/
   aupage/          AuPage 渲染/导出
   ofd-file/        OFD 解析/转换
   tansearch/       全文检索 CLI
-  teamchat/        团队聊天服务
 web/               公开 Web UI（AppShell + Entitlements）
 packages/          共享前端包（chat-ui / file-manager）
 docs/              产品与标准设计文档（AuPage 等）
