@@ -133,3 +133,5 @@ macOS 安装包在 CI 里签名并公证，用到的仓库 secrets（名称与 p
 - 托盘依赖平台的 appindicator（Linux 需要 `libayatana-appindicator3`）；托盘创建失败不会
   阻止应用启动，只是没有常驻入口。
 - Windows 安装包未签名，首次运行需要「更多信息 → 仍要运行」。
+- Windows 构建不含 CHM 提取（`chmlib` 的 C 构建在 MSVC 下传扩展路径给 `cl.exe` 会失败），
+  其余文档格式不受影响；Linux/macOS 构建包含 CHM。

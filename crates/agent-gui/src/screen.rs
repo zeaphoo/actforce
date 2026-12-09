@@ -73,7 +73,7 @@ fn capture() -> Result<DynamicImage> {
     let screen = screens.into_iter().next()
         .ok_or_else(|| anyhow!("No screen found"))?;
     let img = screen.capture()?;
-    let rgba = RgbaImage::from_raw(img.width(), img.height(), img.rgba().to_vec())
+    let rgba = RgbaImage::from_raw(img.width(), img.height(), img.as_raw().clone())
         .ok_or_else(|| anyhow!("Failed to create image"))?;
     Ok(DynamicImage::ImageRgba8(rgba))
 }

@@ -209,7 +209,7 @@ mod platform {
 
     pub fn get_active_window_title() -> Result<String> {
         let hwnd = unsafe { GetForegroundWindow() };
-        if hwnd.0 == 0 {
+        if hwnd.0.is_null() {
             return Ok("Desktop".to_string());
         }
         Ok(window_title(hwnd))
@@ -217,7 +217,7 @@ mod platform {
 
     pub fn get_active_window_handle() -> Result<Option<String>> {
         let hwnd = unsafe { GetForegroundWindow() };
-        if hwnd.0 == 0 {
+        if hwnd.0.is_null() {
             Ok(None)
         } else {
             Ok(Some((hwnd.0 as usize).to_string()))
@@ -237,7 +237,7 @@ mod platform {
         let h: usize = handle
             .parse()
             .map_err(|_| anyhow!("Invalid window handle: {handle}"))?;
-        let hwnd = HWND(h as isize);
+        let hwnd = HWND(h as *mut core::ffi::c_void);
         unsafe {
             // Restore if minimized, then bring to foreground
             ShowWindow(hwnd, SW_RESTORE);
@@ -250,7 +250,7 @@ mod platform {
         let h: usize = handle
             .parse()
             .map_err(|_| anyhow!("Invalid window handle: {handle}"))?;
-        let hwnd = HWND(h as isize);
+        let hwnd = HWND(h as *mut core::ffi::c_void);
         let title = window_title(hwnd);
         Ok(if title.is_empty() { None } else { Some(title) })
     }
@@ -259,7 +259,7 @@ mod platform {
         let h: usize = handle
             .parse()
             .map_err(|_| anyhow!("Invalid window handle: {handle}"))?;
-        let hwnd = HWND(h as isize);
+        let hwnd = HWND(h as *mut core::ffi::c_void);
         let mut rect = RECT::default();
         unsafe {
             GetWindowRect(hwnd, &mut rect)
@@ -274,7 +274,7 @@ mod platform {
         let h: usize = handle
             .parse()
             .map_err(|_| anyhow!("Invalid window handle: {handle}"))?;
-        let hwnd = HWND(h as isize);
+        let hwnd = HWND(h as *mut core::ffi::c_void);
         let mut rect = RECT::default();
         unsafe {
             GetWindowRect(hwnd, &mut rect)

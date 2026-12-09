@@ -1,9 +1,11 @@
+#[cfg(not(windows))]
 mod chm_extractor;
 mod convert;
 mod extract;
 mod doc_preprocess;
 
 use anyhow::Result;
+#[cfg(not(windows))]
 use chm_extractor::{default_output_dir, ChmExtractor};
 use clap::{Parser, Subcommand};
 use convert::{ConvertBackend, DocumentConverter, PandocConverter};
@@ -119,8 +121,33 @@ fn main() -> Result<()> {
     tracing_subscriber::fmt().with_max_level(level).init();
 
     match cli.command {
-        Commands::ExtractChm { chm_file, output } => extract_chm(&chm_file, output),
-        Commands::List { chm_file } => list_chm_contents(&chm_file),
+        Commands::ExtractChm { chm_file, output } => {
+            #[cfg(not(windows))]
+            {
+                extract_chm(&chm_file, output)
+            }
+            #[cfg(windows)]
+            {
+                let _ = output;
+                anyhow::bail!(
+                    "CHM 提取在 Windows 构建中不可用（chmlib 无法在 MSVC 下编译）：{:?}",
+                    chm_file
+                )
+            }
+        }
+        Commands::List { chm_file } => {
+            #[cfg(not(windows))]
+            {
+                list_chm_contents(&chm_file)
+            }
+            #[cfg(windows)]
+            {
+                anyhow::bail!(
+                    "CHM 提取在 Windows 构建中不可用（chmlib 无法在 MSVC 下编译）：{:?}",
+                    chm_file
+                )
+            }
+        }
         Commands::Extract {
             input,
             output,
@@ -168,6 +195,7 @@ fn list_supported_backends() -> Result<()> {
 }
 
 /// 提取 CHM 文件
+#[cfg(not(windows))]
 fn extract_chm(chm_file: &PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
     if !chm_file.exists() {
         anyhow::bail!("CHM 文件不存在: {:?}", chm_file);
@@ -201,6 +229,7 @@ fn extract_chm(chm_file: &PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
 }
 
 /// 列出 CHM 文件内容
+#[cfg(not(windows))]
 fn list_chm_contents(chm_file: &PathBuf) -> Result<()> {
     if !chm_file.exists() {
         anyhow::bail!("CHM 文件不存在: {:?}", chm_file);

@@ -191,8 +191,14 @@ fn has_chrome() -> bool {
 }
 
 /// Check if the current process is running as root (uid 0)
+#[cfg(unix)]
 fn is_running_as_root() -> bool {
     unsafe { libc::getuid() == 0 }
+}
+
+#[cfg(not(unix))]
+fn is_running_as_root() -> bool {
+    false
 }
 
 /// Export PDF using html2pdf (headless Chrome - best rendering quality, ECharts charts)

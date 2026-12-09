@@ -50,7 +50,10 @@ fn resolve_key(key: &str) -> Result<Key> {
         "insert" => Key::Insert,
         "print_screen" => Key::PrintScr,
         "num_lock" => Key::Numlock,
+        #[cfg(not(target_os = "windows"))]
         "scroll_lock" => Key::ScrollLock,
+        #[cfg(target_os = "windows")]
+        "scroll_lock" => return Err(anyhow!("scroll_lock is not supported by enigo on Windows")),
         "pause" => Key::Pause,
         s if s.chars().count() == 1 => {
             let ch = s.chars().next().unwrap();

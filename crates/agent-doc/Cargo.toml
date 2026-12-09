@@ -14,7 +14,6 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 clap = { version = "4", features = ["derive"] }
-chmlib = "1.0"
 kreuzberg = { version = "4", features = ["excel", "office", "html", "archives"] }
 tokio = { workspace = true }
 serde = { workspace = true }
@@ -35,3 +34,8 @@ base64 = "0.22"
 ofd-file = { path = "../../crates/ofd-file", default-features = false }
 html-to-markdown-rs = "3"
 markdown2pdf = "1.4"
+
+# CHMLib 的 cc 构建在 MSVC 下会把 `\\?\` 扩展路径传给 cl.exe 而失败，
+# Windows 构建不启用 CHM 支持（其余格式不受影响）。
+[target.'cfg(not(windows))'.dependencies]
+chmlib = "1.0"
