@@ -1,21 +1,25 @@
 //! PDF 转图片模块（纯 Rust，无外部工具）
 //!
-//! 用 `pdf_oxide` 的 `rendering` 后端把页面渲染成 PNG：不依赖 poppler / MuPDF，
-//! 也没有子进程、临时前缀文件和 stdout 解析。
+//! 光栅化用 `hayro`（MIT/Apache-2.0，`#![forbid(unsafe_code)]`，自带 1500 份 PDF 回归语料），
+//! 不依赖 poppler / MuPDF，也没有子进程与临时文件。
 //!
-//! 注意：`pdf_oxide` 必须 >= 0.3.70（0.3.54 会把 markdown2pdf / LibreOffice 产出的
-//! PDF 渲染成上下颠倒）。
+//! 选 hayro 而不是 `pdf_oxide::rendering` 的原因：pdf_oxide 0.3.x 在渲染 **Type 1
+//! （PostScript/CFF）字体** 的 PDF 时会把字形推进宽度算错，词内多出空格（`previ ew`、
+//! `fi nally`）；pdfTeX、Ghostscript `ps2pdf`、PostScript 时代的资料都会中招。hayro 渲染
+//! 同一批文件正确（详见 `openspec/changes/pdf-render-compat`）。
 //!
-//! 已知残留问题：PDF 里**使用 Type 1（PostScript/CFF）字体**时（LaTeX、`ps2pdf`/
-//! Ghostscript 等产物），个别位置会多出空格（`fi le`、`previ ew`）。这取决于 PDF 内部
-//! 的字体/编码结构，**与 PDF 由哪个软件生成无关**（已用 LaTeX 与 Ghostscript 两个独立
-//! 产出器复现）；嵌入 TrueType / CID 字体的 PDF（Word、WPS、Chrome、我们自己的
-//! markdown2pdf 导出）不受影响。属于渲染保真度问题，不影响文本抽取与预览。
+//! `hayro` 的 `InterpreterSettings::default()` 已经内置标准 14 字体与 CMap 的解析
+//! （`embed-fonts` / `embed-cmaps` feature 默认开启）。
+//!
+//! 已知限制：PDF 未嵌入 CJK 字体时，回退用的是内置拉丁字体，中文可能显示为缺字方块；
+//! 后续可以在 `font_resolver` 里接 `agent-doc` 的内嵌 Noto 字体。
 
 use anyhow::{anyhow, Context, Result};
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use image::{DynamicImage, GenericImageView};
-use pdf_oxide::rendering::{render_page, RenderOptions};
-use pdf_oxide::PdfDocument;
 use std::path::{Path, PathBuf};
 use tracing::{debug, info};
 
@@ -61,35 +65,31 @@ pub struct PdfToImageResult {
     pub paths: Vec<PathBuf>,
 }
 
-/// 获取 PDF 页数（纯 Rust，替代 `pdfinfo` / `mutool info`）
+/// 打开 PDF 并返回页数（纯 Rust，替代 `pdfinfo` / `mutool info`）
 pub fn get_pdf_page_count(pdf_path: &Path) -> Result<u32> {
+    let pdf = open_pdf(pdf_path)?;
+    Ok(pdf.pages().len() as u32)
+}
+
+fn open_pdf(pdf_path: &Path) -> Result<Pdf> {
     if !pdf_path.exists() {
         return Err(anyhow!("PDF 文件不存在: {}", pdf_path.display()));
     }
-    let doc = PdfDocument::open(pdf_path)
-        .with_context(|| format!("打开 PDF 失败: {}", pdf_path.display()))?;
-    let pages = doc
-        .page_count()
-        .with_context(|| format!("读取 PDF 页数失败: {}", pdf_path.display()))?;
-    Ok(pages as u32)
+    let bytes = std::fs::read(pdf_path)
+        .with_context(|| format!("读取 PDF 失败: {}", pdf_path.display()))?;
+    Pdf::new(bytes).with_context(|| format!("解析 PDF 失败: {}", pdf_path.display()))
 }
 
 /// PDF 转图片的主入口：逐页渲染、裁白边、等比缩放，输出 PNG。
 pub fn pdf_to_images(pdf_path: &Path, opts: &PdfToImageOptions) -> Result<PdfToImageResult> {
-    if !pdf_path.exists() {
-        return Err(anyhow!("PDF 文件不存在: {}", pdf_path.display()));
-    }
     let out_dir = opts
         .output_dir
         .as_ref()
         .ok_or_else(|| anyhow!("必须指定输出目录"))?;
     std::fs::create_dir_all(out_dir)?;
 
-    let doc = PdfDocument::open(pdf_path)
-        .with_context(|| format!("打开 PDF 失败: {}", pdf_path.display()))?;
-    let total_pages = doc
-        .page_count()
-        .with_context(|| format!("读取 PDF 页数失败: {}", pdf_path.display()))? as u32;
+    let pdf = open_pdf(pdf_path)?;
+    let total_pages = pdf.pages().len() as u32;
     if total_pages == 0 {
         return Err(anyhow!("PDF 没有任何页面: {}", pdf_path.display()));
     }
@@ -114,18 +114,37 @@ pub fn pdf_to_images(pdf_path: &Path, opts: &PdfToImageOptions) -> Result<PdfToI
         opts.dpi
     );
 
+    let scale = opts.dpi as f32 / 72.0;
+    let pixmap_settings = PixmapSettings {
+        x_scale: scale,
+        y_scale: scale,
+        bg_color: WHITE,
+    };
+    let interpreter_settings = InterpreterSettings::default();
+    let render_settings = RenderSettings::default();
+    // 跨页复用字形/对象缓存
+    let cache = RenderCache::new();
+
     let stem = pdf_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("page");
 
     let mut paths = Vec::with_capacity((last_page - first_page + 1) as usize);
-    for page in first_page..=last_page {
-        // pdf_oxide 的页码从 0 开始
-        let rendered = render_page(&doc, (page - 1) as usize, &RenderOptions::with_dpi(opts.dpi))
-            .with_context(|| format!("渲染第 {} 页失败", page))?;
-        let mut img = image::load_from_memory(&rendered.data)
-            .with_context(|| format!("解码第 {} 页的渲染结果失败", page))?;
+    for page_no in first_page..=last_page {
+        let page = &pdf.pages()[(page_no - 1) as usize];
+        let pixmap = render(
+            page,
+            &cache,
+            &interpreter_settings,
+            &render_settings,
+            &pixmap_settings,
+        );
+        let png = pixmap
+            .into_png()
+            .with_context(|| format!("编码第 {} 页失败", page_no))?;
+        let mut img = image::load_from_memory(&png)
+            .with_context(|| format!("解码第 {} 页的渲染结果失败", page_no))?;
 
         if opts.crop_border {
             use crate::transform::{crop_white_border, CropWhiteParams};
@@ -141,16 +160,14 @@ pub fn pdf_to_images(pdf_path: &Path, opts: &PdfToImageOptions) -> Result<PdfToI
             img = scale_to_max_pixels(img, opts.max_pixels);
         }
 
-        let path = out_dir.join(format!("{}_{}.png", stem, page));
-        let bytes = crate::transform::encode_image(
-            &img,
-            crate::transform::OutputFormat::Png,
-        )?;
+        let path = out_dir.join(format!("{}_{}.png", stem, page_no));
+        let bytes =
+            crate::transform::encode_image(&img, crate::transform::OutputFormat::Png)?;
         std::fs::write(&path, bytes)
             .with_context(|| format!("写入图片失败: {}", path.display()))?;
         debug!(
             "第 {} 页 -> {}（{}x{}）",
-            page,
+            page_no,
             path.display(),
             img.width(),
             img.height()
@@ -185,7 +202,11 @@ mod tests {
 trailer<</Root 1 0 R>>\n\
 %%EOF\n";
 
-    fn write_pdf(tag: &str) -> (PathBuf, PathBuf) {
+    fn testdata(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata").join(name)
+    }
+
+    fn out_dir(tag: &str, pdf: &Path) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "agent-image-pdf-{tag}-{}-{:?}",
             std::process::id(),
@@ -193,47 +214,81 @@ trailer<</Root 1 0 R>>\n\
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let pdf = dir.join("sample.pdf");
-        std::fs::write(&pdf, MINIMAL_PDF).unwrap();
-        (dir, pdf)
+        let _ = pdf;
+        dir
     }
 
     #[test]
     fn page_count_uses_the_native_parser() {
-        let (dir, pdf) = write_pdf("count");
-        assert_eq!(get_pdf_page_count(&pdf).unwrap(), 1);
-        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(get_pdf_page_count(&testdata("type1-times.pdf")).unwrap(), 1);
     }
 
     #[test]
     fn renders_pages_without_external_tools() {
-        let (dir, pdf) = write_pdf("render");
+        let dir = out_dir("render", &testdata("type1-times.pdf"));
         let out = dir.join("out");
         let opts = PdfToImageOptions {
             dpi: 72,
-            output_dir: Some(out.clone()),
+            output_dir: Some(out),
             crop_border: false,
             max_pixels: 0,
             ..Default::default()
         };
-        let result = pdf_to_images(&pdf, &opts).unwrap();
+        let result = pdf_to_images(&testdata("type1-times.pdf"), &opts).unwrap();
         assert_eq!(result.paths.len(), 1);
         let bytes = std::fs::read(&result.paths[0]).unwrap();
         let img = image::load_from_memory(&bytes).unwrap();
-        assert!(img.width() >= 100, "宽度 {}", img.width());
+        assert!(img.width() > 200, "宽度 {}", img.width());
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn rejects_out_of_range_pages() {
-        let (dir, pdf) = write_pdf("range");
+        let dir = out_dir("range", &testdata("type1-times.pdf"));
         let opts = PdfToImageOptions {
             first_page: Some(3),
             last_page: Some(5),
             output_dir: Some(dir.join("out")),
             ..Default::default()
         };
-        assert!(pdf_to_images(&pdf, &opts).is_err());
+        assert!(pdf_to_images(&testdata("type1-times.pdf"), &opts).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Type 1（base-14）字体的 PDF：pdf_oxide 会渲染出多余空格，hayro 不会。
+    /// 这里不比对像素，只锁住「能渲染 + 尺寸合理」，视觉回归靠语料（tasks 2.x）。
+    #[test]
+    fn renders_type1_base14_pdf() {
+        let dir = out_dir("type1", &testdata("type1-times.pdf"));
+        let opts = PdfToImageOptions {
+            dpi: 150,
+            output_dir: Some(dir.clone()),
+            crop_border: false,
+            max_pixels: 0,
+            ..Default::default()
+        };
+        let result = pdf_to_images(&testdata("type1-times.pdf"), &opts).unwrap();
+        assert_eq!(result.paths.len(), 1);
+        let img = image::load_from_memory(&std::fs::read(&result.paths[0]).unwrap()).unwrap();
+        // Letter 尺寸 612x792pt，150dpi ≈ 1275x1650
+        assert!(img.width() > 1000 && img.height() > 1500, "{}x{}", img.width(), img.height());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn minimal_pdf_fixture_is_supported() {
+        let dir = out_dir("minimal", Path::new("."));
+        let pdf_path = dir.join("minimal.pdf");
+        std::fs::write(&pdf_path, MINIMAL_PDF).unwrap();
+        let opts = PdfToImageOptions {
+            dpi: 72,
+            output_dir: Some(dir.join("out")),
+            crop_border: false,
+            max_pixels: 0,
+            ..Default::default()
+        };
+        let result = pdf_to_images(&pdf_path, &opts).unwrap();
+        assert_eq!(result.paths.len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
