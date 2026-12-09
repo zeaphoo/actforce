@@ -40,8 +40,8 @@
 | --- | --- | --- | --- | --- |
 | `fc-match` | `agent-doc/src/convert/markdown_to_pdf.rs:109`（`get_font_file_via_fc_match`） | 把字体名解析成字体文件路径，供 `markdown2pdf` 嵌入 CJK 字体 | ✅ 能 | 内嵌一款 Noto Sans SC 子集，`FontSource::File(<resource>)`；`AGENT_DOC_CJK_FONT` 仍可覆盖；再用 `fontdb` 扫系统字体作兜底 |
 | `pandoc` | `agent-doc/src/convert/mod.rs:79`（`resolve_backend` 有 pandoc 就优先）、`mod.rs:124`、`mod.rs:156`（md→pdf 的 native 失败后兜底）、`mod.rs:261`（`export_markdown`）；实现见 `convert/pandoc.rs` | md↔docx、md→pdf(xelatex) | ✅ 能 | native 后端本来就齐全：`markdown_to_docx.rs`（docx-rs）、`docx_to_markdown.rs`、`markdown_to_pdf.rs`（markdown2pdf）。把默认策略改成 native，`--backend pandoc` 保留为可选 |
-| `mutool` | `agent-image/src/pdf2img.rs`（`pdf_to_images` 的 auto 第二顺位、`PdfBackend::MuPDF`）、`get_pdf_page_count` | PDF 渲染成 PNG | ⚠️ 现在还不能完全替代 | `pdf_oxide` **0.3.78** 的 `rendering::render_page` 对我们自己的、LibreOffice、Qt 产出的 PDF 都正确，但 **pdfTeX 产出的 PDF 连字处会多出空格**（见上表）。所以：native 设为 auto 首选，poppler/mutool 先保留为兜底/显式后端 |
-| `pdftoppm` | `agent-image/src/pdf2img.rs`（auto 第一顺位、`PdfBackend::Poppler`） | 同上 | ⚠️ 同上 | 同上；等 pdf_oxide 修掉连字间距 or 语料回归通过后再删 |
+| `mutool` | `agent-image/src/pdf2img.rs` | PDF 渲染成 PNG | ✅ 已删除 | 全部改走 `pdf_oxide` **0.3.78** 的 `rendering::render_page`；pdfTeX 连字间距问题作为已知缺陷记录（见 6.4） |
+| `pdftoppm` | `agent-image/src/pdf2img.rs` | 同上 | ✅ 已删除 | 同上；`PdfBackend` 枚举与 `--backend` 参数一并删除 |
 | `pdfinfo` | `agent-image/src/pdf2img.rs:295` `get_pdf_page_count` | 读页数 | ✅ 能（最容易） | `pdf_oxide::PdfDocument::page_count()` / `page_count_u32()`，或 `lopdf` |
 | `libreoffice` / `soffice` | `agent-doc/src/doc_preprocess.rs:246` `convert_with_libreoffice`，触发条件见 `target_ext_for`（OLE2 `.doc/.xls/.ppt`、ODF `.odt/.ods/.odp`、UOF `.uot/.uof/.uos/.uop`） | 转成 OOXML 再处理 | ⚠️ 部分能 | `.ods` → `calamine` 直读（已在依赖里）；`.odt/.odp` 与 UOF 是 zip+XML，可自研文本抽取；`.doc/.ppt` 旧二进制无成熟纯 Rust 解析，保留可选 |
 | Chrome / Chromium | `aupage/src/main.rs:104,121`（`has_chrome()`） | HTML→PDF 的高质量路径 | ✅ 已经是可选 | native（`ironpress` / `html2pdf`）是默认回退，装 Chrome 只是更还原 |
@@ -67,32 +67,25 @@
    - `.doc` / `.ppt` 的**提取**保留 LibreOffice，缺失时报一条明确错误（今天对 ODF 是 `warn` 后
      继续，最终表现成「提取失败」，容易误判）。
 
-### 关于「native 路线」
+### 关于「native 路线」（最终决定）
 
-「native 路线」不是外部工具缺席时的备选分支，而是**唯一能随包、能在三平台一致、能自己测的实现**；
-真正要被删掉的是外部工具那条分支。但顺序不能倒过来：
+「native 路线」不是外部工具缺席时的备选分支，而是**唯一能随包、能在三平台一致、能自己测的实现**。
+按产品决定，外部工具那条分支**整体删除**，不再保留「有就优先/缺就降级」的双路径：
 
-- 先把 native 做到能覆盖全部必需用例（含我们自己 `markdown2pdf` 产出的 PDF——这次踩到的
-  「渲染器看不懂自己 writer 的输出」就是典型例子），再删外部后端；
-- 外部后端保留的成本很低（`is_available()` 探针 + 两个函数 + `--backend` 分支，约 30 行），
-  而且还能当调试/对照用（本次分析就是靠 `pdftoppm` 对照才发现翻转 bug 的）；
-- 在 pdfTeX 连字间距修好之前，直接删掉 poppler/mutool 会让「用户上传的 TeX 论文」转出来的图片
-  带多余空格，属于可感知的质量回退。
-
-所以短期结论：**native 当默认，外部工具当兜底**（不再是「有就用」的首选）；等语料回归全绿，
-再删外部分支并把 `--backend` 收敛成 `native`。
+- 代码里只剩一个实现：`pdf_oxide` 渲染、内嵌字体、`calamine` 读表格、`zip`+XML 读 ODF；
+- CLI 不再有 `--backend`（`agent-image pdf2img`、`agent-doc convert`），文档与帮助文本同步收敛；
+- 代价是 pdfTeX 类 PDF 的连字间距缺陷（`fi le`）成为已知问题，记录在 6.4 等上游修复；
+- 旧版二进制 `.doc` / `.ppt` 明确不再支持，报错提示先另存为 `.docx` / `.pptx`。
 
 ## 分阶段与优先级
 
-1. **P0（小）**：`pdf_oxide` 升到 0.3.78；`pdfinfo` → `page_count()`；`fc-match` → 内嵌字体 +
-   `AGENT_DOC_CJK_FONT`（顺带修 `markdown2pdf` 代码块 CJK 变 `???` 的字体配置）。
-2. **P1（中）**：`pdf2img` 增加 native 后端并设为 auto 首选，poppler/mupdf 退到兜底；建立语料
-   回归（markdown2pdf / LibreOffice / Qt / pdfTeX / 扫描件）。
-3. **P2（中）**：`pandoc` 默认策略改为 native（保留显式后端），做 Markdown/DOCX 回归。
-4. **P3（中）**：`.ods` 走 `calamine`；`.odt/.odp/UOF` 自研文本抽取。
-5. **P4（待上游）**：pdf_oxide 的 pdfTeX 连字间距问题；修好且语料通过后，删掉 poppler/mupdf 分支
-   与 `PdfBackend` 枚举。
-6. **不做**：`.doc/.ppt` 纯 Rust 解析；`qsv`。
+1. ✅ **P0**：`pdf_oxide` 升到 0.3.78；`pdfinfo` → `page_count()`；`fc-match` → 内嵌字体 +
+   `AGENT_DOC_CJK_FONT`（顺带修 `markdown2pdf` 代码块 CJK 变 `???`）。
+2. ✅ **P1**：`pdf2img` 改为纯 Rust 渲染并删除 poppler/mupdf 分支与 `PdfBackend`。
+3. ✅ **P2**：`pandoc` 删除，转换只走 native。
+4. ✅ **P3**：`.ods`/`.xls` 走 `calamine`；`.odt/.odp` 自研文本抽取；LibreOffice 删除。
+5. ⏳ **P4**：语料回归（含 pdfTeX 连字间距的已知问题跟踪）、三平台无外部工具的验收。
+6. **不做**：`.doc/.ppt` 纯 Rust 解析（报错要求另存为 OOXML）；UOF；`qsv`。
 
 ## Risks / Trade-offs
 

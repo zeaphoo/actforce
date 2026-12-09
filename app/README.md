@@ -102,9 +102,10 @@ SKIP_UI_BUILD=1 SKIP_SERVER_BUILD=1 ./scripts/package-desktop.sh
 仍依赖系统安装（缺失时对应功能降级，不影响启动）：
 
 - `qsv`（agent 表格工具）、`llama-server`（本地推理模型）
-- `pandoc`、`mutool`、`pdftoppm`、`pdfinfo`、`fc-match`（`agent-doc` / `agent-image` 内部调用；
-  这些都能用已有纯 Rust 依赖替掉，见
-  [openspec/changes/remove-external-tool-deps](../openspec/changes/remove-external-tool-deps/design.md)）
+- 文档与 PDF 处理**不再需要** `pandoc` / `mutool` / `pdftoppm` / `pdfinfo` / `fc-match` /
+  LibreOffice：Markdown→PDF 用内嵌字体（Noto Sans CJK SC 子集 + Droid 兜底），PDF→图片与页数
+  用 `pdf_oxide`（纯 Rust），`.xls`/`.ods` 用 `calamine`，`.odt`/`.odp` 用 `zip` + XML。
+  旧版二进制 `.doc` / `.ppt` 需要先用 Word/WPS 另存为 `.docx` / `.pptx`。
 - `google-chrome` / `chromium`（`aupage` 的高质量 PDF 渲染路径，缺失时走 native 回退）
 - `git`、`rg`、`jq`、`node`、`python`（agent 的 bash 白名单）
 

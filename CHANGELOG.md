@@ -22,10 +22,24 @@ English first, then 中文（见每节末尾）。
   installers and publishes a GitHub Release whose body comes from this file.
 - macOS installers are signed with a Developer ID certificate and notarized by Apple, so
   Gatekeeper opens them without the "unidentified developer" workaround.
+- Markdown→PDF carries its own CJK fonts (Noto Sans CJK SC subset + Droid Sans Fallback),
+  so exports look the same on machines without Chinese fonts, and Chinese text inside code
+  blocks no longer renders as `???`.
 - The desktop app ships its own tool binaries (`agent-doc`, `aupage`, `tansearch`,
   `agent-image`, `agent-gui`), so document conversion, AuPage export, full-text
   search, image/OFD conversion and desktop automation work right after install. Windows builds
   get them too (CHM extraction stays Linux/macOS-only, the other document formats are unaffected).
+- PDF and document handling is pure Rust: PDF→image and page counts use `pdf_oxide`,
+  `.xls`/`.ods` are read by `calamine`, `.odt`/`.odp` by `zip` + XML.
+
+### Removed
+
+- External tool dependencies are gone: `pandoc`, `mutool`/`pdftoppm`, `pdfinfo`, `fc-match`
+  and LibreOffice (`soffice`). `agent-image pdf2img` and `agent-doc convert` no longer take
+  `--backend`; Markdown→PDF, PDF→image and XLS/ODS/ODT/ODP extraction always use the local
+  implementation.
+- Legacy binary `.doc` / `.ppt` files are no longer converted: the error asks to save them as
+  `.docx` / `.pptx` first.
 
 ### Changed
 
@@ -55,9 +69,20 @@ English first, then 中文（见每节末尾）。
 - CI 检查 workspace、桌面壳与前端构建；推送 `v*` tag 会自动构建各平台安装包并创建 GitHub
   Release，Release 说明取自本文件。
 - macOS 安装包使用 Developer ID 证书签名并经 Apple 公证，不再出现「无法验证开发者」拦截。
+- Markdown→PDF 自带中文字体（Noto Sans CJK SC 子集 + Droid Sans Fallback），没有中文字体的
+  机器上导出一致，代码块里的中文也不再变成 `???`。
 - 桌面应用自带工具二进制（`agent-doc`、`aupage`、`tansearch`、`agent-image`、`agent-gui`），
   文档转换、AuPage 导出、全文检索、图片/OFD 转换与桌面自动化装完即可用。
   Windows 也一并提供（CHM 提取仅 Linux/macOS，其他文档格式不受影响）。
+- PDF 与文档处理全部改为纯 Rust：PDF→图片与页数用 `pdf_oxide`，`.xls`/`.ods` 用 `calamine`，
+  `.odt`/`.odp` 用 `zip` + XML。
+
+### 移除
+
+- 去掉外部工具依赖：`pandoc`、`mutool`/`pdftoppm`、`pdfinfo`、`fc-match` 与 LibreOffice
+  （`soffice`）。`agent-image pdf2img` 与 `agent-doc convert` 不再有 `--backend` 参数；
+  Markdown→PDF、PDF→图片、XLS/ODS/ODT/ODP 提取始终走本地实现。
+- 不再转换旧版二进制 `.doc` / `.ppt`：报错会提示先另存为 `.docx` / `.pptx`。
 
 ### 变更
 
