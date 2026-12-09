@@ -8,7 +8,7 @@ use anyhow::Result;
 #[cfg(not(windows))]
 use chm_extractor::{default_output_dir, ChmExtractor};
 use clap::{Parser, Subcommand};
-use convert::{ConvertBackend, DocumentConverter, PandocConverter};
+use convert::DocumentConverter;
 use extract::{
     backend_description, supported_backends, DocumentExtractor, ExtractBackend, ExtractOutputFormat,
 };
@@ -95,17 +95,9 @@ enum Commands {
         #[arg(short, long, value_name = "OUTPUT")]
         output: Option<PathBuf>,
 
-        /// 转换后端：auto（默认）, native, pandoc
-        #[arg(long, value_name = "BACKEND", default_value = "auto")]
-        backend: String,
-
         /// 列出支持的转换格式
         #[arg(long)]
         list_formats: bool,
-
-        /// 列出可用的后端
-        #[arg(long)]
-        list_backends: bool,
     },
 }
 
@@ -165,17 +157,12 @@ fn main() -> Result<()> {
         Commands::Convert {
             input,
             output,
-            backend,
             list_formats,
-            list_backends,
         } => {
             if list_formats {
                 return list_supported_formats();
             }
-            if list_backends {
-                return list_convert_backends();
-            }
-            convert_document(&input, output, &backend)
+            convert_document(&input, output)
         }
     }
 }
@@ -396,46 +383,13 @@ fn list_supported_formats() -> Result<()> {
     println!("\n使用方法:");
     println!("  agent-doc convert input.docx -o output.md");
     println!("  agent-doc convert input.md -o output.docx");
-    println!("\n使用 --list-backends 查看可用的转换后端");
+    println!("\n全部转换都由本地实现完成（docx-rs / anytomd / markdown2pdf），不需要外部工具");
 
     Ok(())
 }
 
 /// 列出转换后端
-fn list_convert_backends() -> Result<()> {
-    println!("\n可用的转换后端:");
-    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    println!("  {:<12} - {}", "auto", "自动选择最佳后端（默认）");
-    println!("  {:<12} - {}", "native", "本地库实现");
-    println!("  {:<12} - {}", "pandoc", "Pandoc 二进制程序（需安装）");
-    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-
-    // 检查 pandoc 是否可用
-    if PandocConverter::is_available() {
-        if let Ok(version) = PandocConverter::version() {
-            println!("\nPandoc 状态: 已安装 ({})", version);
-        }
-    } else {
-        println!("\nPandoc 状态: 未安装");
-        println!("安装方法:");
-        println!("  Ubuntu/Debian: sudo apt install pandoc");
-        println!("  macOS:         brew install pandoc");
-        println!("  其他:          https://pandoc.org/installing.html");
-    }
-
-    Ok(())
-}
-
-/// 转换文档
-fn convert_document(
-    input: &Option<PathBuf>,
-    output: Option<PathBuf>,
-    backend_str: &str,
-) -> Result<()> {
-    // 解析后端
-    let backend = ConvertBackend::from_str(backend_str)
-        .ok_or_else(|| anyhow::anyhow!("不支持的后端: {} (支持: native, pandoc)", backend_str))?;
-
+fn convert_document(input: &Option<PathBuf>, output: Option<PathBuf>) -> Result<()> {
     let input = input.as_ref().ok_or_else(|| {
         anyhow::anyhow!("缺少输入文件路径。请提供文件路径或使用 --list-formats 查看支持的格式")
     })?;
@@ -488,11 +442,11 @@ fn convert_document(
         );
     }
 
-    info!("正在转换文件 [{}]: {:?}", backend.name(), input);
+    info!("正在转换文件: {:?}", input);
     info!("输出路径: {:?}", output_path);
 
     // 创建转换器
-    let converter = DocumentConverter::new(backend.clone());
+    let converter = DocumentConverter::new();
 
     // 执行转换
     converter.convert_file(input, &output_path)?;
@@ -508,7 +462,6 @@ fn convert_document(
     println!("源文件大小:   {:.2} KB", file_size as f64 / 1024.0);
     println!("输出文件:     {:?}", output_path);
     println!("输出文件大小: {:.2} KB", output_size as f64 / 1024.0);
-    println!("后端:         {}", backend.name());
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 
     Ok(())

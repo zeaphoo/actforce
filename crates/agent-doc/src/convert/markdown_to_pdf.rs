@@ -1,13 +1,24 @@
-/// Markdown to PDF converter.
-///
-/// Supports two backends:
-/// - **native**: uses `markdown2pdf` crate (pure Rust, no external dependencies)
-/// - **pandoc**: calls pandoc binary with xelatex for CJK support
+//! Markdown → PDF（纯 Rust，无外部工具）
+//!
+//! 用 `markdown2pdf` 渲染，字体**内嵌**在二进制里，不再调用 `fc-match` 探测系统
+//! 字体，也不依赖 pandoc/xelatex：
+//!
+//! 1. 正文字体：`AGENT_DOC_CJK_FONT`（用户覆盖）→ 内嵌 Noto Sans CJK SC 子集
+//!    （GB2312 + 拉丁 + 标点 + 箭头 + 全角，OFL-1.1）
+//! 2. 代码块：PDF 内置 Courier（等宽），缺字时回退到内嵌字体
+//! 3. 兜底字体：内嵌 Droid Sans Fallback（Apache-2.0，覆盖 GB2312 之外的生僻字）
+//!
+//! 之前代码块里的中文会渲染成 `???`，就是因为代码字体只有 Courier 而没有回退。
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use markdown2pdf::fonts::FontSource;
+
+/// 正文/标题字体：Noto Sans CJK SC 子集（OFL-1.1，见 assets/LICENSE-NotoSansCJK.txt）。
+const BODY_FONT_BYTES: &[u8] = include_bytes!("../../assets/NotoSansSC-Regular-gb2312.ttf");
+/// 兜底字体：Droid Sans Fallback（Apache-2.0），覆盖子集之外的生僻字。
+const FALLBACK_FONT_BYTES: &[u8] = include_bytes!("../../assets/DroidSansFallbackFull.ttf");
 
 // Re-export for convenience
 pub use markdown2pdf::config::ConfigSource;
@@ -29,12 +40,12 @@ impl MarkdownToPdfConverter {
 
     /// Convert markdown text to PDF bytes using markdown2pdf (native).
     pub fn convert(&self, markdown_text: &str) -> Result<Vec<u8>> {
-        let font_config = build_cjk_font_config();
+        let font_config = build_font_config();
         let style_config = ConfigSource::Embedded(PDF_STYLE_TOML);
         let bytes = markdown2pdf::parse_into_bytes(
             markdown_text.to_string(),
             style_config,
-            font_config.as_ref(),
+            Some(&font_config),
         )
         .with_context(|| "markdown2pdf 转换失败")?;
         Ok(bytes)
@@ -42,13 +53,13 @@ impl MarkdownToPdfConverter {
 
     /// Convert markdown text to PDF file using markdown2pdf (native).
     pub fn convert_to_file<P: AsRef<Path>>(&self, markdown_text: &str, output: P) -> Result<()> {
-        let font_config = build_cjk_font_config();
+        let font_config = build_font_config();
         let style_config = ConfigSource::Embedded(PDF_STYLE_TOML);
         markdown2pdf::parse_into_file(
             markdown_text.to_string(),
             output.as_ref(),
             style_config,
-            font_config.as_ref(),
+            Some(&font_config),
         )
         .with_context(|| "markdown2pdf 转换失败")?;
         Ok(())
@@ -62,66 +73,21 @@ impl MarkdownToPdfConverter {
     }
 }
 
-/// Build a FontConfig optimized for CJK text rendering.
-fn build_cjk_font_config() -> Option<FontConfig> {
-    // Try to find a CJK font file on the system.
-    // Also respects AGENT_DOC_CJK_FONT env var for custom font paths.
-    let font_path = find_cjk_font_file()?;
-    Some(
-        FontConfig::new()
-            .with_default_font_source(FontSource::File(font_path.into()))
-            .with_code_font_source(FontSource::Builtin("Courier")),
-    )
-}
+/// 构造 PDF 字体配置：内嵌正文/兜底字体，没有外部工具依赖。
+fn build_font_config() -> FontConfig {
+    let default_source = match std::env::var("AGENT_DOC_CJK_FONT") {
+        Ok(path) if Path::new(&path).is_file() => FontSource::File(path.into()),
+        _ => FontSource::Bytes(BODY_FONT_BYTES),
+    };
 
-/// Find an available CJK font file path on the system.
-fn find_cjk_font_file() -> Option<String> {
-    // 1. Check environment variable for custom font path
-    if let Ok(path) = std::env::var("AGENT_DOC_CJK_FONT") {
-        let p = std::path::Path::new(&path);
-        if p.exists() {
-            return Some(path);
-        }
-    }
-
-    // 2. Probe common CJK font names via fc-match to get actual file paths
-    let candidates = [
-        "Noto Sans CJK SC",
-        "Noto Sans CJK TC",
-        "Noto Sans CJK JP",
-        "WenQuanYi Micro Hei",
-        "PingFang SC",
-        "Microsoft YaHei",
-        "DroidSansFallback",
-    ];
-
-    for name in &candidates {
-        if let Some(path) = get_font_file_via_fc_match(name) {
-            return Some(path);
-        }
-    }
-
-    None
-}
-
-/// Use fc-match to get the actual font file path for a font name.
-fn get_font_file_via_fc_match(name: &str) -> Option<String> {
-    let output = std::process::Command::new("fc-match")
-        .arg("--format=%{file}")
-        .arg(name)
-        .output()
-        .ok()?;
-
-    if !output.status.success() {
-        return None;
-    }
-
-    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if path.is_empty() || !std::path::Path::new(&path).exists() {
-        return None;
-    }
-
-    Some(path)
+    let mut config = FontConfig::new()
+        .with_default_font_source(default_source)
+        .with_code_font_source(FontSource::Builtin("Courier"));
+    // 代码块中文、以及子集之外的生僻字都回退到这里。
+    config
+        .fallback_font_sources
+        .push(FontSource::Bytes(FALLBACK_FONT_BYTES));
+    config
 }
 
 /// Convenience function: native converter

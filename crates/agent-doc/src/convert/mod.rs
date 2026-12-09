@@ -1,108 +1,37 @@
-//! 文档格式转换模块
+//! 文档格式转换模块（纯 Rust，无外部工具）
 //!
-//! 支持 DOCX 与 Markdown 之间的双向转换
-//! 支持三种后端：
-//! - `auto`: 自动选择最佳后端（默认）
-//! - `native`: 使用本地库
-//! - `pandoc`: 调用 pandoc 二进制程序
+//! 支持 DOCX 与 Markdown 之间的双向转换，以及 Markdown 转 PDF：
+//! - DOCX → Markdown：`docx_to_markdown`
+//! - Markdown → DOCX：`markdown_to_docx`（docx-rs）
+//! - Markdown → PDF：`markdown_to_pdf`（markdown2pdf + 内嵌 CJK 字体）
+//!
+//! 以前这里有 `auto`/`native`/`pandoc` 三种后端，`auto` 会在装了 pandoc 时优先用它。
+//! 现在全部走本地实现，`pandoc` 依赖已删除（见
+//! `openspec/changes/remove-external-tool-deps`）。
 
 mod docx_to_markdown;
 mod markdown_to_docx;
 mod markdown_to_pdf;
-mod pandoc;
 
 pub use docx_to_markdown::DocxToMarkdownConverter;
 pub use markdown_to_docx::MarkdownToDocxConverter;
 pub use markdown_to_pdf::MarkdownToPdfConverter;
-pub use pandoc::{PandocConverter, PandocPdfConverter};
 
 use anyhow::{Context, Result};
 use std::path::Path;
 
-/// 转换后端
-#[derive(Debug, Clone, PartialEq)]
-pub enum ConvertBackend {
-    /// 自动选择（默认）
-    Auto,
-    /// 本地库后端
-    Native,
-    /// Pandoc 后端
-    Pandoc,
-}
-
-impl ConvertBackend {
-    /// 从字符串解析后端
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s.to_lowercase().as_str() {
-            "auto" => Some(Self::Auto),
-            "native" | "nat" => Some(Self::Native),
-            "pandoc" | "pan" => Some(Self::Pandoc),
-            _ => None,
-        }
-    }
-
-    /// 获取后端名称
-    pub fn name(&self) -> &str {
-        match self {
-            Self::Auto => "auto",
-            Self::Native => "native",
-            Self::Pandoc => "pandoc",
-        }
-    }
-}
-
-impl Default for ConvertBackend {
-    fn default() -> Self {
-        Self::Auto
-    }
-}
-
 /// 文档转换器 - 统一接口
-pub struct DocumentConverter {
-    backend: ConvertBackend,
-}
+#[derive(Default)]
+pub struct DocumentConverter;
 
 impl DocumentConverter {
-    /// 创建新的转换器
-    pub fn new(backend: ConvertBackend) -> Self {
-        Self { backend }
-    }
-
-    /// 获取当前后端
-    pub fn backend(&self) -> &ConvertBackend {
-        &self.backend
-    }
-
-    /// 解析实际使用的后端
-    fn resolve_backend(&self) -> &ConvertBackend {
-        if self.backend == ConvertBackend::Auto {
-            if PandocConverter::is_available() {
-                &ConvertBackend::Pandoc
-            } else {
-                &ConvertBackend::Native
-            }
-        } else {
-            &self.backend
-        }
+    pub fn new() -> Self {
+        Self
     }
 
     /// DOCX 转 Markdown
     pub fn docx_to_markdown<P: AsRef<Path>>(&self, path: P) -> Result<String> {
-        match self.resolve_backend() {
-            ConvertBackend::Native => {
-                let converter = DocxToMarkdownConverter::new();
-                converter.convert_file(path)
-            }
-            ConvertBackend::Pandoc => PandocConverter::docx_to_markdown(path),
-            ConvertBackend::Auto => {
-                if PandocConverter::is_available() {
-                    PandocConverter::docx_to_markdown(path)
-                } else {
-                    let converter = DocxToMarkdownConverter::new();
-                    converter.convert_file(path)
-                }
-            }
-        }
+        DocxToMarkdownConverter::new().convert_file(path)
     }
 
     /// Markdown 转 DOCX
@@ -111,39 +40,11 @@ impl DocumentConverter {
         markdown: &str,
         output_path: Q,
     ) -> Result<()> {
-        match self.resolve_backend() {
-            ConvertBackend::Native => {
-                let converter = MarkdownToDocxConverter::new();
-                let docx_bytes = converter.convert(markdown)?;
-                std::fs::write(output_path.as_ref(), &docx_bytes)
-                    .with_context(|| format!("无法写入文件: {:?}", output_path.as_ref()))?;
-                Ok(())
-            }
-            ConvertBackend::Pandoc => {
-                let temp_dir = std::env::temp_dir();
-                let temp_md = temp_dir.join(format!("pandoc_input_{}.md", std::process::id()));
-                std::fs::write(&temp_md, markdown).context("无法创建临时文件")?;
-                let result = PandocConverter::markdown_to_docx(&temp_md, output_path);
-                std::fs::remove_file(&temp_md).ok();
-                result
-            }
-            ConvertBackend::Auto => {
-                if PandocConverter::is_available() {
-                    let temp_dir = std::env::temp_dir();
-                    let temp_md = temp_dir.join(format!("pandoc_input_{}.md", std::process::id()));
-                    std::fs::write(&temp_md, markdown).context("无法创建临时文件")?;
-                    let result = PandocConverter::markdown_to_docx(&temp_md, output_path);
-                    std::fs::remove_file(&temp_md).ok();
-                    result
-                } else {
-                    let converter = MarkdownToDocxConverter::new();
-                    let docx_bytes = converter.convert(markdown)?;
-                    std::fs::write(output_path.as_ref(), &docx_bytes)
-                        .with_context(|| format!("无法写入文件: {:?}", output_path.as_ref()))?;
-                    Ok(())
-                }
-            }
-        }
+        let converter = MarkdownToDocxConverter::new();
+        let docx_bytes = converter.convert(markdown)?;
+        std::fs::write(output_path.as_ref(), &docx_bytes)
+            .with_context(|| format!("无法写入文件: {:?}", output_path.as_ref()))?;
+        Ok(())
     }
 
     /// Markdown 转 PDF
@@ -152,24 +53,9 @@ impl DocumentConverter {
         markdown: &str,
         output_path: Q,
     ) -> Result<()> {
-        let output_path = output_path.as_ref();
-        // PDF 转换的 auto 逻辑：优先 native（纯 Rust，无外部依赖），失败后 fallback 到 pandoc
-        // 这与 resolve_backend 的行为不同（resolve_backend 优先 pandoc，适用于 DOCX）
-        match &self.backend {
-            ConvertBackend::Auto | ConvertBackend::Native => {
-                let converter = MarkdownToPdfConverter::new();
-                match converter.convert_to_file(markdown, output_path) {
-                    Ok(()) => Ok(()),
-                    Err(_) if self.backend == ConvertBackend::Auto && PandocPdfConverter::is_available() => {
-                        PandocPdfConverter::convert_to_file(markdown, output_path)
-                    }
-                    Err(e) => Err(e),
-                }
-            }
-            ConvertBackend::Pandoc => {
-                PandocPdfConverter::convert_to_file(markdown, output_path)
-            }
-        }
+        MarkdownToPdfConverter::new()
+            .convert_to_file(markdown, output_path.as_ref())
+            .with_context(|| format!("无法写入 PDF: {:?}", output_path.as_ref()))
     }
 
     /// 从文件转换（自动检测方向）
@@ -181,7 +67,7 @@ impl DocumentConverter {
         let input_path = input_path.as_ref();
         let output_path = output_path.as_ref();
 
-        // 预处理：若输入是 .doc（旧版二进制或扩展名弄错的 docx），先转换为 OOXML。
+        // 预处理：旧版二进制 / ODF / UOF 先转成 OOXML（纯 Rust，不再依赖 LibreOffice）。
         let upgraded = crate::doc_preprocess::preprocess_doc(input_path)?;
         let working_input = upgraded.path();
 
@@ -257,29 +143,13 @@ impl DocumentConverter {
 pub fn export_markdown(markdown_text: &str, format: &str) -> Result<Vec<u8>> {
     let fmt = format.to_lowercase();
     match fmt.as_str() {
-        "pdf" => {
-            // Try native first, fallback to pandoc
-            let converter = MarkdownToPdfConverter::new();
-            match converter.convert(markdown_text) {
-                Ok(bytes) => Ok(bytes),
-                Err(_) if PandocPdfConverter::is_available() => {
-                    let temp_dir = std::env::temp_dir();
-                    let out_path = temp_dir.join(format!("export_{}.pdf", std::process::id()));
-                    PandocPdfConverter::convert_to_file(markdown_text, &out_path)
-                        .with_context(|| "PDF 转换失败")?;
-                    let bytes = std::fs::read(&out_path)
-                        .with_context(|| format!("无法读取输出文件: {:?}", out_path))?;
-                    std::fs::remove_file(&out_path).ok();
-                    Ok(bytes)
-                }
-                Err(e) => Err(e),
-            }
-        }
+        "pdf" => MarkdownToPdfConverter::new().convert(markdown_text),
         "docx" => {
-            let converter = DocumentConverter::new(ConvertBackend::Auto);
+            let converter = DocumentConverter::new();
             let temp_dir = std::env::temp_dir();
             let out_path = temp_dir.join(format!("export_{}.docx", std::process::id()));
-            converter.markdown_to_docx::<&str, _>(markdown_text, &out_path)
+            converter
+                .markdown_to_docx::<&str, _>(markdown_text, &out_path)
                 .with_context(|| "DOCX 转换失败")?;
             let bytes = std::fs::read(&out_path)
                 .with_context(|| format!("无法读取输出文件: {:?}", out_path))?;
@@ -297,22 +167,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_backend_from_str() {
-        assert_eq!(ConvertBackend::from_str("auto"), Some(ConvertBackend::Auto));
-        assert_eq!(
-            ConvertBackend::from_str("native"),
-            Some(ConvertBackend::Native)
-        );
-        assert_eq!(
-            ConvertBackend::from_str("pandoc"),
-            Some(ConvertBackend::Pandoc)
-        );
-        assert_eq!(ConvertBackend::from_str("invalid"), None);
-    }
-
-    #[test]
     fn test_supported_conversions() {
         let conversions = DocumentConverter::supported_conversions();
         assert!(!conversions.is_empty());
+        assert!(DocumentConverter::is_conversion_supported("md", "pdf"));
+    }
+
+    #[test]
+    fn export_markdown_pdf_uses_the_native_renderer() {
+        let bytes = export_markdown("# 中文标题\n\n正文 **加粗**。", "pdf").unwrap();
+        assert!(bytes.starts_with(b"%PDF"), "not a PDF: {:?}", &bytes[..8.min(bytes.len())]);
+        assert!(bytes.len() > 1000);
+    }
+
+    #[test]
+    fn export_markdown_rejects_unknown_formats() {
+        assert!(export_markdown("x", "doc").is_err());
     }
 }
