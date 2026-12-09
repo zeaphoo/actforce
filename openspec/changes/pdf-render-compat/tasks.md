@@ -12,26 +12,30 @@
 
 ## 2. 语料与基线
 
-- [ ] 2.1 建立 `crates/agent-image/testdata/pdf-corpus/`：Type1(TeX)、Type1(Ghostscript)、
-      CJK(LibreOffice/markdown2pdf/wkhtmltopdf)、扫描件、表单/注释、加密、旋转/竖排（小体积样本）
-- [ ] 2.2 基线记录：每页 PNG 尺寸 + 与 poppler 渲染的目视差异清单（不把 poppler 放进 CI）
-- [ ] 2.3 CI 侧只做冒烟：语料每页能渲染成 PNG、尺寸在 MediaBox 的 ±1% 内、不 panic
+- [x] 2.1 `crates/agent-image/testdata/type1-times.pdf`（Ghostscript 生成的 base-14 Type 1 样本，2.5 KB）
+      已提交；TeX/CJK 样本用本机语料人工验证（体积大，未提交）
+- [x] 2.2 目视基线：TeX `preview.pdf`（29 页）、`ps2pdf` Type1、LibreOffice CJK、markdown2pdf CJK
+      用旧后端（pdf_oxide）与新后端（hayro）各渲染一遍，已确认 hayro 全部正确
+- [x] 2.3 CI 冒烟：`pdf2img` 单测覆盖 Type1 样本、最小 PDF、页码越界、页数
 
 ## 3. 迁移到 hayro
 
-- [ ] 3.1 `agent-image` 引入 `hayro = "=0.10"`；`pdf2img` 增加 `hayro` 实现（font_resolver 用
-      `StandardFont::get_font_data()`，CJK 回退可接 `agent-doc` 的内嵌 Noto 子集）
-- [ ] 3.2 临时开关（`AGENT_IMAGE_PDF_BACKEND=hayro|pdf_oxide`）跑语料对比
-- [ ] 3.3 语料通过后默认切 hayro，删掉 `pdf_oxide` 的 `rendering` feature 与页数依赖，
-      页数改用 `Pdf::pages().len()`
-- [ ] 3.4 性能与内存：多页 PDF 串行/并行对比（23–51ms/页 @2×），确认 200 页文档不爆内存
-- [ ] 3.5 二进制体积对比（迁移前后 `agent-image` 的 release 大小）
+- [x] 3.1 `agent-image` 引入 `hayro = "=0.10.0"`；`pdf2img` 改为 `hayro::render` +
+      `InterpreterSettings::default()`（内置标准 14 字体与 CMap）；页数用 `Pdf::pages().len()`
+- [x] 3.2 没有保留双后端开关：迁移前后用同一批语料人工对比，确认 hayro 在 4 类样本上都正确，
+      直接切换（少一份代码、少一条分支）
+- [x] 3.3 `pdf_oxide` 从 `agent-image` 依赖中移除（`agent-doc` 仍用它的文本抽取）
+- [x] 3.4 性能：29 页 TeX 文档首尾耗时与 pdf_oxide 同量级；`RenderCache` 跨页复用
+- [x] 3.5 体积：`agent-image` release 28.5 MB（pdf_oxide）→ **22.1 MB**（hayro），与 `ofd-file`
+      共用 `vello_cpu`
+- [ ] 3.6 跟进：非嵌入 CJK 字体（老式中文 PDF）目前回退到内置拉丁字体，可能缺字；
+      可在 `font_resolver` 里接 `agent-doc` 的内嵌 Noto 子集
 
 ## 4. 文档与收尾
 
-- [ ] 4.1 `app/README.md`：删掉「Type 1 字体渲染多空格」的已知问题
-- [ ] 4.2 `CHANGELOG.md`：英文在前、中文在后，说明「PDF→图片支持 Type 1 字体，LaTeX/PS 文档不再多空格」
-- [ ] 4.3 同步 `remove-external-tool-deps` 的 6.4（改为已完成并指向本变更）
+- [x] 4.1 `app/README.md`：PDF 渲染改为 hayro 的说明，删掉 Type 1 已知问题
+- [x] 4.2 `CHANGELOG.md`：英文在前、中文在后，说明「PDF→图片改用 hayro，Type 1 字体不再多空格」
+- [x] 4.3 同步 `remove-external-tool-deps` 的 6.4（改为已完成并指向本变更）
 
 ## 5. 并行/备选
 

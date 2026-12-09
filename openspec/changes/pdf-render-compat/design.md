@@ -24,7 +24,7 @@ hayro 的实测：`pdf.pages()` / `render(page, cache, &InterpreterSettings, &Re
 
 | 方案 | 许可证 | 形态 | 兼容性 | 体积/构建 | 结论 |
 | --- | --- | --- | --- | --- | --- |
-| **hayro** | **MIT / Apache-2.0** | 纯 Rust（`#![forbid(unsafe_code)]`），`vello_cpu` 光栅化 | 实测修掉 Type 1 问题；官方回归集 1500 个 PDF（pdf.js/PDFBox 语料） | 与 `ofd-file` 共用 `vello_cpu`，增量小；无 C 工具链 | **推荐** |
+| **hayro** | **MIT / Apache-2.0** | 纯 Rust（`#![forbid(unsafe_code)]`），`vello_cpu` 光栅化 | 实测修掉 Type 1 问题；官方回归集 1500 个 PDF（pdf.js/PDFBox 语料） | 无 C 工具链；实测 `agent-image` 反而小了 6.4 MB | **已采用** |
 | pdf_oxide（现状） | MIT / Apache-2.0 | 纯 Rust | Type 1 推进宽度 bug；其余良好 | 已引入 | 保留做文本抽取，渲染待修 |
 | pdfium-render | MIT/Apache 绑定；PDFium 本体 BSD-3 | Rust 绑定 + native 库（`libpdfium`） | 最好（Chrome 同款） | 每平台 +10–20 MB native 库；macOS 需随包签名（现有 notarize 脚本可覆盖） | 备选，若 hayro 不达标 |
 | mupdf / mupdf-sys（messense）、Artifex 官方 mupdf-rs | **AGPL-3.0 或商业授权** | Rust 绑定 + MuPDF C 源码，bindgen/clang | 极好 | 大（C 全量编译） | ❌ 闭源分发有许可证风险 |
@@ -82,5 +82,6 @@ std::fs::write(out, pixmap.into_png()?)?;
 
 - hayro 版本 0.x，API 可能变动；锁定精确版本（`=0.10.x`）并保留语料回归再升级。
 - 透明组/混合模式支持不如 PDFium/MuPDF；若语料暴露问题，退回 pdfium 备选（native 库）。
-- 体积：需实测 `agent-image` 二进制增量；`vello_cpu` 已有，预期净增有限。
+- 体积：实测 `agent-image` release 从 28.5 MB（pdf_oxide rendering）降到 **22.1 MB**（hayro）。
+  注意 `vello_cpu` 并未在 crate 间共用：`ofd-file` 锁 0.0.7、hayro 用 0.4.0，两份都会编进二进制。
 - 性能：hayro 23–51ms/页（2×），与 pdf_oxide 同量级；多页 PDF 可并行（rayon/stream）。

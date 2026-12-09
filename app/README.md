@@ -104,8 +104,9 @@ SKIP_UI_BUILD=1 SKIP_SERVER_BUILD=1 ./scripts/package-desktop.sh
 - `qsv`（agent 表格工具）、`llama-server`（本地推理模型）
 - 文档与 PDF 处理**不再需要** `pandoc` / `mutool` / `pdftoppm` / `pdfinfo` / `fc-match` /
   LibreOffice：Markdown→PDF 用内嵌字体（Noto Sans CJK SC 子集 + Droid 兜底），PDF→图片与页数
-  用 `pdf_oxide`（纯 Rust），`.xls`/`.ods` 用 `calamine`，`.odt`/`.odp` 用 `zip` + XML。
-  旧版二进制 `.doc` / `.ppt` 需要先用 Word/WPS 另存为 `.docx` / `.pptx`。
+  用 `hayro`（纯 Rust，Type 1 字体也渲染正确），`.xls`/`.ods` 用 `calamine`，
+  `.odt`/`.odp` 用 `zip` + XML。旧版二进制 `.doc` / `.ppt` 需要先用 Word/WPS 另存为
+  `.docx` / `.pptx`。
 - `google-chrome` / `chromium`（`aupage` 的高质量 PDF 渲染路径，缺失时走 native 回退）
 - `git`、`rg`、`jq`、`node`、`python`（agent 的 bash 白名单）
 

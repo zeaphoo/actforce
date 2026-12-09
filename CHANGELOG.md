@@ -29,8 +29,9 @@ English first, then 中文（见每节末尾）。
   `agent-image`, `agent-gui`), so document conversion, AuPage export, full-text
   search, image/OFD conversion and desktop automation work right after install. Windows builds
   get them too (CHM extraction stays Linux/macOS-only, the other document formats are unaffected).
-- PDF and document handling is pure Rust: PDF→image and page counts use `pdf_oxide`,
-  `.xls`/`.ods` are read by `calamine`, `.odt`/`.odp` by `zip` + XML.
+- PDF and document handling is pure Rust: PDF→image and page counts use `hayro` (Type 1 fonts
+  such as LaTeX/PostScript PDFs now rasterise correctly, no more stray spaces), `.xls`/`.ods`
+  are read by `calamine`, `.odt`/`.odp` by `zip` + XML. `agent-image` also got 6 MB smaller.
 
 ### Removed
 
@@ -74,8 +75,8 @@ English first, then 中文（见每节末尾）。
 - 桌面应用自带工具二进制（`agent-doc`、`aupage`、`tansearch`、`agent-image`、`agent-gui`），
   文档转换、AuPage 导出、全文检索、图片/OFD 转换与桌面自动化装完即可用。
   Windows 也一并提供（CHM 提取仅 Linux/macOS，其他文档格式不受影响）。
-- PDF 与文档处理全部改为纯 Rust：PDF→图片与页数用 `pdf_oxide`，`.xls`/`.ods` 用 `calamine`，
-  `.odt`/`.odp` 用 `zip` + XML。
+- PDF 与文档处理全部改为纯 Rust：PDF→图片与页数用 `hayro`（Type 1 字体的 LaTeX/PostScript
+  文档也能正确渲染，不再多空格），`.xls`/`.ods` 用 `calamine`，`.odt`/`.odp` 用 `zip` + XML。
 
 ### 移除
 
