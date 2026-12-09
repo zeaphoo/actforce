@@ -4,8 +4,13 @@
 //! 也没有子进程、临时前缀文件和 stdout 解析。
 //!
 //! 注意：`pdf_oxide` 必须 >= 0.3.70（0.3.54 会把 markdown2pdf / LibreOffice 产出的
-//! PDF 渲染成上下颠倒）。已知残留问题：pdfTeX 产出的 PDF 在连字处会多出空格
-//! （`fi le`），属于渲染保真度问题，不影响本文档处理链路的其它环节。
+//! PDF 渲染成上下颠倒）。
+//!
+//! 已知残留问题：PDF 里**使用 Type 1（PostScript/CFF）字体**时（LaTeX、`ps2pdf`/
+//! Ghostscript 等产物），个别位置会多出空格（`fi le`、`previ ew`）。这取决于 PDF 内部
+//! 的字体/编码结构，**与 PDF 由哪个软件生成无关**（已用 LaTeX 与 Ghostscript 两个独立
+//! 产出器复现）；嵌入 TrueType / CID 字体的 PDF（Word、WPS、Chrome、我们自己的
+//! markdown2pdf 导出）不受影响。属于渲染保真度问题，不影响文本抽取与预览。
 
 use anyhow::{anyhow, Context, Result};
 use image::{DynamicImage, GenericImageView};

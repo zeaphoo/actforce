@@ -19,7 +19,8 @@
 | `markdown2pdf`（我们自己的 md→PDF） | ❌ 整页文字上下颠倒 | ✅ 正确，中文正常 |
 | LibreOffice 24.2（CJK） | ❌ 整页文字上下颠倒 | ✅ 正确（标题有轻微字距问题） |
 | wkhtmltopdf / Qt 5.15（CJK） | ✅ 正确 | ✅ 正确 |
-| pdfTeX（TeX Live 的 `preview.pdf`，29 页） | ⚠️ 连字处插入空格：`previ ew`、`fi le`、`t i ght`、`web-defi ned` | ⚠️ **仍然存在**（输出字节数完全一致） |
+| pdfTeX（TeX Live 的 `preview.pdf`，29 页） | ⚠️ 个别位置插入空格：`previ ew`、`fi le`、`t i ght`、`web-defi ned` | ⚠️ **仍然存在**（输出字节数完全一致） |
+| Ghostscript `ps2pdf`（Times-Roman，Type 1，未嵌入） | — | ⚠️ 同样的多余空格（`fi nally`、`offi ces`）——说明**与产出器无关**，是 Type 1 字体度量/编码的问题 |
 
 结论：
 
