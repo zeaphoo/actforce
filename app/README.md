@@ -104,8 +104,20 @@ SKIP_UI_BUILD=1 SKIP_SERVER_BUILD=1 ./scripts/package-desktop.sh
 - `google-chrome` / `chromium`（`aupage` 的高质量 PDF 渲染路径，缺失时走 native 回退）
 - `git`、`rg`、`jq`、`node`、`python`（agent 的 bash 白名单）
 
-需要完全自包含时，参照 pi-star 的 `scripts/prepare-pi-runtime.mjs` 增加一个固定版本的运行时
-准备脚本。
+## 计划中的随包运行时
+
+安装包目前只带上面这些自家工具；agent 日常依赖的 `git` / `rg` / `fd` / `node` / `python` 仍靠
+系统。下一步把它们也随包带上，Windows 额外随包 **MinGit**（自带 `usr/bin/bash.exe`）：今天
+Windows 用户没装 Git for Windows 时，agent 的 bash 工具会直接 `ShellUnavailable`，因为
+`quickpi-tools` 的 shell 探测没有 `cmd.exe` 回退。
+
+版本钉法（`packaging/tools.json`）、目录布局、PATH/环境变量注入（`PI_STAR_GIT_HOME` /
+`PI_STAR_BASH`）、许可证与验收标准见
+[openspec/changes/desktop-bundled-runtime](../openspec/changes/desktop-bundled-runtime/proposal.md)。
+
+明确不做：**qsv 暂不随包**——需要 polars（Linux musl 下 `qsv` 单文件 44 MB），且官方 x86_64
+预编译按 `x86-64-v3`（AVX2/FMA/BMI）编译，老 CPU 与保守 CPU 模型的虚拟机会 SIGILL；另外 Docker
+里钉的是 12.0.0，上游已到 30.0.0，版本漂移要单独处理。
 
 ## 与 pi-star 桌面壳的差异
 
@@ -135,3 +147,5 @@ macOS 安装包在 CI 里签名并公证，用到的仓库 secrets（名称与 p
 - Windows 安装包未签名，首次运行需要「更多信息 → 仍要运行」。
 - Windows 构建不含 CHM 提取（`chmlib` 的 C 构建在 MSVC 下传扩展路径给 `cl.exe` 会失败），
   其余文档格式不受影响；Linux/macOS 构建包含 CHM。
+- 目前**没有随包 bash / node / python / git**：Windows 上 agent 的 bash 工具需要用户自己装
+  Git for Windows；三平台的 `node` / `python` / `rg` / `fd` 同理。见上面「计划中的随包运行时」。
