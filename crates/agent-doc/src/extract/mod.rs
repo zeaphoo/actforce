@@ -130,8 +130,8 @@ impl DocumentExtractor {
             .with_context(|| format!("无法读取文件元数据: {:?}", source))?
             .len();
 
-        // 预处理：.doc / .xls / .ppt 若为真正的旧版二进制则调用 LibreOffice
-        // 转换为 OOXML；若扩展名弄错实际已是 OOXML 则改名即可。
+        // 预处理：扩展名写错的 OOXML 改名即可；真正的旧版二进制保持原路径，
+        // 由 native 后端给出「另存为 .docx/.pptx」的明确错误（不再依赖 LibreOffice）。
         let upgraded = crate::doc_preprocess::preprocess_doc(source)?;
         let working_path = upgraded.path();
 

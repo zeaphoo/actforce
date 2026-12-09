@@ -64,8 +64,11 @@ impl NativeExtractor {
             // CSV 文件
             "csv" | "tsv" => Self::extract_csv(source, &ext)?,
 
-            // Excel 文件
-            "xlsx" | "xls" | "xlsb" | "xlsm" => Self::extract_excel(source)?,
+            // 表格文件（calamine：xls/xlsx/xlsb/xlsm/ods）
+            "xlsx" | "xls" | "xlsb" | "xlsm" | "ods" => Self::extract_excel(source)?,
+
+            // OpenDocument 文本 / 演示文稿（zip + XML，纯 Rust）
+            "odt" | "odp" => Self::extract_odf(source)?,
 
             // Word 文档
             "docx" => Self::extract_docx(source)?,
@@ -81,6 +84,14 @@ impl NativeExtractor {
 
             // OFD 文件（中国国家版式文档）
             "ofd" => Self::extract_ofd(source)?,
+
+            // 旧版二进制没有纯 Rust 解析：给出可操作的错误，而不是依赖 LibreOffice。
+            "doc" | "ppt" => {
+                anyhow::bail!(
+                    "不支持旧版二进制 .{ext}：请先用 Word/PowerPoint/WPS 另存为 .{}（本工程不再调用 LibreOffice）",
+                    if ext == "doc" { "docx" } else { "pptx" }
+                );
+            }
 
             _ => {
                 anyhow::bail!("Native 后端不支持的格式: .{}", ext);
@@ -204,12 +215,12 @@ impl NativeExtractor {
         Ok((content, mime_type, metadata))
     }
 
-    /// 提取 Excel 文件
+    /// 提取表格文件（xls / xlsx / xlsb / ods，calamine 自动识别）
     fn extract_excel(path: &Path) -> Result<(String, String, HashMap<String, String>)> {
-        use calamine::{open_workbook, Data, Reader, Xlsx};
+        use calamine::{open_workbook_auto, Data, Reader};
 
-        let mut workbook: Xlsx<_> =
-            open_workbook(path).with_context(|| format!("无法打开 Excel 文件: {:?}", path))?;
+        let mut workbook = open_workbook_auto(path)
+            .with_context(|| format!("无法打开表格文件（xls/xlsx/xlsb/ods）: {:?}", path))?;
 
         let mut content = String::new();
         let mut total_rows = 0;
@@ -314,6 +325,115 @@ impl NativeExtractor {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),
             metadata,
         ))
+    }
+
+    /// 提取 OpenDocument 文本 / 演示文稿：读 zip 里的 `content.xml`。
+    ///
+    /// ODF 正文在 `<text:p>` / `<text:h>` 里，演示文稿按 `<draw:page>` 分页。
+    /// 只用 `zip` + `quick-xml`，不依赖 LibreOffice。
+    fn extract_odf(path: &Path) -> Result<(String, String, HashMap<String, String>)> {
+        use quick_xml::events::Event;
+        use quick_xml::Reader as XmlReader;
+        use std::io::Read as _;
+
+        let file = std::fs::File::open(path)
+            .with_context(|| format!("无法打开 ODF 文件: {:?}", path))?;
+        let mut archive = zip::ZipArchive::new(file)
+            .with_context(|| format!("不是有效的 ODF（zip）文件: {:?}", path))?;
+        let mut entry = archive
+            .by_name("content.xml")
+            .with_context(|| format!("ODF 缺少 content.xml: {:?}", path))?;
+        let mut xml = String::new();
+        entry
+            .read_to_string(&mut xml)
+            .with_context(|| format!("读取 content.xml 失败: {:?}", path))?;
+
+        let mut reader = XmlReader::from_str(&xml);
+        reader.config_mut().trim_text(false);
+
+        let mut out = String::new();
+        let mut paragraph_depth = 0usize;
+        let mut slide_count = 0usize;
+
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                    b"p" | b"h" => {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        paragraph_depth += 1;
+                    }
+                    b"tab" => out.push('\t'),
+                    b"line-break" => out.push('\n'),
+                    b"table-cell" if paragraph_depth == 0 => out.push('\t'),
+                    b"page" => {
+                        if slide_count > 0 {
+                            out.push_str("\n\n---\n\n");
+                        }
+                        slide_count += 1;
+                    }
+                    _ => {}
+                },
+                Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                    b"tab" => out.push('\t'),
+                    b"line-break" => out.push('\n'),
+                    _ => {}
+                },
+                Ok(Event::Text(t)) if paragraph_depth > 0 => {
+                    if let Ok(text) = t.unescape() {
+                        out.push_str(&text);
+                    }
+                }
+                Ok(Event::End(e)) => match e.local_name().as_ref() {
+                    b"p" | b"h" => {
+                        paragraph_depth = paragraph_depth.saturating_sub(1);
+                        out.push('\n');
+                    }
+                    _ => {}
+                },
+                Ok(Event::Eof) => break,
+                Err(e) => {
+                    anyhow::bail!("解析 content.xml 失败: {:?}: {}", path, e);
+                }
+                _ => {}
+            }
+        }
+
+        // 压缩多余空行
+        let mut content = String::new();
+        let mut blank = 0usize;
+        for line in out.lines() {
+            if line.trim().is_empty() {
+                blank += 1;
+                if blank > 1 {
+                    continue;
+                }
+            } else {
+                blank = 0;
+            }
+            content.push_str(line.trim_end());
+            content.push('\n');
+        }
+
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let mime = if ext == "odp" {
+            "application/vnd.oasis.opendocument.presentation"
+        } else {
+            "application/vnd.oasis.opendocument.text"
+        };
+
+        let mut metadata = HashMap::new();
+        metadata.insert("char_count".to_string(), content.chars().count().to_string());
+        if ext == "odp" {
+            metadata.insert("slide_count".to_string(), slide_count.to_string());
+        }
+
+        Ok((content, mime.to_string(), metadata))
     }
 
     /// 提取 HTML 文件
@@ -661,12 +781,14 @@ impl NativeExtractor {
             | "html" | "htm"
             // CSV
             | "csv" | "tsv"
-            // Excel
-            | "xlsx" | "xls" | "xlsb" | "xlsm"
+            // 表格（xls/xlsx/xlsb/ods 都由 calamine 读）
+            | "xlsx" | "xls" | "xlsb" | "xlsm" | "ods"
             // Word
             | "docx"
             // PowerPoint
             | "pptx"
+            // OpenDocument 文本 / 演示文稿
+            | "odt" | "odp"
             // PDF
             | "pdf"
             // OFD
@@ -681,8 +803,11 @@ impl NativeExtractor {
             "md" | "markdown" => "Markdown 文档",
             "csv" | "tsv" => "CSV/TSV 数据文件",
             "xlsx" | "xls" | "xlsb" | "xlsm" => "Excel 工作簿",
+            "ods" => "OpenDocument 电子表格",
             "docx" => "Word 文档",
             "pptx" => "PowerPoint 演示文稿",
+            "odt" => "OpenDocument 文本",
+            "odp" => "OpenDocument 演示文稿",
             "pdf" => "PDF 文档",
             "json" => "JSON 数据文件",
             "xml" => "XML 文件",
@@ -718,7 +843,45 @@ mod tests {
         assert!(NativeExtractor::is_supported_format("test.csv"));
         assert!(NativeExtractor::is_supported_format("test.docx"));
         assert!(NativeExtractor::is_supported_format("test.pptx"));
+        assert!(NativeExtractor::is_supported_format("test.ods"));
+        assert!(NativeExtractor::is_supported_format("test.odt"));
+        assert!(NativeExtractor::is_supported_format("test.odp"));
         assert!(!NativeExtractor::is_supported_format("test.xyz"));
+    }
+
+    /// ODT：zip + content.xml，不依赖 LibreOffice。
+    #[test]
+    fn extracts_text_from_odt() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/a.odt");
+        let result = NativeExtractor::extract_file(&path).expect("extract odt");
+        assert!(result.content.contains("元力场标题"), "{}", result.content);
+        assert!(result.content.contains("这是一段中文正文"), "{}", result.content);
+        assert!(result.content.contains("要点一"), "{}", result.content);
+        assert_eq!(result.mime_type, "application/vnd.oasis.opendocument.text");
+    }
+
+    /// ODS：calamine 自动识别。
+    #[test]
+    fn extracts_cells_from_ods() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/b.ods");
+        let result = NativeExtractor::extract_file(&path).expect("extract ods");
+        assert!(result.content.contains("苹果"), "{}", result.content);
+        assert!(result.content.contains("香蕉"), "{}", result.content);
+    }
+
+    /// 旧版二进制不再依赖 LibreOffice，报错文案要可操作。
+    #[test]
+    fn legacy_binary_reports_an_actionable_error() {
+        let dir = std::env::temp_dir().join(format!("agent-doc-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.doc");
+        let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+        bytes.extend_from_slice(&[0u8; 16]);
+        std::fs::write(&path, bytes).unwrap();
+        let err = NativeExtractor::extract_file(&path).unwrap_err().to_string();
+        assert!(err.contains("另存为 .docx"), "{}", err);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
