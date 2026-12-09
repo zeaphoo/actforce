@@ -10,13 +10,15 @@
 
 - `fc-match`、`pandoc`、`mutool`、`pdftoppm`、`pdfinfo` 都可以去掉（或降级为可选）；
 - `LibreOffice` 只能部分去掉（`.doc` / `.ppt` 旧二进制格式没有可用的纯 Rust 解析）；
-- 不需要引入 pdfium / MuPDF 之类的 native 库——`pdf_oxide`（已在 `agent-doc` 依赖树里，
-  MIT/Apache-2.0）自带纯 Rust 渲染。
+- 不需要引入 pdfium / MuPDF 之类 native 库——`pdf_oxide`（已在 `agent-doc` 依赖树里，
+  MIT/Apache-2.0）自带纯 Rust 渲染，但必须升到 0.3.78 才能正确渲染我们自己的 PDF。
 
 ## What Changes
 
-- `agent-image` 的 PDF 转图片改为原生渲染后端（`pdf_oxide`），`poppler`/`mupdf` 降级为可选外部
-  后端（`--backend` 保留）。
+- 先把 `pdf_oxide` 从 0.3.54 升到 0.3.78：0.3.54 会把 `markdown2pdf` / LibreOffice 产出的 PDF
+  整页文字渲染成上下颠倒（本次实测），升级后恢复正常。
+- `agent-image` 的 PDF 转图片增加原生渲染后端（`pdf_oxide::rendering`）并设为 auto 首选；
+  `poppler`/`mupdf` 降级为兜底/显式后端——pdfTeX 类 PDF 的连字间距缺陷在 0.3.78 仍在，先不删。
 - `agent-image::get_pdf_page_count` 改用 `pdf_oxide::PdfDocument::page_count()`，彻底去掉
   `pdfinfo` 子进程。
 - `agent-doc` 的 Markdown→PDF 不再调用 `fc-match`：内嵌一款 CJK 字体（可用

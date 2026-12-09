@@ -2,6 +2,14 @@
 
 > 状态：分析结论已定，尚未实施。所有任务默认未勾选。
 
+## 0. pdf_oxide 升级（P0，前置条件）
+
+- [ ] 0.1 `cargo update -p pdf_oxide --precise 0.3.78` 并锁定；确认 `agent-doc` 单测与
+      `cargo check --workspace --all-targets` 通过（本次分析已在本机验证过一遍）
+- [ ] 0.2 清理 lock 里被牵连的依赖（`taffy`、`zip`、`uuid` 等）确认无行为差异
+- [ ] 0.3 建立渲染语料：`markdown2pdf` / LibreOffice / wkhtmltopdf / pdfTeX / 扫描件 / 竖排，
+      作为后续 native 渲染的回归基线（对比 poppler 输出）
+
 ## 1. pdfinfo（P0，最容易）
 
 - [ ] 1.1 `agent-image/src/pdf2img.rs::get_pdf_page_count` 改用
@@ -19,10 +27,10 @@
 
 ## 3. PDF 渲染（P1）
 
-- [ ] 3.1 `agent-image` 增加 `pdf_oxide` 依赖（与 `agent-doc` 同版本），新增
-      `pdf_to_images_native`（`RenderOptions{dpi, format, background, render_annotations}`）
-- [ ] 3.2 `PdfBackend::Auto` 顺序改为 native → poppler → mupdf（外部两个仅显式指定时使用，
-      或在 native 失败时兜底）
+- [ ] 3.1 `agent-image` 增加 `pdf_oxide = { version = "0.3.78", features = ["rendering"] }`，
+      新增 `pdf_to_images_native`（`RenderOptions{dpi, format, background, render_annotations}`）
+- [ ] 3.2 `PdfBackend::Auto` 顺序改为 native → poppler → mupdf（外部两个作为兜底；native 失败时
+      继续尝试下一个），并在日志里记录实际使用的后端
 - [ ] 3.3 保留 `--backend poppler|mupdf`，未安装时错误文案写明「需要系统安装 poppler-utils / mupdf-tools」
 - [ ] 3.4 回归样本：纯文字、扫描件、含矢量图/透明度的报告、竖排/镜像、超大页；与 poppler 输出
       做视觉与文本一致性对比，记录已知差异
@@ -36,7 +44,13 @@
       DOCX → Markdown 往返；与 pandoc 输出做差异清单
 - [ ] 4.3 文档/帮助文本：明确「pandoc 是可选外部后端」
 
-## 5. LibreOffice 收敛（P3）
+## 5. 外部渲染后端的退场条件（P4）
+
+- [ ] 5.0 pdf_oxide 修掉 pdfTeX 连字间距（`previ ew`、`fi le`）或语料回归全部通过后，删除
+      `pdf_to_images_poppler` / `pdf_to_images_mutool`、`PdfBackend` 枚举与 `--backend` 参数，
+      并把 `is_poppler_available` / `is_mutool_available` 探针一并删掉
+
+## 6. LibreOffice 收敛（P3）
 
 - [ ] 5.1 `.ods` 直接走 `calamine`，不再转 xlsx（改 `doc_preprocess::target_ext_for` 与
       `extract/native.rs` 的格式路由）
@@ -47,7 +61,7 @@
       文案写清「需要 LibreOffice 才能处理 .doc/.ppt」
 - [ ] 5.5 回归：`.ods/.odt/.odp` 抽取结果与 LibreOffice 路径对比；`.doc/.ppt` 缺失时错误可读
 
-## 6. 收尾
+## 7. 收尾
 
 - [ ] 6.1 `app/README.md`：从「仍依赖系统安装」列表移除 pdfinfo / mutool / pdftoppm / fc-match /
       pandoc，保留 LibreOffice（可选）、qsv、Chrome（可选）、llama-server
