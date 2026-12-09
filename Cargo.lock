@@ -230,6 +230,7 @@ dependencies = [
  "clap",
  "image 0.25.10",
  "ofd-file",
+ "pdf_oxide",
  "serde",
  "serde_json",
  "tokio",
@@ -1515,7 +1516,7 @@ dependencies = [
  "ab_glyph",
  "ahash 0.8.12",
  "csscolorparser",
- "fontdb",
+ "fontdb 0.23.0",
  "html-escape",
  "kernel-density-estimation",
  "thiserror 2.0.18",
@@ -2982,6 +2983,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "cfg-if",
+ "document-features",
+ "num-traits",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "fast_markup5ever"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3178,6 +3191,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "font-types"
+version = "0.12.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "fontconfig-parser"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3198,6 +3220,19 @@ dependencies = [
  "slotmap",
  "tinyvec",
  "ttf-parser",
+]
+
+[[package]]
+name = "fontdb"
+version = "0.24.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2660c5e9157bf76d2db1294e4a9feba604ef610819a3b591088d0d8392a3290f"
+dependencies = [
+ "fontconfig-parser",
+ "log 0.4.29",
+ "memmap2 0.9.10",
+ "slotmap",
+ "tinyvec",
 ]
 
 [[package]]
@@ -3595,6 +3630,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "harfrust"
+version = "0.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "948d0741125ba89cd3e1c23e5642415b6ade7e1d29d67ba25fb925b533e989d6"
+dependencies = [
+ "bitflags 2.13.0",
+ "bytemuck",
+ "once_cell",
+ "read-fonts 0.43.3",
+ "smallvec",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3664,6 +3712,27 @@ checksum = "7382cf6263419f2d8df38c55d7da83da5c18aef87fc7a7fc1fb1e344edfe14c1"
 dependencies = [
  "hashbrown 0.15.5",
 ]
+
+[[package]]
+name = "hayro-ccitt"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2866f0d976e76497480b853d5e258dab6e4b89ecfe991124e08f15dfa8fd03ad"
+
+[[package]]
+name = "hayro-jbig2"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "000e025850f4592ddcaee85640db70704151f2bafd43b6f431aa5b6a2c6a35a9"
+dependencies = [
+ "hayro-ccitt",
+]
+
+[[package]]
+name = "hayro-jpeg2000"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "122c5f834c37a2260b9c851bb8be685cf539b2a8b94b704a931ef7d2525d5835"
 
 [[package]]
 name = "hdrhistogram"
@@ -4512,7 +4581,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "22d0de31cc9c82636f4440263bb29e83ce3e58b142bb722038c9711025c4653e"
 dependencies = [
  "flate2",
- "fontdb",
+ "fontdb 0.23.0",
  "html5ever 0.38.0",
  "image 0.25.10",
  "lightningcss",
@@ -6373,9 +6442,14 @@ dependencies = [
  "chrono",
  "encoding_rs",
  "env_logger 0.11.10",
+ "fast_image_resize",
  "fax 0.3.0",
  "flate2",
+ "fontdb 0.24.0",
  "getrandom 0.4.2",
+ "harfrust",
+ "hayro-jbig2",
+ "hayro-jpeg2000",
  "image 0.25.10",
  "jpeg-decoder",
  "libc",
@@ -6396,6 +6470,7 @@ dependencies = [
  "subsetter",
  "taffy",
  "thiserror 2.0.18",
+ "tiny-skia",
  "ttf-parser",
  "unicode-bidi",
  "unicode-linebreak",
@@ -7725,6 +7800,17 @@ checksum = "7b634fabf032fab15307ffd272149b622260f55974d9fad689292a5d33df02e5"
 dependencies = [
  "bytemuck",
  "font-types 0.11.3",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.43.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "005c8acf251756c478b0bf402885bfd88a1476020c4c7e6060edc1aa68da38ea"
+dependencies = [
+ "bytemuck",
+ "font-types 0.12.7",
+ "once_cell",
 ]
 
 [[package]]
@@ -10904,7 +10990,7 @@ dependencies = [
  "base64 0.22.1",
  "data-url",
  "flate2",
- "fontdb",
+ "fontdb 0.23.0",
  "imagesize",
  "kurbo 0.13.1",
  "log 0.4.29",

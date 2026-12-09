@@ -138,10 +138,6 @@ enum Commands {
         #[arg(short, long)]
         output_dir: Option<PathBuf>,
 
-        /// 使用的后端：auto（默认）、poppler、mupdf
-        #[arg(long, default_value = "auto")]
-        backend: String,
-
         /// 最大像素数，超过时等比例缩放（默认 1600，0 表示不缩放）
         #[arg(long, default_value_t = 1600)]
         max_pixels: u32,
@@ -260,7 +256,6 @@ async fn main() -> Result<()> {
             crop_white_thresh,
             crop_padding,
             output_dir,
-            backend,
             max_pixels,
         } => cmd_pdf2img(
             &input,
@@ -270,7 +265,6 @@ async fn main() -> Result<()> {
             crop_white_thresh,
             crop_padding,
             output_dir,
-            &backend,
             max_pixels,
         ),
 
@@ -442,7 +436,6 @@ fn cmd_pdf2img(
     crop_white_thresh: u8,
     crop_padding: u32,
     output_dir: Option<PathBuf>,
-    backend: &str,
     max_pixels: u32,
 ) -> Result<()> {
     if !input.exists() {
@@ -454,16 +447,6 @@ fn cmd_pdf2img(
 
     let (first_page, last_page) = parse_page_range(pages);
 
-    let pdf_backend = match backend.to_lowercase().as_str() {
-        "auto" => agent_image::pdf2img::PdfBackend::Auto,
-        "poppler" => agent_image::pdf2img::PdfBackend::Poppler,
-        "mupdf" | "mutool" => agent_image::pdf2img::PdfBackend::MuPDF,
-        _ => {
-            eprintln!("警告: 未知后端 '{}', 使用 auto", backend);
-            agent_image::pdf2img::PdfBackend::Auto
-        }
-    };
-
     let opts = agent_image::pdf2img::PdfToImageOptions {
         dpi,
         first_page,
@@ -471,7 +454,6 @@ fn cmd_pdf2img(
         crop_border: crop_white,
         white_thresh: crop_white_thresh,
         padding: crop_padding,
-        backend: pdf_backend,
         output_dir: output_dir.clone(),
         max_pixels,
     };

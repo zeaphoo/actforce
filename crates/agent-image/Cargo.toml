@@ -23,5 +23,8 @@ tracing-subscriber = { workspace = true }
 image = "0.25"
 clap = { version = "4", features = ["derive"] }
 
+# PDF 渲染（纯 Rust，替代 poppler/mutool）
+pdf_oxide = { version = "0.3.78", features = ["rendering"] }
+
 # OFD 转图片
 ofd-file = { path = "../ofd-file", default-features = false, features = ["render-cpu"] }
