@@ -83,11 +83,29 @@ SKIP_UI_BUILD=1 SKIP_SERVER_BUILD=1 ./scripts/package-desktop.sh
 
 ## 随包依赖
 
-已随包：`actforce`（服务端）、`agent-doc`（文档转换）、`web/`（前端）。
+`<resources>/bin` 里随包分发这些二进制（桌面壳会把该目录前置到子进程的 `PATH`）：
 
-仍依赖系统安装（缺失时对应功能静默降级）：`qsv`（表格）、`pandoc` / `mutool` / `pdftoppm`
-（文档转图）、`llama-server`（本地模型）、`git`。需要完全自包含时，参照 pi-star 的
-`scripts/prepare-pi-runtime.mjs` 增加一个固定版本的运行时准备脚本。
+| 二进制 | 作用 | 谁调用 |
+| --- | --- | --- |
+| `actforce` | 服务端 | 桌面壳 |
+| `agent-doc` | 文档抽取/转换（docx、pdf、ofd… → md/csv） | 服务端文件处理、markdown 导出；agent |
+| `aupage` | AuPage 导出（html/pdf/png） | 服务端 `/api/aupage`；agent |
+| `tansearch` | 全文索引与检索 | 服务端文件索引；agent |
+| `agent-image` | 图片/PDF/OFD 转换（pdf2img、ofd2img、切图） | agent |
+| `agent-gui` | 桌面自动化（鼠标/键盘/截图/剪贴板/pty） | agent |
+| `ofd-file` | OFD 转换 CLI | agent |
+
+另外 `web/` 是前端产物，编进资源目录由服务端以 `ACTFORCE_PUBLIC_DIR` 提供。
+
+仍依赖系统安装（缺失时对应功能降级，不影响启动）：
+
+- `qsv`（agent 表格工具）、`llama-server`（本地推理模型）
+- `pandoc`、`mutool`、`pdftoppm`、`pdfinfo`、`fc-match`（`agent-doc` / `agent-image` 内部调用）
+- `google-chrome` / `chromium`（`aupage` 的高质量 PDF 渲染路径，缺失时走 native 回退）
+- `git`、`rg`、`jq`、`node`、`python`（agent 的 bash 白名单）
+
+需要完全自包含时，参照 pi-star 的 `scripts/prepare-pi-runtime.mjs` 增加一个固定版本的运行时
+准备脚本。
 
 ## 与 pi-star 桌面壳的差异
 

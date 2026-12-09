@@ -58,25 +58,43 @@ TARGET_DIR="$(target_dir)"
 BIN_SUFFIX=""
 [[ "${OS:-$(uname -s)}" == *"Windows"* || "${OS:-}" == "Windows_NT" ]] && BIN_SUFFIX=".exe"
 
+# 随包的二进制。服务端和自己的 agent 工具都按名字从 PATH 调用，桌面壳把
+# <resources>/bin 前置到 PATH，所以这里改了名字/增删，壳那边不用动。
+#   actforce     服务端
+#   agent-doc    文档抽取/转换（也是 agent 的工具）
+#   aupage       AuPage 导出（服务端 which("aupage")）
+#   tansearch    全文索引/检索（服务端 which("tansearch")）
+#   agent-image  图片/PDF/OFD 转换（agent 工具）
+#   agent-gui    桌面自动化（agent 工具）
+#   ofd-file     OFD 转换 CLI
+BUNDLED_BINS=(actforce agent-doc aupage tansearch agent-image agent-gui ofd-file)
+
 if [[ "${SKIP_SERVER_BUILD:-0}" != "1" ]]; then
-    (cd "$ROOT" && cargo build --profile "$PROFILE" -p actforce)
-    # agent-doc 是独立二进制，服务端按名字从 PATH 调用（文档转换）。
-    if ! (cd "$ROOT" && cargo build --profile "$PROFILE" -p agent-doc); then
-        echo "警告：agent-doc 构建失败，文档转换功能在桌面端不可用" >&2
-    fi
+    for pkg in "${BUNDLED_BINS[@]}"; do
+        if ! (cd "$ROOT" && cargo build --profile "$PROFILE" -p "$pkg"); then
+            echo "警告：$pkg 构建失败，桌面端对应功能不可用" >&2
+        fi
+    done
 fi
-SERVER_BIN="$TARGET_DIR/$PROFILE/actforce$BIN_SUFFIX"
-[[ -x "$SERVER_BIN" || -f "$SERVER_BIN" ]] || {
-    echo "缺少服务端二进制：$SERVER_BIN" >&2
-    exit 1
-}
 
 # ---------------------------------------------------------------- 暂存随包资源
 mkdir -p "$STAGE_DIR/bin"
-cp -f "$SERVER_BIN" "$STAGE_DIR/bin/actforce$BIN_SUFFIX"
-AGENT_DOC_BIN="$TARGET_DIR/$PROFILE/agent-doc$BIN_SUFFIX"
-if [[ -f "$AGENT_DOC_BIN" ]]; then
-    cp -f "$AGENT_DOC_BIN" "$STAGE_DIR/bin/agent-doc$BIN_SUFFIX"
+# 用字符串而不是数组拼缺失列表：macOS 自带 bash 3.2 在 set -u 下展开空数组会报错。
+missing=""
+for name in "${BUNDLED_BINS[@]}"; do
+    source_bin="$TARGET_DIR/$PROFILE/$name$BIN_SUFFIX"
+    if [[ -f "$source_bin" ]]; then
+        cp -f "$source_bin" "$STAGE_DIR/bin/"
+    else
+        missing="$missing $name"
+    fi
+done
+if [[ " $missing " == *" actforce "* ]]; then
+    echo "缺少服务端二进制：$TARGET_DIR/$PROFILE/actforce$BIN_SUFFIX" >&2
+    exit 1
+fi
+if [[ -n "$missing" ]]; then
+    echo "警告：以下二进制没有产出，安装包将缺少对应功能：${missing# }" >&2
 fi
 
 node -e '
