@@ -7,6 +7,23 @@ English first, then 中文（见每节末尾）。
 
 ## [Unreleased]
 
+### Changed
+
+- **Closing the main window now quits ActForce.** The tray icon, its menu and the
+  "keep running in the tray when the window closes" option are gone, as is "start at login"
+  (a leftover login item is removed on first start). If a chat is still answering, closing the
+  window asks first with a native dialog; Cancel leaves everything as it was.
+- `desktop.toml` is schema 2 and only keeps `port`; the old `autostart` / `close_to_tray` keys
+  are ignored and disappear on the next write.
+
+### 变更
+
+- **关闭主窗口现在就是退出 ActForce。** 托盘图标、托盘菜单和「关闭窗口时最小化到托盘」一起
+  下线，「开机自启动」也一并取消（遗留的登录项会在启动时摘掉）。如果还有对话正在回答，关窗
+  会先弹原生确认框；点「取消」则窗口和运行状态原样保留。
+- `desktop.toml` 升到 schema 2，只保留 `port`；旧的 `autostart` / `close_to_tray` 会被忽略，
+  下次写回时消失。
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

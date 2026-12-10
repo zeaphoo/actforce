@@ -137,6 +137,24 @@ impl QuickPiManager {
             .unwrap_or(false)
     }
 
+    /// 正在跑（含请求在飞）的会话 id，桌面壳退出前查询。
+    pub async fn running_ids(&self) -> Vec<String> {
+        let sessions: Vec<(String, Arc<QuickPiSession>)> = self
+            .sessions
+            .read()
+            .await
+            .iter()
+            .map(|(id, session)| (id.clone(), Arc::clone(session)))
+            .collect();
+        let mut ids = Vec::new();
+        for (id, session) in sessions {
+            if session.is_running() || session.in_flight().await > 0 {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
     /// Get the conversation's session, creating and hydrating it if needed.
     ///
     /// `model` overrides the process-level fallback for this conversation.

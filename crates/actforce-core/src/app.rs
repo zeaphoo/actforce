@@ -361,6 +361,11 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             // The frontend posts to /api/chat/ (trailing slash); register a
             // root-only router at /api/chat/ too (agentlite 307-redirects it).
             .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
+            // 桌面壳退出前的“还有会话在跑吗”查询（见 chat::desktop_running）。
+            .route(
+                "/api/desktop/running",
+                get(chat::desktop_running).with_state(chat_state.clone()),
+            )
             .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
             // `nest` puts the collection at `/api/channels`; accept the
             // trailing-slash form too so clients can use either.
@@ -394,6 +399,11 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             // The frontend posts to /api/chat/ (trailing slash); register a
             // root-only router at /api/chat/ too (agentlite 307-redirects it).
             .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
+            // 桌面壳退出前的“还有会话在跑吗”查询（见 chat::desktop_running）。
+            .route(
+                "/api/desktop/running",
+                get(chat::desktop_running).with_state(chat_state.clone()),
+            )
             .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
             // `nest` puts the collection at `/api/channels`; accept the
             // trailing-slash form too so clients can use either.
@@ -581,6 +591,9 @@ async fn entitlement_guard(
         || path == "/health"
         || path == "/api/entitlements"
         || path == "/api/config/app"
+        // The desktop shell asks this right before quitting; it has no cookie
+        // while the login page is still up, and the body only lists session ids.
+        || path == "/api/desktop/running"
         || matches!(
             path.as_str(),
             "/api/auth/login"

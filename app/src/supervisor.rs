@@ -9,14 +9,11 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::menu::MenuItem;
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Manager};
 
 use crate::config::{self, AppConfig, Health};
 use crate::window;
 
-/// 托盘图标 id。
-pub const TRAY_ID: &str = "actforce";
 const MAIN: &str = "main";
 const MAX_RESTARTS: u32 = 5;
 /// 从 spawn 到健康确认的总期限。首次启动要跑 SQLite 迁移和技能索引，给足时间。
@@ -58,20 +55,6 @@ pub enum State {
     #[allow(dead_code)]
     Stopped,
     Failed,
-}
-
-impl State {
-    fn label(self, addr: Option<&str>) -> String {
-        match self {
-            State::Starting => "启动中…".to_string(),
-            State::Running => match addr {
-                Some(addr) => format!("运行中 · {addr}"),
-                None => "运行中".to_string(),
-            },
-            State::Stopped => "已停止".to_string(),
-            State::Failed => "异常".to_string(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,22 +141,16 @@ struct Inner {
 pub struct Supervisor {
     config: AppConfig,
     bin: Result<PathBuf, String>,
-    status_item: MenuItem<Wry>,
     quitting: AtomicBool,
     main_ready: AtomicBool,
     inner: Mutex<Inner>,
 }
 
 impl Supervisor {
-    pub fn new(
-        config: AppConfig,
-        bin: Result<PathBuf, String>,
-        status_item: MenuItem<Wry>,
-    ) -> Arc<Self> {
+    pub fn new(config: AppConfig, bin: Result<PathBuf, String>) -> Arc<Self> {
         Arc::new(Self {
             config,
             bin,
-            status_item,
             quitting: AtomicBool::new(false),
             main_ready: AtomicBool::new(false),
             inner: Mutex::new(Inner {
@@ -195,6 +172,21 @@ impl Supervisor {
 
     pub fn log_path(&self) -> PathBuf {
         self.config.log_path()
+    }
+
+    /// 服务监听端口，供退出前查询运行中的会话。
+    pub fn port(&self) -> u16 {
+        self.config.port
+    }
+
+    /// 子进程已确认健康、控制台应当在线。
+    pub fn running(&self) -> bool {
+        matches!(self.lock().state, State::Running)
+    }
+
+    /// 已开始退出清理：不再重启子进程。
+    pub fn is_quitting(&self) -> bool {
+        self.quitting.load(Ordering::SeqCst)
     }
 
     /// 启动后剩余的总期限。健康确认通常只花几百毫秒，剩余时间都留给页面加载。
@@ -308,22 +300,19 @@ impl Supervisor {
                 return;
             }
         }
-        crate::window::close_console_windows(app);
         self.main_ready.store(false, Ordering::SeqCst);
         self.quitting.store(false, Ordering::SeqCst);
 
         if let Some(url) = self.config.dev_url.clone() {
             self.set_running("运行中 · 开发服务器", Some(url));
             self.update_ui(app);
-            if !self.config.hidden {
-                self.open_console_now(app);
-            }
+            self.open_console_now(app);
             return;
         }
 
-        if !self.config.hidden || self.lock().failure.is_some() {
-            window::ensure_splash(app, self);
-        }
+        // 先立 splash 再拆旧控制台：窗口数不归零，不会被当成用户关窗退出。
+        window::ensure_splash(app, self);
+        crate::window::close_console_windows(app);
 
         let addr = format!("127.0.0.1:{}", self.config.port);
 
@@ -341,9 +330,7 @@ impl Supervisor {
                     inner.started_at = Instant::now();
                 }
                 self.update_ui(app);
-                if !self.config.hidden {
-                    self.open_console_now(app);
-                }
+                self.open_console_now(app);
                 return;
             }
             Health::Foreign { detail } => {
@@ -552,10 +539,8 @@ impl Supervisor {
                 inner.addr = Some(addr);
             }
             supervisor.update_ui(app);
-            if !supervisor.config.hidden {
-                supervisor.open_console_now(app);
-                supervisor.show_first_run_credentials(app);
-            }
+            supervisor.open_console_now(app);
+            supervisor.show_first_run_credentials(app);
         });
     }
 
@@ -627,10 +612,11 @@ impl Supervisor {
 
         if let Some((delay, generation)) = retry {
             self.dispatch(app, |supervisor, app| {
-                if let Some(window) = app.get_webview_window(MAIN) {
-                    let _ = window.close();
-                }
+                // 先立 splash 再拆控制台，避免窗口数归零被当成用户退出。
                 window::ensure_splash(app, supervisor);
+                if let Some(window) = app.get_webview_window(MAIN) {
+                    let _ = window.destroy();
+                }
                 supervisor.update_ui(app);
             });
             let supervisor = Arc::clone(self);
@@ -659,12 +645,14 @@ impl Supervisor {
             inner.addr = None;
             inner.generation
         };
+        // 先把 splash 立起来再拆控制台：中间不留“零窗口”时刻，否则 Tauri 会
+        // 把它当成用户退出（`ExitRequested`），失败页一闪而过。
+        window::ensure_splash(app, self);
         crate::window::close_console_windows(app);
         // 超时/健康失败时子进程可能还活着；在后台清理，避免阻塞主线程。
         // 只清理本次 generation，避免用户点重试后误杀新启动的子进程。
         let supervisor = Arc::clone(self);
         std::thread::spawn(move || supervisor.kill_child_generation(Some(generation)));
-        window::ensure_splash(app, self);
         self.update_ui(app);
     }
 
@@ -678,15 +666,6 @@ impl Supervisor {
     }
 
     fn update_ui(self: &Arc<Self>, app: &AppHandle) {
-        let (state, addr) = {
-            let inner = self.lock();
-            (inner.state, inner.addr.clone())
-        };
-        let label = state.label(addr.as_deref());
-        let _ = self.status_item.set_text(format!("状态：{label}"));
-        if let Some(tray) = app.tray_by_id(TRAY_ID) {
-            let _ = tray.set_tooltip(Some(format!("元力场 ActForce · {label}")));
-        }
         window::inject_status_to_splash(app, self);
     }
 

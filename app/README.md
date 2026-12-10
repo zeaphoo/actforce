@@ -9,13 +9,15 @@ Web UI。壳本身不实现业务逻辑，所有功能都来自 `crates/actforce
 
 ```text
 app/
-  src/main.rs        入口：单实例、偏好、托盘、监督器
+  src/main.rs        入口：单实例、偏好、监督器、退出事件
   src/config.rs      数据目录、端口、actforce 定位、前端资源目录、/health 探测
   src/supervisor.rs  spawn / 健康确认 / 崩溃退避重启 / 退出清理 / 日志轮转
-  src/window.rs      splash、主窗口、新窗口与外链、状态注入
+  src/window.rs      splash、主窗口、新窗口与外链、关窗守卫、状态注入
+  src/quit.rs        关窗即退出：有会话在跑时弹原生确认框
+  src/http.rs        只读 loopback 的极简 HTTP 客户端
   src/commands.rs    仅 splash 可调用的桌面动作
-  src/prefs.rs       <data_root>/desktop.toml
-  src/desktop.rs     开机自启、关窗策略、托盘勾选项
+  src/prefs.rs       <data_root>/desktop.toml（v2 起只有 port）
+  src/desktop.rs     壳自己的诊断日志 desktop.log
   ui/                splash 页（打包时编进二进制）
   icons/             tauri icon 生成的各平台图标
 ```
@@ -42,7 +44,8 @@ app/
 2. 端口被别的程序占用 → splash 报「端口已被其他程序占用」，不会加载陌生页面。
 3. 否则 spawn `actforce`，每 300ms 探测 `/health`，60 秒内就绪就关掉 splash 打开主窗口。
 4. 子进程意外退出 → 1/2/4/8/16 秒退避重启，最多 5 次；端口冲突和无权限不重试。
-5. 关闭窗口默认留在托盘（可在托盘菜单关掉），退出时先 SIGTERM 整个进程组，8 秒后 SIGKILL。
+5. 关闭主窗口就是退出：先问服务端 `GET /api/desktop/running` 有没有会话在跑，有则弹
+   原生确认框（取消则窗口原样保留）；确认后 SIGTERM 整个进程组，8 秒后 SIGKILL。
 
 `desktop.toml` 里的 `port` 决定 webview 的 origin（`http://127.0.0.1:6173`），改端口会重置
 登录态与前端本地存储。
@@ -127,11 +130,11 @@ Windows 用户没装 Git for Windows 时，agent 的 bash 工具会直接 `Shell
 
 ## 与 pi-star 桌面壳的差异
 
-借鉴自 [pi-star](https://github.com/zeaphoo/pi-star) 的 `app/`：单实例、托盘、splash 状态
-注入、端口冲突分类、崩溃退避重启、进程组清理都保持一致。暂未移植：
+借鉴自 [pi-star](https://github.com/zeaphoo/pi-star) 的 `app/`：单实例、splash 状态注入、
+端口冲突分类、崩溃退避重启、进程组清理、关窗退出（含运行中会话确认）都保持一致。暂未移植：
 
 - 渲染器看门狗（`window.rs` 的心跳 + `/api/desktop/alive`）：actforce 服务端还没有心跳端点；
-- 关闭窗口到托盘的「首启提示」等细节文案。
+- 壳文案的多语言（pi-star 从系统 locale 选 en / zh-CN / zh-TW；这里只有中文）。
 
 ## 签名与公证
 
@@ -148,8 +151,6 @@ macOS 安装包在 CI 里签名并公证，用到的仓库 secrets（名称与 p
 
 ## 已知限制
 
-- 托盘依赖平台的 appindicator（Linux 需要 `libayatana-appindicator3`）；托盘创建失败不会
-  阻止应用启动，只是没有常驻入口。
 - Windows 安装包未签名，首次运行需要「更多信息 → 仍要运行」。
 - Windows 构建不含 CHM 提取（`chmlib` 的 C 构建在 MSVC 下传扩展路径给 `cl.exe` 会失败），
   其余文档格式不受影响；Linux/macOS 构建包含 CHM。

@@ -207,6 +207,20 @@ impl ChatLoopManager {
         }
     }
 
+    /// 运行中（loop 在跑或有请求在飞）的 subject 列表。
+    ///
+    /// 桌面壳在关窗/退出前用它判断“退出会不会打断正在跑的对话”。
+    pub async fn running_subjects(&self) -> Vec<String> {
+        let items = self.items.read().await;
+        let mut subjects = Vec::new();
+        for (key, item) in items.iter() {
+            if item.in_flight > 0 || *item.loop_.running.read().await {
+                subjects.push(key.strip_prefix("conv_").unwrap_or(key).to_string());
+            }
+        }
+        subjects
+    }
+
     /// 标记 loop 正在使用/使用完毕
     ///
     /// delta > 0 表示新增一个请求，delta < 0 表示一个请求完成。

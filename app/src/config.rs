@@ -27,8 +27,6 @@ pub struct AppConfig {
     pub server_data_root: PathBuf,
     /// 传给 actforce 的监听端口。
     pub port: u16,
-    /// 登录自启：成功后不主动弹窗。
-    pub hidden: bool,
     /// 仅 debug：直接加载外部 URL（Vite），跳过 spawn 与监督。
     pub dev_url: Option<String>,
     /// 子进程意外退出时是否自动重启。
@@ -65,7 +63,6 @@ impl AppConfig {
             data_root,
             server_data_root,
             port: prefs.port(),
-            hidden: hidden_requested(),
             dev_url: dev_url(),
             restart_on_failure: true,
         })
@@ -85,11 +82,6 @@ impl AppConfig {
         }
         std::env::join_paths(dirs).ok()
     }
-}
-
-/// 只认精确的 `--hidden` token（`--hidden=true` 不算）。
-fn hidden_requested() -> bool {
-    std::env::args_os().any(|arg| arg == "--hidden")
 }
 
 /// 仅 debug 构建支持 UI 热更新入口。

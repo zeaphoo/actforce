@@ -107,15 +107,7 @@ pub fn open_main(app: &AppHandle, supervisor: &Arc<Supervisor>, target: &str) {
     };
     let _ = window.set_size(LogicalSize::new(MAIN_SIZE.0, MAIN_SIZE.1));
     let _ = window.center();
-    sync_dock_presence(app, true);
-    {
-        let handle = window.app_handle().clone();
-        window.on_window_event(move |event| {
-            if matches!(event, WindowEvent::Destroyed) {
-                sync_dock_presence(&handle, false);
-            }
-        });
-    }
+    install_close_guard(&window, supervisor);
 
     let sup = Arc::clone(supervisor);
     let handle = app.clone();
@@ -214,11 +206,32 @@ pub(crate) fn spawn_and_reap(mut command: std::process::Command) -> std::io::Res
     Ok(())
 }
 
+/// 主窗口的关闭按钮就是“退出”：有会话在跑时先确认，取消则窗口原样保留。
+///
+/// 只装在主窗口上；弹窗、splash 的关闭走默认路径。壳自己的拆窗（失败清理、
+/// 重启）用 `destroy()`，不会触发这里。
+fn install_close_guard(window: &WebviewWindow, supervisor: &Arc<Supervisor>) {
+    let app = window.app_handle().clone();
+    let supervisor = Arc::clone(supervisor);
+    window.on_window_event(move |event| {
+        let WindowEvent::CloseRequested { api, .. } = event else {
+            return;
+        };
+        // 服务在跑才需要保护；启动中/失败页关窗就是直接退出。
+        if !supervisor.running() || supervisor.is_quitting() {
+            return;
+        }
+        api.prevent_close();
+        crate::quit::request_quit(&app, &supervisor);
+    });
+}
+
 /// Close every console window (main and popups) but keep splash/notice.
 pub fn close_console_windows(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         if label != SPLASH && label != NOTICE {
-            let _ = window.close();
+            // destroy 而不是 close：不受关窗确认拦截，也不会发出 CloseRequested。
+            let _ = window.destroy();
         }
     }
 }
@@ -328,21 +341,6 @@ fn json_option(value: &Option<String>) -> String {
         None => "null".to_string(),
     }
 }
-
-#[cfg(target_os = "macos")]
-pub fn sync_dock_presence(app: &AppHandle, present: bool) {
-    let policy = if present {
-        tauri::ActivationPolicy::Regular
-    } else {
-        tauri::ActivationPolicy::Accessory
-    };
-    if let Err(error) = app.set_activation_policy(policy) {
-        eprintln!("切换 Dock 图标形态失败：{error}");
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn sync_dock_presence(_app: &AppHandle, _present: bool) {}
 
 #[cfg(test)]
 mod tests {
