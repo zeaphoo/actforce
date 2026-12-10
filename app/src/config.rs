@@ -70,6 +70,18 @@ impl AppConfig {
         })
     }
 
+    /// 桌面壳查询服务端端点（心跳、退出前会话列表）用的端口。
+    ///
+    /// 正常情况就是壳自己 spawn 的端口；debug 的 dev URL 指向本机前端开发服务器
+    /// 时（Vite 把 `/api` 代理给后端），用它自己的端口。返回 `None` 表示壳够不到
+    /// 那个后端（远程地址或 https），看门狗与退出前查询都跳过。
+    pub fn api_port(&self) -> Option<u16> {
+        match &self.dev_url {
+            Some(url) => loopback_api_port(url),
+            None => Some(self.port),
+        }
+    }
+
     /// 服务端日志（`actforce` 的 stdout/stderr）。
     pub fn log_path(&self) -> PathBuf {
         self.data_root.join("actforce.log")
@@ -84,6 +96,22 @@ impl AppConfig {
         }
         std::env::join_paths(dirs).ok()
     }
+}
+
+/// dev URL 是本机 http 地址时，桌面端点就走它的端口；远程地址或 https 不判定
+/// （桌面壳的极简 HTTP 客户端没有 TLS）。
+fn loopback_api_port(dev_url: &str) -> Option<u16> {
+    let url = tauri::Url::parse(dev_url).ok()?;
+    if url.scheme() != "http" {
+        return None;
+    }
+    let host = url.host_str()?;
+    let loopback =
+        host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "::1" | "[::1]");
+    if !loopback {
+        return None;
+    }
+    Some(url.port_or_known_default().unwrap_or(80))
 }
 
 /// 仅 debug 构建支持 UI 热更新入口。
@@ -380,6 +408,18 @@ mod tests {
             String::from_utf8_lossy(&request[..read]).to_string()
         });
         (addr.to_string(), handle)
+    }
+
+    #[test]
+    fn dev_urls_only_map_to_a_local_http_port() {
+        assert_eq!(loopback_api_port("http://localhost:5193"), Some(5193));
+        assert_eq!(loopback_api_port("http://127.0.0.1:5193"), Some(5193));
+        assert_eq!(loopback_api_port("http://[::1]:5193"), Some(5193));
+        assert_eq!(loopback_api_port("http://localhost"), Some(80));
+        assert_eq!(loopback_api_port("https://localhost:5193"), None);
+        assert_eq!(loopback_api_port("http://192.168.1.5:5193"), None);
+        assert_eq!(loopback_api_port("http://example.com"), None);
+        assert_eq!(loopback_api_port("not a url"), None);
     }
 
     #[test]

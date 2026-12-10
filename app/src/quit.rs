@@ -72,7 +72,14 @@ pub fn request_quit(app: &AppHandle, supervisor: &Arc<Supervisor>) {
     let handle = app.clone();
     let supervisor = Arc::clone(supervisor);
     std::thread::spawn(move || {
-        let running = running_state(supervisor.port());
+        // 够不到后端（远程/https dev URL）时没有可保护的东西。
+        let running = supervisor
+            .api_port()
+            .map(running_state)
+            .unwrap_or(RunningState {
+                sessions: Vec::new(),
+                lang: None,
+            });
         if running.sessions.is_empty() {
             finish(&handle, &supervisor);
             return;

@@ -141,9 +141,9 @@ impl Supervisor {
         self.lang
     }
 
-    /// 服务监听端口，供退出前查询运行中的会话。
-    pub fn port(&self) -> u16 {
-        self.config.port
+    /// 桌面端点端口（心跳、退出前会话列表）；`None` 表示够不到那个后端。
+    pub fn api_port(&self) -> Option<u16> {
+        self.config.api_port()
     }
 
     /// 子进程已确认健康、控制台应当在线。

@@ -80,12 +80,18 @@ cargo build -p actforce
 cd app && cargo tauri dev
 ```
 
-只想改前端时，把壳指向 Vite（仅 debug 生效，跳过 spawn）：
+只想改前端时，把壳指向 Vite（仅 debug 生效，跳过 spawn 与健康检查）：
 
 ```bash
+# 后端照常起在你自己的端口上（Vite 的 /api 代理指向 5020）
+ACTFORCE_PORT=5020 cargo run -p actforce
 (cd web && pnpm dev)
 ACTFORCE_DESKTOP_URL=http://127.0.0.1:5193 cargo tauri dev
 ```
+
+这种模式下壳不拥有后端：退出时不会杀它。心跳与退出前查询仍走 dev URL 的
+`/api`（Vite 代理到后端），所以看门狗和“还有会话在跑吗”在开发时同样生效；只有
+dev URL 是远程地址或 `https` 时才停用（壳的极简 HTTP 客户端没有 TLS）。
 
 ## 打包
 
@@ -152,8 +158,9 @@ Windows 用户没装 Git for Windows 时，agent 的 bash 工具会直接 `Shell
 
 - 语言只有 en / zh-CN（Web UI 的 `locales/` 只有这两种，壳跟着走，避免“壳繁体、界面简体”）；
   pi-star 多一个 zh-TW。
-- 看门狗只在加载本地 `actforce` 时启用：`ACTFORCE_DESKTOP_URL`（debug 的 Vite 热更新）
-  没有心跳端点，启用会误判。
+- 看门狗在 dev URL 指向远程 / `https` 时停用（没有 TLS 客户端，也够不到那个后端的
+  loopback）；本机 Vite 开发服务器会被识别，`/api` 代理后照常工作。pi-star 没有这个
+  额外的 dev 入口。
 
 ## 签名与公证
 

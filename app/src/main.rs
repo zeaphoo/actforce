@@ -100,16 +100,13 @@ fn main() {
             let bin =
                 config::locate_actforce(resource_dir.as_deref(), cfg!(debug_assertions), lang);
 
-            // 看门狗只在真正加载本地 actforce 时启用；dev URL 由 Vite 提供，
-            // 没有心跳端点，启用会误判。
-            let watchdog_target = config
-                .dev_url
-                .is_none()
-                .then(|| (config.port, config.data_root.clone()));
-
             let supervisor = Supervisor::new(config, bin, lang);
             app.manage(Arc::clone(&supervisor));
-            if let Some((port, data_root)) = watchdog_target {
+
+            // 看门狗需要一个能问到心跳的端口：正常是壳自己 spawn 的端口；dev URL
+            // 指向本机前端开发服务器时是它的端口（Vite 代理 /api）。够不到后端时
+            // （远程/https）不启用，否则每次都会“无心跳”误判成卡死。
+            if let Some(port) = supervisor.api_port() {
                 watchdog::start(handle.clone(), Arc::clone(&supervisor), port, data_root);
             }
             supervisor.start(&handle);

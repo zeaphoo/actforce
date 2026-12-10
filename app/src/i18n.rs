@@ -58,10 +58,6 @@ impl Lang {
         format!("{} · {addr}", self.running())
     }
 
-    pub fn port_conflict_status(self) -> &'static str {
-        self.pick("Port conflict", "端口冲突")
-    }
-
     pub fn restarting_in(self, seconds: u64) -> String {
         match self {
             Self::En => format!("Crashed; restarting in {seconds}s"),
