@@ -9,7 +9,11 @@ use tauri::{
     Wry,
 };
 
+use crate::i18n::Lang;
 use crate::supervisor::{FailureKind, StatusView, Supervisor};
+
+/// 所有壳窗口的标题（品牌名不翻译）。
+pub const WINDOW_TITLE: &str = "元力场 ActForce";
 
 pub const SPLASH: &str = "splash";
 pub const MAIN: &str = "main";
@@ -22,11 +26,17 @@ pub const MIN_MAIN_SIZE: (f64, f64) = (900.0, 600.0);
 static POPUP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// 注入到 ActForce 页面的只读桌面标记。不包含任何 Tauri command 能力。
-fn marker_script() -> String {
+///
+/// 同时装入渲染器心跳：它在页面的主线程上每秒跑一次，主线程一旦被死循环占住
+/// 心跳就停，`watchdog` 据此重建卡死的主窗口。心跳顺带上报界面语言（页面自己
+/// 保存的 `actforce-lang`，没有则用 `<html lang>`），壳用它本地化自己的关窗确认
+/// 框；只在同一个 origin 内读 localStorage，不涉及任何权限。
+fn marker_script(client: &str) -> String {
     format!(
-        r#"(function(){{var m={{version:1,desktop:true,platform:"{platform}",shell:"tauri",debug:{debug}}};try{{Object.defineProperty(window,"__ACTFORCE_DESKTOP__",{{value:Object.freeze(m),writable:false,configurable:false}});}}catch(e){{window.__ACTFORCE_DESKTOP__=Object.freeze(m);}}}})();"#,
+        r#"(function(){{var m={{version:1,desktop:true,platform:"{platform}",shell:"tauri",debug:{debug}}};try{{Object.defineProperty(window,"__ACTFORCE_DESKTOP__",{{value:Object.freeze(m),writable:false,configurable:false}});}}catch(e){{window.__ACTFORCE_DESKTOP__=Object.freeze(m);}}var lang=function(){{try{{var v=localStorage.getItem("actforce-lang");if(v==="zh")return "zh-CN";if(v==="en")return "en";}}catch(e){{}}try{{var t=document.documentElement&&document.documentElement.lang;if(t)return t;}}catch(e){{}}return (navigator.language||"");}};var beat=function(){{try{{fetch("/api/desktop/alive?client={client}&lang="+encodeURIComponent(lang()),{{method:"POST",cache:"no-store",keepalive:true}}).catch(function(){{}});}}catch(e){{}}}};beat();setInterval(beat,1000);}})();"#,
         platform = std::env::consts::OS,
         debug = cfg!(debug_assertions),
+        client = client,
     )
 }
 
@@ -40,7 +50,7 @@ pub fn ensure_splash(app: &AppHandle, supervisor: &Arc<Supervisor>) {
 
     let sup = Arc::clone(supervisor);
     let Ok(window) = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("index.html".into()))
-        .title("元力场 ActForce")
+        .title(WINDOW_TITLE)
         .inner_size(SPLASH_SIZE.0, SPLASH_SIZE.1)
         .resizable(false)
         .center()
@@ -60,11 +70,12 @@ pub fn open_main(app: &AppHandle, supervisor: &Arc<Supervisor>, target: &str) {
         return;
     }
 
+    let lang = supervisor.lang();
     let Ok(url) = target.parse::<tauri::Url>() else {
         supervisor.fail(
             app,
             FailureKind::LoadTimeout,
-            format!("控制台地址非法：{target}"),
+            lang.invalid_console_url(target),
         );
         return;
     };
@@ -73,12 +84,12 @@ pub fn open_main(app: &AppHandle, supervisor: &Arc<Supervisor>, target: &str) {
     let popup_app = app.clone();
     let popup_origin = url.clone();
     let built = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
-        .title("元力场 ActForce")
+        .title(WINDOW_TITLE)
         .inner_size(MAIN_SIZE.0, MAIN_SIZE.1)
         .min_inner_size(MIN_MAIN_SIZE.0, MIN_MAIN_SIZE.1)
         .visible(false)
         .center()
-        .initialization_script(marker_script())
+        .initialization_script(marker_script(MAIN))
         .on_new_window(move |url, features| {
             handle_new_window(&popup_app, &popup_origin, url, features)
         })
@@ -100,7 +111,7 @@ pub fn open_main(app: &AppHandle, supervisor: &Arc<Supervisor>, target: &str) {
             supervisor.fail(
                 app,
                 FailureKind::LoadTimeout,
-                format!("创建主窗口失败：{error}"),
+                lang.main_window_failed(&error.to_string()),
             );
             return;
         }
@@ -121,10 +132,9 @@ pub fn open_main(app: &AppHandle, supervisor: &Arc<Supervisor>, target: &str) {
             sup.fail(
                 &handle,
                 FailureKind::LoadTimeout,
-                format!(
-                    "主窗口在启动期限（{} 秒）内没有加载完成。\n日志：{}",
+                lang.main_window_timeout(
                     remaining.as_secs().max(1),
-                    log_path.display()
+                    &log_path.display().to_string(),
                 ),
             );
         }
@@ -147,10 +157,10 @@ fn handle_new_window(
         let nested_app = app.clone();
         let nested_origin = origin.clone();
         let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
-            .title("元力场 ActForce")
+            .title(WINDOW_TITLE)
             .inner_size(1200.0, 800.0)
             .window_features(features)
-            .initialization_script(marker_script())
+            .initialization_script(marker_script(&label))
             .on_document_title_changed(|window, title| {
                 let _ = window.set_title(&title);
             })
@@ -251,19 +261,32 @@ pub fn inject_status_to_splash(app: &AppHandle, supervisor: &Arc<Supervisor>) {
     }
 }
 
-pub fn inject_status(window: &WebviewWindow, view: &StatusView) {
+pub fn inject_status(window: &WebviewWindow, view: &StatusView, lang: Lang) {
     let status = json_string(&view.status);
     let hint = json_option(&view.hint);
     let detail = json_option(&view.detail);
     let log_path = json_option(&view.log_path);
+    let strings = status_strings(lang);
     let _ = window.eval(format!(
-        "window.actforceSetStatus && window.actforceSetStatus({status}, {hint}, {detail}, {}, {log_path});",
+        "{strings}window.actforceSetStatus && window.actforceSetStatus({status}, {hint}, {detail}, {}, {log_path});",
         if view.failed { "true" } else { "false" },
     ));
 }
 
+/// Rust 侧按语言推按钮文案；页面只负责套用，未知语言保持英文默认值。
+fn status_strings(lang: Lang) -> String {
+    format!(
+        "window.actforceSetStrings && window.actforceSetStrings({{retry:{},credentials:{},openLog:{},quit:{},logPrefix:{}}});",
+        json_string(lang.retry()),
+        json_string(lang.credentials()),
+        json_string(lang.open_log()),
+        json_string(lang.quit()),
+        json_string(lang.log_label()),
+    )
+}
+
 /// 偏好类操作失败时的可见提示：复用 splash 页，不引入对话框依赖。
-pub fn show_notice(app: &AppHandle, title: &str, detail: &str) {
+pub fn show_notice(app: &AppHandle, lang: Lang, title: &str, detail: &str) {
     let view = StatusView {
         status: title.to_string(),
         hint: None,
@@ -275,14 +298,14 @@ pub fn show_notice(app: &AppHandle, title: &str, detail: &str) {
     if let Some(window) = app.get_webview_window(NOTICE) {
         let _ = window.show();
         let _ = window.set_focus();
-        inject_status(&window, &view);
+        inject_status(&window, &view, lang);
         return;
     }
 
     let title_for_load = title.to_string();
     let detail_for_load = detail.to_string();
     let Ok(window) = WebviewWindowBuilder::new(app, NOTICE, WebviewUrl::App("index.html".into()))
-        .title("元力场 ActForce")
+        .title(WINDOW_TITLE)
         .inner_size(SPLASH_SIZE.0, SPLASH_SIZE.1)
         .resizable(false)
         .center()
@@ -296,6 +319,7 @@ pub fn show_notice(app: &AppHandle, title: &str, detail: &str) {
                     failed: false,
                     log_path: None,
                 },
+                lang,
             );
         })
         .build()
@@ -304,12 +328,12 @@ pub fn show_notice(app: &AppHandle, title: &str, detail: &str) {
     };
     let _ = window.set_size(LogicalSize::new(SPLASH_SIZE.0, SPLASH_SIZE.1));
     let _ = window.center();
-    inject_status(&window, &view);
+    inject_status(&window, &view, lang);
 }
 
-pub fn show_fatal(app: &AppHandle, message: &str) {
+pub fn show_fatal(app: &AppHandle, lang: Lang, message: &str) {
     let view = StatusView {
-        status: "启动失败".to_string(),
+        status: lang.fatal_title().to_string(),
         hint: None,
         detail: Some(message.to_string()),
         failed: true,
@@ -317,18 +341,18 @@ pub fn show_fatal(app: &AppHandle, message: &str) {
     };
     let for_load = view.clone();
     let Ok(window) = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("index.html".into()))
-        .title("元力场 ActForce")
+        .title(WINDOW_TITLE)
         .inner_size(SPLASH_SIZE.0, SPLASH_SIZE.1)
         .resizable(false)
         .center()
-        .on_page_load(move |window, _payload| inject_status(&window, &for_load))
+        .on_page_load(move |window, _payload| inject_status(&window, &for_load, lang))
         .build()
     else {
         return;
     };
     let _ = window.set_size(LogicalSize::new(SPLASH_SIZE.0, SPLASH_SIZE.1));
     let _ = window.center();
-    inject_status(&window, &view);
+    inject_status(&window, &view, lang);
 }
 
 fn json_string(value: &str) -> String {
@@ -348,7 +372,7 @@ mod tests {
 
     #[test]
     fn marker_script_exposes_desktop_flag() {
-        let script = marker_script();
+        let script = marker_script(MAIN);
         assert!(script.contains("__ACTFORCE_DESKTOP__"));
         assert!(script.contains("shell:\"tauri\""));
     }

@@ -107,6 +107,8 @@ pub struct ChatState {
     pub loop_manager: Arc<ChatLoopManager>,
     /// QuickPI engine sessions (used by conversations whose backend is QuickPI).
     pub quickpi: Arc<crate::quickpi_runtime::QuickPiManager>,
+    /// Desktop webview heartbeats (`/api/desktop/alive`).
+    pub desktop_beats: crate::desktop::Beats,
 }
 
 /// Create chat router
@@ -921,24 +923,6 @@ async fn conversation_is_running(state: &ChatState, conversation_id: &str) -> bo
         .loop_manager
         .is_running_by_subject(conversation_id)
         .await
-}
-
-/// `GET /api/desktop/running`：桌面壳在关窗/退出前询问还有哪些会话在跑。
-///
-/// 公开端点（见 `app.rs` 的 `is_public`）：壳自己没有登录态，请求也带不上
-/// cookie；响应里只有会话 id，不含标题、提示词或路径。
-pub async fn desktop_running(State(state): State<ChatState>) -> impl IntoResponse {
-    let mut sessions = state.quickpi.running_ids().await;
-    sessions.extend(state.loop_manager.running_subjects().await);
-    sessions.sort();
-    sessions.dedup();
-    (
-        [(
-            axum::http::header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("no-store"),
-        )],
-        AxumJson(json!({ "sessions": sessions })),
-    )
 }
 
 #[derive(Debug, Deserialize)]

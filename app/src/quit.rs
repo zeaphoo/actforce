@@ -11,25 +11,39 @@ use tauri::{AppHandle, ExitRequestApi, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::http;
+use crate::i18n::Lang;
 use crate::supervisor::Supervisor;
 use crate::window::MAIN;
 
 /// 一次只问一次：重复点关闭/多次触发退出不会叠出多个对话框。
 static CONFIRMING: AtomicBool = AtomicBool::new(false);
 
-/// `GET /api/desktop/running` 里的会话 id。服务不可达时按“没有在跑”处理：
-/// 子进程已经死了，没有什么可保护的。
-fn running_sessions(port: u16) -> Vec<String> {
-    http::get_body(port, "/api/desktop/running")
-        .map(|body| parse_running(&body))
-        .unwrap_or_default()
+/// `GET /api/desktop/running` 的内容。服务不可达时按“没有在跑”处理：
+/// 子进程已经死了，没有什么可保护的。`lang` 是页面自己上报的界面语言，用于
+/// 让确认框跟界面一致而不是跟系统语言一致。
+struct RunningState {
+    sessions: Vec<String>,
+    lang: Option<Lang>,
 }
 
-fn parse_running(body: &str) -> Vec<String> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
-        return Vec::new();
+fn running_state(port: u16) -> RunningState {
+    let Some(body) = http::get_body(port, "/api/desktop/running") else {
+        return RunningState {
+            sessions: Vec::new(),
+            lang: None,
+        };
     };
-    value
+    parse_running(&body)
+}
+
+fn parse_running(body: &str) -> RunningState {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return RunningState {
+            sessions: Vec::new(),
+            lang: None,
+        };
+    };
+    let sessions = value
         .get("sessions")
         .and_then(serde_json::Value::as_array)
         .map(|items| {
@@ -38,7 +52,12 @@ fn parse_running(body: &str) -> Vec<String> {
                 .filter_map(|item| item.as_str().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let lang = value
+        .get("lang")
+        .and_then(serde_json::Value::as_str)
+        .map(|tag| Lang::parse(Some(tag)));
+    RunningState { sessions, lang }
 }
 
 /// 用户要求退出（关窗、splash 的退出按钮）：有会话在跑就先确认，否则直接清理退出。
@@ -49,27 +68,26 @@ pub fn request_quit(app: &AppHandle, supervisor: &Arc<Supervisor>) {
     if CONFIRMING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let system_lang = supervisor.lang();
     let handle = app.clone();
     let supervisor = Arc::clone(supervisor);
     std::thread::spawn(move || {
-        let sessions = running_sessions(supervisor.port());
-        if sessions.is_empty() {
+        let running = running_state(supervisor.port());
+        if running.sessions.is_empty() {
             finish(&handle, &supervisor);
             return;
         }
+        let lang = running.lang.unwrap_or(system_lang);
         let quit_handle = handle.clone();
         let quit_supervisor = Arc::clone(&supervisor);
         handle
             .dialog()
-            .message(format!(
-                "{} 个会话正在运行。退出会中断它们。\n\n确定要退出吗？",
-                sessions.len()
-            ))
-            .title("退出 ActForce？")
+            .message(lang.quit_message(running.sessions.len()))
+            .title(lang.quit_title())
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom(
-                "退出".to_string(),
-                "取消".to_string(),
+                lang.quit().to_string(),
+                lang.cancel().to_string(),
             ))
             .show(move |confirmed| {
                 CONFIRMING.store(false, Ordering::SeqCst);
@@ -114,14 +132,23 @@ mod tests {
 
     #[test]
     fn parses_running_sessions_leniently() {
-        assert_eq!(
-            parse_running(r#"{"sessions":["a","b"]}"#),
-            vec!["a".to_string(), "b".to_string()]
-        );
-        assert!(parse_running(r#"{"sessions":[]}"#).is_empty());
-        assert!(parse_running(r#"{"sessions":null}"#).is_empty());
-        assert!(parse_running(r#"{"sessions":[1,null]}"#).is_empty());
-        assert!(parse_running("not json").is_empty());
-        assert!(parse_running("").is_empty());
+        let running = parse_running(r#"{"sessions":["a","b"],"lang":"zh-CN"}"#);
+        assert_eq!(running.sessions, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(running.lang, Some(Lang::ZhCn));
+        assert!(parse_running(r#"{"sessions":[]}"#).sessions.is_empty());
+        assert!(parse_running(r#"{"sessions":null}"#).sessions.is_empty());
+        assert!(parse_running(r#"{"sessions":[1,null]}"#)
+            .sessions
+            .is_empty());
+        assert!(parse_running("not json").sessions.is_empty());
+        assert!(parse_running("").sessions.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_language_falls_back_to_the_shell_language() {
+        let running = parse_running(r#"{"sessions":["a"],"lang":"de-DE"}"#);
+        assert_eq!(running.lang, Some(Lang::En));
+        let running = parse_running(r#"{"sessions":["a"]}"#);
+        assert_eq!(running.lang, None);
     }
 }

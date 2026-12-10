@@ -14,6 +14,8 @@ app/
   src/supervisor.rs  spawn / 健康确认 / 崩溃退避重启 / 退出清理 / 日志轮转
   src/window.rs      splash、主窗口、新窗口与外链、关窗守卫、状态注入
   src/quit.rs        关窗即退出：有会话在跑时弹原生确认框
+  src/watchdog.rs    渲染器看门狗：页面主线程卡死时重建主窗口
+  src/i18n.rs        壳自己的文案（en / zh-CN）
   src/http.rs        只读 loopback 的极简 HTTP 客户端
   src/commands.rs    仅 splash 可调用的桌面动作
   src/prefs.rs       <data_root>/desktop.toml（v2 起只有 port）
@@ -46,9 +48,23 @@ app/
 4. 子进程意外退出 → 1/2/4/8/16 秒退避重启，最多 5 次；端口冲突和无权限不重试。
 5. 关闭主窗口就是退出：先问服务端 `GET /api/desktop/running` 有没有会话在跑，有则弹
    原生确认框（取消则窗口原样保留）；确认后 SIGTERM 整个进程组，8 秒后 SIGKILL。
+6. 主窗口加载后，注入脚本每秒 `POST /api/desktop/alive?client=main`。看门狗只在主窗口
+   可见、未最小化且获得焦点时判定；超过 8 秒没心跳就销毁并重建主窗口（新窗口 = 新的
+   WebContent 进程），连续重建 3 次后改为 120 秒冷却。
 
 `desktop.toml` 里的 `port` 决定 webview 的 origin（`http://127.0.0.1:6173`），改端口会重置
 登录态与前端本地存储。
+
+壳的两个回环端点都不需要鉴权（登录页在建立 cookie 之前就要能心跳）：
+
+| 端点 | 用途 |
+| --- | --- |
+| `POST/GET /api/desktop/alive?client=main&lang=zh-CN` | 渲染器心跳；GET 返回 `{"ageMs":…}` 供看门狗判定 |
+| `GET /api/desktop/running` | 退出前的运行中会话列表 + 页面语言，供关窗确认框使用 |
+
+壳的文案跟随系统 locale（`sys-locale`）：`en` 与 `zh-CN` 两种，与 Web UI 的 `locales/`
+一致（UI 没有繁体，壳也不做）。splash 出现在主窗口之前，只能按系统语言；关窗确认框
+改用页面上报的 `actforce-lang`，这样用户在界面里改过语言后，确认框跟界面一致。
 
 首次启动的 admin 初始密码由服务端写入 `<app data>/data/admin_password.txt`；splash 上的
 「登录凭据」按钮会把它显示出来。
@@ -131,10 +147,13 @@ Windows 用户没装 Git for Windows 时，agent 的 bash 工具会直接 `Shell
 ## 与 pi-star 桌面壳的差异
 
 借鉴自 [pi-star](https://github.com/zeaphoo/pi-star) 的 `app/`：单实例、splash 状态注入、
-端口冲突分类、崩溃退避重启、进程组清理、关窗退出（含运行中会话确认）都保持一致。暂未移植：
+端口冲突分类、崩溃退避重启、进程组清理、关窗退出（含运行中会话确认）、渲染器看门狗、
+壳文案多语言都保持一致。差异只有两处：
 
-- 渲染器看门狗（`window.rs` 的心跳 + `/api/desktop/alive`）：actforce 服务端还没有心跳端点；
-- 壳文案的多语言（pi-star 从系统 locale 选 en / zh-CN / zh-TW；这里只有中文）。
+- 语言只有 en / zh-CN（Web UI 的 `locales/` 只有这两种，壳跟着走，避免“壳繁体、界面简体”）；
+  pi-star 多一个 zh-TW。
+- 看门狗只在加载本地 `actforce` 时启用：`ACTFORCE_DESKTOP_URL`（debug 的 Vite 热更新）
+  没有心跳端点，启用会误判。
 
 ## 签名与公证
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -92,15 +92,15 @@
     <main>
       <img class="mark" src="actforce-logo.svg" alt="" aria-hidden="true" />
       <h1>元力场 ActForce</h1>
-      <p id="status">正在启动…</p>
+      <p id="status">Starting…</p>
       <p id="hint"></p>
       <pre id="detail"></pre>
       <p id="logPath"></p>
       <div id="actions">
-        <button id="retry" class="primary" type="button" hidden>重试</button>
-        <button id="credentials" type="button" hidden>登录凭据</button>
-        <button id="openLog" type="button" hidden>打开日志</button>
-        <button id="quit" type="button">退出</button>
+        <button id="retry" class="primary" type="button" hidden>Retry</button>
+        <button id="credentials" type="button" hidden>Login credentials</button>
+        <button id="openLog" type="button" hidden>Open log</button>
+        <button id="quit" type="button">Quit</button>
       </div>
     </main>
 
@@ -111,6 +111,18 @@
         function action(name) {
           if (!invoke) return
           invoke('desktop_action', { action: name }).catch(function () {})
+        }
+
+        // Rust 侧按语言推按钮文案；页面只负责套用，未知语言保持英文默认值。
+        var logPrefix = 'Log: '
+
+        window.actforceSetStrings = function (strings) {
+          if (!strings) return
+          if (strings.retry) document.getElementById('retry').textContent = strings.retry
+          if (strings.credentials) document.getElementById('credentials').textContent = strings.credentials
+          if (strings.openLog) document.getElementById('openLog').textContent = strings.openLog
+          if (strings.quit) document.getElementById('quit').textContent = strings.quit
+          if (strings.logPrefix) logPrefix = strings.logPrefix
         }
 
         function setDetail(text) {
@@ -142,7 +154,7 @@
 
           var logEl = document.getElementById('logPath')
           if (logPath) {
-            logEl.textContent = '日志：' + logPath
+            logEl.textContent = logPrefix + logPath
             logEl.classList.add('show')
           } else {
             logEl.textContent = ''

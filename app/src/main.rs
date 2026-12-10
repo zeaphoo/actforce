@@ -9,9 +9,11 @@ mod commands;
 mod config;
 mod desktop;
 mod http;
+mod i18n;
 mod prefs;
 mod quit;
 mod supervisor;
+mod watchdog;
 mod window;
 
 use std::path::Path;
@@ -21,6 +23,7 @@ use tauri::Manager;
 use tauri_plugin_autostart::ManagerExt;
 
 use config::AppConfig;
+use i18n::Lang;
 use prefs::{LoadState, Prefs};
 use supervisor::Supervisor;
 
@@ -55,18 +58,23 @@ fn main() {
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            let lang = Lang::detect();
 
             let data_root = match handle.path().app_data_dir() {
                 Ok(path) => path,
                 Err(error) => {
-                    window::show_fatal(&handle, &format!("无法解析应用数据目录：{error}"));
+                    window::show_fatal(&handle, lang, &lang.data_dir_failed(&error.to_string()));
                     return Ok(());
                 }
             };
             if let Err(error) = std::fs::create_dir_all(&data_root) {
                 window::show_fatal(
                     &handle,
-                    &format!("创建数据目录 {} 失败：{error}", data_root.display()),
+                    lang,
+                    &lang.create_data_dir_failed(
+                        &data_root.display().to_string(),
+                        &error.to_string(),
+                    ),
                 );
                 return Ok(());
             }
@@ -78,10 +86,10 @@ fn main() {
                 }
             }
 
-            let config = match AppConfig::resolve(&handle, &loaded.prefs) {
+            let config = match AppConfig::resolve(&handle, &loaded.prefs, lang) {
                 Ok(config) => config,
                 Err(error) => {
-                    window::show_fatal(&handle, &error);
+                    window::show_fatal(&handle, lang, &error);
                     return Ok(());
                 }
             };
@@ -89,10 +97,21 @@ fn main() {
             retire_legacy_autostart(&handle, &config.data_root);
 
             let resource_dir = handle.path().resource_dir().ok();
-            let bin = config::locate_actforce(resource_dir.as_deref(), cfg!(debug_assertions));
+            let bin =
+                config::locate_actforce(resource_dir.as_deref(), cfg!(debug_assertions), lang);
 
-            let supervisor = Supervisor::new(config, bin);
+            // 看门狗只在真正加载本地 actforce 时启用；dev URL 由 Vite 提供，
+            // 没有心跳端点，启用会误判。
+            let watchdog_target = config
+                .dev_url
+                .is_none()
+                .then(|| (config.port, config.data_root.clone()));
+
+            let supervisor = Supervisor::new(config, bin, lang);
             app.manage(Arc::clone(&supervisor));
+            if let Some((port, data_root)) = watchdog_target {
+                watchdog::start(handle.clone(), Arc::clone(&supervisor), port, data_root);
+            }
             supervisor.start(&handle);
             Ok(())
         })

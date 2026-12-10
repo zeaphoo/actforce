@@ -15,6 +15,7 @@ mod chat;
 mod cli;
 mod config;
 mod database;
+mod desktop;
 mod disks;
 mod file_ops;
 mod file_processing;

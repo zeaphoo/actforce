@@ -7,6 +7,21 @@ English first, then 中文（见每节末尾）。
 
 ## [Unreleased]
 
+### Added
+
+- The desktop shell speaks English and Simplified Chinese (following the system language;
+  中文界面见下). The splash page and all failure diagnostics are translated, and the
+  "still running, quit anyway?" dialog follows the language you picked inside the app.
+- A renderer watchdog: the page beats once a second, and if the webview stops answering
+  (a stuck script, not a server problem) the shell rebuilds the main window by itself
+  instead of leaving a frozen window behind. It only acts on a visible, focused window,
+  gives up to 3 rebuilds, then cools down for two minutes.
+
+### Fixed
+
+- A single failed health check no longer stops a running server: the 60-second startup
+  deadline now only applies while ActForce is still starting up.
+
 ### Changed
 
 - **Closing the main window now quits ActForce.** The tray icon, its menu and the
@@ -15,6 +30,18 @@ English first, then 中文（见每节末尾）。
   window asks first with a native dialog; Cancel leaves everything as it was.
 - `desktop.toml` is schema 2 and only keeps `port`; the old `autostart` / `close_to_tray` keys
   are ignored and disappear on the next write.
+
+### 新增
+
+- 桌面壳支持英文和简体中文（跟随系统语言），splash 页和全部失败提示都会翻译；
+  「还有会话在跑，仍要退出？」的确认框跟随你在界面里选的语言。
+- 渲染器看门狗：页面每秒心跳一次，WebView 卡住（脚本死循环，而非服务端问题）时由壳
+  自动重建主窗口，而不是留一个假死的窗口。只在主窗口可见且获得焦点时判定，最多连续
+  重建 3 次，之后冷却两分钟。
+
+### 修复
+
+- 服务已经跑起来之后，一次健康检查失败不再把进程杀掉：60 秒启动期限只在启动阶段生效。
 
 ### 变更
 

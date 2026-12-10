@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 use crate::config::{self, AppConfig, Health};
+use crate::i18n::Lang;
 use crate::window;
 
 const MAIN: &str = "main";
@@ -71,47 +72,6 @@ pub enum FailureKind {
     LoadTimeout,
 }
 
-impl FailureKind {
-    pub fn copy(self) -> (&'static str, &'static str) {
-        match self {
-            Self::MissingBinary => (
-                "安装可能不完整",
-                "找不到随包分发的 actforce。常见原因：安装包不完整、解压时漏了文件、被杀毒软件隔离。请重新安装，或检查下方已尝试的路径。",
-            ),
-            Self::NotExecutable => (
-                "actforce 无法运行",
-                "内置的 actforce 缺少执行权限，通常是解压方式导致。请重新安装。",
-            ),
-            Self::SpawnFailed => ("服务启动失败", "系统拒绝启动 actforce，详情见下方。"),
-            Self::PortConflict => (
-                "端口被占用",
-                "监听端口已被其他进程占用。请关闭占用该端口的程序后重试；若占用者是另一个 ActForce，请先退出它，或在 desktop.toml 中修改 port。",
-            ),
-            Self::PortForbidden => (
-                "没有权限使用该端口",
-                "1024 以下的端口需要特权。请在 desktop.toml 中改用 1024 以上的端口。",
-            ),
-            Self::ForeignServer => (
-                "端口已被其他程序占用",
-                "健康检查没有确认到 ActForce。桌面壳不会加载陌生页面；请释放该端口或修改 desktop.toml 中的 port。",
-            ),
-            Self::UiMissing => (
-                "前端资源缺失",
-                "ActForce 已启动，但随包的前端产物为空。请重新构建安装包：先在 web/ 执行 `pnpm build`，再执行 `scripts/package-desktop.sh`。",
-            ),
-            Self::Crash => ("ActForce 已停止", "actforce 进程异常退出，日志末尾见下方。"),
-            Self::Timeout => (
-                "服务没有按时就绪",
-                "等待 60 秒仍未通过健康检查，日志末尾见下方。",
-            ),
-            Self::LoadTimeout => (
-                "页面加载超时",
-                "ActForce 已就绪，但主窗口在启动期限内没有加载完成。请重试，或查看日志。",
-            ),
-        }
-    }
-}
-
 /// 传给 splash 的状态快照。
 #[derive(Clone)]
 pub struct StatusView {
@@ -141,21 +101,23 @@ struct Inner {
 pub struct Supervisor {
     config: AppConfig,
     bin: Result<PathBuf, String>,
+    lang: Lang,
     quitting: AtomicBool,
     main_ready: AtomicBool,
     inner: Mutex<Inner>,
 }
 
 impl Supervisor {
-    pub fn new(config: AppConfig, bin: Result<PathBuf, String>) -> Arc<Self> {
+    pub fn new(config: AppConfig, bin: Result<PathBuf, String>, lang: Lang) -> Arc<Self> {
         Arc::new(Self {
             config,
             bin,
+            lang,
             quitting: AtomicBool::new(false),
             main_ready: AtomicBool::new(false),
             inner: Mutex::new(Inner {
                 state: State::Starting,
-                status: "正在启动 ActForce…".to_string(),
+                status: lang.starting().to_string(),
                 detail: None,
                 failure: None,
                 child: None,
@@ -172,6 +134,11 @@ impl Supervisor {
 
     pub fn log_path(&self) -> PathBuf {
         self.config.log_path()
+    }
+
+    /// 壳的语言：系统 locale 决定，关窗确认框改用页面上报的语言。
+    pub fn lang(&self) -> Lang {
+        self.lang
     }
 
     /// 服务监听端口，供退出前查询运行中的会话。
@@ -239,7 +206,9 @@ impl Supervisor {
 
     pub fn status_view(&self) -> StatusView {
         let inner = self.lock();
-        let hint = inner.failure.map(|kind| kind.copy().1.to_string());
+        let hint = inner
+            .failure
+            .map(|kind| self.lang.failure_hint(kind).to_string());
         StatusView {
             status: inner.status.clone(),
             hint,
@@ -252,28 +221,23 @@ impl Supervisor {
     }
 
     pub fn apply_status_to(&self, window: &tauri::WebviewWindow) {
-        window::inject_status(window, &self.status_view());
+        window::inject_status(window, &self.status_view(), self.lang);
     }
 
     /// 首次启动时服务端写在数据目录里的 admin 初始密码。
     pub fn read_credentials(&self) -> Result<String, String> {
+        let lang = self.lang;
         let path = self.config.server_data_root.join("admin_password.txt");
         let password = std::fs::read_to_string(&path)
-            .map_err(|_| {
-                format!(
-                    "没有找到初始密码文件（{}）。\n\n只有在首次创建 admin 账号时才会生成它；\
-                     如果你已经改过密码，请用修改后的密码登录。",
-                    path.display()
-                )
-            })?
+            .map_err(|_| lang.credentials_missing(&path.display().to_string()))?
             .trim()
             .to_string();
         if password.is_empty() {
-            return Err(format!("初始密码文件为空：{}", path.display()));
+            return Err(lang.credentials_empty(&path.display().to_string()));
         }
-        Ok(format!(
-            "登录名：admin\n初始密码：{password}\n\n数据目录：{}\n\n首次登录后请在「设置 → 账号」里修改密码。",
-            self.config.server_data_root.display()
+        Ok(lang.credentials_body(
+            &password,
+            &self.config.server_data_root.display().to_string(),
         ))
     }
 
@@ -304,7 +268,7 @@ impl Supervisor {
         self.quitting.store(false, Ordering::SeqCst);
 
         if let Some(url) = self.config.dev_url.clone() {
-            self.set_running("运行中 · 开发服务器", Some(url));
+            self.set_running(self.lang.running_dev(), Some(url));
             self.update_ui(app);
             self.open_console_now(app);
             return;
@@ -318,9 +282,9 @@ impl Supervisor {
 
         // 端口上已经有一个 ActForce 时直接接管，避免同一份数据被两个进程打开。
         // 只有本壳启动的子进程才会在退出时被清理。
-        match config::check_health(&addr) {
+        match config::check_health(&addr, self.lang) {
             Health::Ready => {
-                self.set_running(&format!("运行中 · {addr}"), Some(addr));
+                self.set_running(&self.lang.running_at(&addr), Some(addr));
                 {
                     let mut inner = self.lock();
                     inner.owned = false;
@@ -353,7 +317,7 @@ impl Supervisor {
             let mut inner = self.lock();
             inner.generation += 1;
             inner.state = State::Starting;
-            inner.status = "正在启动 ActForce…".to_string();
+            inner.status = self.lang.starting().to_string();
             inner.detail = None;
             inner.failure = None;
             inner.child = Some(child);
@@ -400,6 +364,7 @@ impl Supervisor {
             .map_err(|error| (FailureKind::MissingBinary, error.clone()))?;
         let log_path = self.config.log_path();
         rotate_log(&log_path);
+        let lang = self.lang;
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -407,13 +372,13 @@ impl Supervisor {
             .map_err(|error| {
                 (
                     FailureKind::SpawnFailed,
-                    format!("打开日志 {} 失败：{error}", log_path.display()),
+                    lang.open_log_failed(&log_path.display().to_string(), &error.to_string()),
                 )
             })?;
         let log_err = log.try_clone().map_err(|error| {
             (
                 FailureKind::SpawnFailed,
-                format!("复制日志句柄失败：{error}"),
+                lang.dup_log_failed(&error.to_string()),
             )
         })?;
 
@@ -457,7 +422,8 @@ impl Supervisor {
         let child = command.spawn().map_err(|error| {
             (
                 classify_spawn_error(error.kind()),
-                format!("启动 {} 失败：{error}", bin.display()),
+                self.lang
+                    .spawn_failed(&bin.display().to_string(), &error.to_string()),
             )
         })?;
         CHILD_PID.store(child.id() as i32, Ordering::SeqCst);
@@ -493,7 +459,7 @@ impl Supervisor {
                 return;
             }
 
-            match config::check_health(&addr) {
+            match config::check_health(&addr, supervisor.lang) {
                 Health::Ready => {
                     if state != State::Running {
                         supervisor.on_running(&app, generation, addr.clone());
@@ -504,8 +470,10 @@ impl Supervisor {
                     return;
                 }
                 Health::Unreachable => {
-                    if elapsed > STARTUP_DEADLINE {
-                        let detail = timeout_detail(&supervisor, "等待健康检查超时");
+                    // 只在“还没就绪”阶段算超时：服务跑起来以后，偶发的一次
+                    // 健康检查失败（例如正在跑长迁移）不该把进程杀掉。
+                    if state != State::Running && elapsed > STARTUP_DEADLINE {
+                        let detail = timeout_detail(&supervisor, supervisor.lang.waiting_health());
                         supervisor.fail(&app, FailureKind::Timeout, detail);
                         return;
                     }
@@ -516,13 +484,11 @@ impl Supervisor {
 
     fn on_running(self: &Arc<Self>, app: &AppHandle, generation: u64, addr: String) {
         if self.config.web_dir.is_none() {
+            let lang = self.lang;
             self.fail(
                 app,
                 FailureKind::UiMissing,
-                format!(
-                    "ActForce 已在 {addr} 监听，但没有找到随包的前端产物（资源目录下的 web/）。\n日志：{}",
-                    self.config.log_path().display()
-                ),
+                lang.ui_empty(&addr, &self.config.log_path().display().to_string()),
             );
             return;
         }
@@ -533,7 +499,7 @@ impl Supervisor {
                     return;
                 }
                 inner.state = State::Running;
-                inner.status = format!("运行中 · {addr}");
+                inner.status = supervisor.lang.running_at(&addr);
                 inner.detail = None;
                 inner.failure = None;
                 inner.addr = Some(addr);
@@ -556,7 +522,7 @@ impl Supervisor {
         if std::fs::write(&flag, b"1").is_err() {
             return;
         }
-        window::show_notice(app, "首次登录凭据", &text);
+        window::show_notice(app, self.lang, self.lang.credentials_notice_title(), &text);
     }
 
     fn on_child_exit(self: &Arc<Self>, app: &AppHandle, generation: u64) {
@@ -578,8 +544,8 @@ impl Supervisor {
             inner.owned = false;
             CHILD_PID.store(0, Ordering::SeqCst);
             let exit_detail = match status {
-                Some(status) => format!("actforce 已退出：{status}"),
-                None => "actforce 已退出".to_string(),
+                Some(status) => self.lang.exited_with(&status.to_string()),
+                None => self.lang.exited().to_string(),
             };
 
             if inner.failure.is_some() {
@@ -595,14 +561,16 @@ impl Supervisor {
                 inner.restarts += 1;
                 let delay = 1u64 << (inner.restarts - 1).min(5);
                 inner.state = State::Starting;
-                inner.status = format!("异常退出，{delay} 秒后重启");
+                inner.status = self.lang.restarting_in(delay);
                 inner.detail = Some(exit_detail);
                 (Some((Duration::from_secs(delay), inner.generation)), None)
             } else {
                 let detail = with_log_tail(
                     &self.config.log_path(),
+                    self.lang,
                     format!(
-                        "{exit_detail}\n\n日志：{}",
+                        "{exit_detail}\n\n{}{}",
+                        self.lang.log_label(),
                         self.config.log_path().display()
                     ),
                 );
@@ -639,9 +607,9 @@ impl Supervisor {
         let generation = {
             let mut inner = self.lock();
             inner.state = State::Failed;
-            inner.status = kind.copy().0.to_string();
+            inner.status = self.lang.failure_title(kind).to_string();
             inner.failure = Some(kind);
-            inner.detail = Some(with_log_tail(&self.config.log_path(), detail));
+            inner.detail = Some(with_log_tail(&self.config.log_path(), self.lang, detail));
             inner.addr = None;
             inner.generation
         };
@@ -759,12 +727,14 @@ fn classify_exit(log_path: &Path) -> FailureKind {
 }
 
 fn timeout_detail(supervisor: &Supervisor, prefix: &str) -> String {
+    let lang = supervisor.lang;
     with_log_tail(
         &supervisor.config.log_path(),
-        format!(
-            "{prefix}（{} 秒）。\n日志：{}",
+        lang,
+        lang.timeout_detail(
+            prefix,
             STARTUP_DEADLINE.as_secs(),
-            supervisor.config.log_path().display()
+            &supervisor.config.log_path().display().to_string(),
         ),
     )
 }
@@ -785,12 +755,12 @@ fn rotate_log(path: &Path) {
     let _ = std::fs::rename(path, rotated);
 }
 
-fn with_log_tail(path: &Path, text: String) -> String {
+fn with_log_tail(path: &Path, lang: Lang, text: String) -> String {
     let tail = log_tail(path, 20);
     if tail.is_empty() {
         text
     } else {
-        format!("{text}\n\n—— 日志末尾 ——\n{tail}")
+        format!("{text}\n\n{}\n{tail}", lang.log_end())
     }
 }
 

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};
 
+use crate::i18n::Lang;
 use crate::supervisor::Supervisor;
 
 #[tauri::command]
@@ -32,11 +33,11 @@ pub fn desktop_action(app: AppHandle, action: String) -> Result<(), String> {
         }
         "open-log" => {
             let Some(supervisor) = app.try_state::<Arc<Supervisor>>() else {
-                return Err("监督器尚未初始化".to_string());
+                return Err(Lang::detect().supervisor_missing().to_string());
             };
-            open_path(&supervisor.log_path())
+            open_path(&supervisor.log_path(), supervisor.lang())
         }
-        other => Err(format!("未知桌面动作：{other}")),
+        other => Err(Lang::detect().unknown_action(other)),
     }
 }
 
@@ -44,14 +45,14 @@ pub fn desktop_action(app: AppHandle, action: String) -> Result<(), String> {
 #[tauri::command]
 pub fn read_credentials(app: AppHandle) -> Result<String, String> {
     let Some(supervisor) = app.try_state::<Arc<Supervisor>>() else {
-        return Err("监督器尚未初始化".to_string());
+        return Err(Lang::detect().supervisor_missing().to_string());
     };
     supervisor.read_credentials()
 }
 
-fn open_path(path: &Path) -> Result<(), String> {
+fn open_path(path: &Path, lang: Lang) -> Result<(), String> {
     if !path.exists() {
-        std::fs::write(path, b"").map_err(|error| format!("创建日志失败：{error}"))?;
+        std::fs::write(path, b"").map_err(|error| lang.create_log_failed(&error.to_string()))?;
     }
 
     #[cfg(target_os = "macos")]
@@ -74,5 +75,5 @@ fn open_path(path: &Path) -> Result<(), String> {
     };
 
     crate::window::spawn_and_reap(command)
-        .map_err(|error| format!("打开 {} 失败：{error}", path.display()))
+        .map_err(|error| lang.open_path_failed(&path.display().to_string(), &error.to_string()))
 }

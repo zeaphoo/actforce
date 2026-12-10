@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
+use crate::i18n::Lang;
 use crate::prefs::Prefs;
 
 /// 桌面壳默认端口，与 `desktop/configs/actforce.json` 中的 `defaultUrl` 保持一致。
@@ -38,19 +39,20 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
-    pub fn resolve(app: &AppHandle, prefs: &Prefs) -> Result<Self, String> {
+    pub fn resolve(app: &AppHandle, prefs: &Prefs, lang: Lang) -> Result<Self, String> {
         let data_root = app
             .path()
             .app_data_dir()
-            .map_err(|error| format!("无法解析应用数据目录：{error}"))?;
-        std::fs::create_dir_all(&data_root)
-            .map_err(|error| format!("创建数据目录 {} 失败：{error}", data_root.display()))?;
+            .map_err(|error| lang.data_dir_failed(&error.to_string()))?;
+        std::fs::create_dir_all(&data_root).map_err(|error| {
+            lang.create_data_dir_failed(&data_root.display().to_string(), &error.to_string())
+        })?;
 
         let server_data_root = data_root.join("data");
         std::fs::create_dir_all(&server_data_root).map_err(|error| {
-            format!(
-                "创建服务数据目录 {} 失败：{error}",
-                server_data_root.display()
+            lang.create_server_data_dir_failed(
+                &server_data_root.display().to_string(),
+                &error.to_string(),
             )
         })?;
 
@@ -139,12 +141,16 @@ pub fn resolve_bin_dir(resource_dir: Option<&Path>, dev: bool) -> Option<PathBuf
 ///
 /// 发布构建只查应用同目录、`<resources>/bin` 和资源目录，绝不查 `PATH`；调试
 /// 构建额外查仓库 `target/{debug,release}` 与 `PATH`，方便 `cargo tauri dev`。
-pub fn locate_actforce(resource_dir: Option<&Path>, dev: bool) -> Result<PathBuf, String> {
+pub fn locate_actforce(
+    resource_dir: Option<&Path>,
+    dev: bool,
+    lang: Lang,
+) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().ok();
     let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|value| std::env::split_paths(&value).collect())
         .unwrap_or_default();
-    locate_in(&exe, resource_dir, dev, &path_dirs)
+    locate_in(&exe, resource_dir, dev, &path_dirs, lang)
 }
 
 fn locate_in(
@@ -152,6 +158,7 @@ fn locate_in(
     resource_dir: Option<&Path>,
     dev: bool,
     path_dirs: &[PathBuf],
+    lang: Lang,
 ) -> Result<PathBuf, String> {
     let names = executable_names();
     let mut tried: Vec<String> = Vec::new();
@@ -191,13 +198,10 @@ fn locate_in(
                 return Ok(found);
             }
         }
-        tried.push("PATH 各目录下的 actforce".to_string());
+        tried.push(lang.path_entry().to_string());
     }
 
-    Err(format!(
-        "未找到 actforce 可执行文件。已尝试：\n  - {}",
-        tried.join("\n  - ")
-    ))
+    Err(lang.binary_not_found(&tried.join("\n  - ")))
 }
 
 fn find_in(
@@ -240,10 +244,10 @@ pub enum Health {
 }
 
 /// 对回环地址做一次原始 HTTP 健康检查。
-pub fn check_health(addr: &str) -> Health {
+pub fn check_health(addr: &str, lang: Lang) -> Health {
     let Ok(addr) = addr.parse::<SocketAddr>() else {
         return Health::Foreign {
-            detail: format!("监听地址非法：{addr}"),
+            detail: lang.invalid_listen_addr(addr),
         };
     };
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, HEALTH_TIMEOUT) else {
@@ -270,15 +274,12 @@ pub fn check_health(addr: &str) -> Health {
     };
     if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
         return Health::Foreign {
-            detail: format!(
-                "健康接口返回非 200：{}",
-                head.lines().next().unwrap_or("unknown")
-            ),
+            detail: lang.health_not_200(head.lines().next().unwrap_or("unknown")),
         };
     }
     if !is_actforce_body(body) {
         return Health::Foreign {
-            detail: "端口由其他程序占用（健康响应不是 ActForce）".to_string(),
+            detail: lang.health_foreign().to_string(),
         };
     }
     Health::Ready
@@ -319,7 +320,7 @@ mod tests {
         let exe = exe_dir.join("ActForceApp");
         touch(&exe);
         touch(&exe_dir.join("actforce"));
-        let found = locate_in(&Some(exe), None, false, &[]).expect("found");
+        let found = locate_in(&Some(exe), None, false, &[], Lang::En).expect("found");
         assert_eq!(
             found,
             std::fs::canonicalize(exe_dir.join("actforce")).unwrap()
@@ -334,7 +335,7 @@ mod tests {
         touch(&exe);
         let resource = root.join("usr/lib/ActForce");
         touch(&resource.join("bin/actforce"));
-        let found = locate_in(&Some(exe), Some(&resource), false, &[]).expect("found");
+        let found = locate_in(&Some(exe), Some(&resource), false, &[], Lang::En).expect("found");
         assert_eq!(
             found,
             std::fs::canonicalize(resource.join("bin/actforce")).unwrap()
@@ -349,8 +350,9 @@ mod tests {
         touch(&exe);
         let path_dir = root.join("path");
         touch(&path_dir.join("actforce"));
-        let error = locate_in(&Some(exe), None, false, &[path_dir]).expect_err("must fail");
-        assert!(error.contains("未找到 actforce"), "{error}");
+        let error =
+            locate_in(&Some(exe), None, false, &[path_dir], Lang::En).expect_err("must fail");
+        assert!(error.contains("actforce executable not found"), "{error}");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -361,7 +363,7 @@ mod tests {
         touch(&exe);
         let repo_bin = root.join("target/debug/actforce");
         touch(&repo_bin);
-        let found = locate_in(&Some(exe), None, true, &[]).expect("found");
+        let found = locate_in(&Some(exe), None, true, &[], Lang::En).expect("found");
         assert_eq!(found, std::fs::canonicalize(repo_bin).unwrap());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -385,7 +387,7 @@ mod tests {
         let (addr, handle) = serve_once(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"name\":\"actforce\",\"version\":\"0.1.0\"}",
         );
-        assert_eq!(check_health(&addr), Health::Ready);
+        assert_eq!(check_health(&addr, Lang::En), Health::Ready);
         let request = handle.join().expect("join");
         assert!(request.contains("GET /health HTTP/1.1"), "{request}");
     }
@@ -395,7 +397,10 @@ mod tests {
         let (addr, handle) = serve_once(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html>other app</html>",
         );
-        assert!(matches!(check_health(&addr), Health::Foreign { .. }));
+        assert!(matches!(
+            check_health(&addr, Lang::En),
+            Health::Foreign { .. }
+        ));
         let _ = handle.join();
     }
 
@@ -410,7 +415,10 @@ mod tests {
             let _ = stream.read(&mut request);
             // Close without a response (connection reset / empty body).
         });
-        assert_eq!(check_health(&addr.to_string()), Health::Unreachable);
+        assert_eq!(
+            check_health(&addr.to_string(), Lang::En),
+            Health::Unreachable
+        );
         let _ = handle.join();
     }
 

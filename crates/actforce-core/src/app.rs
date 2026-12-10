@@ -276,6 +276,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
         db_pool: db_pool.clone(),
         loop_manager: loop_manager.clone(),
         quickpi: quickpi_manager.clone(),
+        desktop_beats: crate::desktop::new_beats(),
     };
 
     // Team channels run in-process against the same SQLite pool. Membership /
@@ -361,10 +362,16 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             // The frontend posts to /api/chat/ (trailing slash); register a
             // root-only router at /api/chat/ too (agentlite 307-redirects it).
             .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
-            // 桌面壳退出前的“还有会话在跑吗”查询（见 chat::desktop_running）。
+            // 桌面壳：渲染器心跳 + 退出前的“还有会话在跑吗”（见 desktop.rs）。
+            .route(
+                "/api/desktop/alive",
+                get(crate::desktop::status)
+                    .post(crate::desktop::beat)
+                    .with_state(chat_state.clone()),
+            )
             .route(
                 "/api/desktop/running",
-                get(chat::desktop_running).with_state(chat_state.clone()),
+                get(crate::desktop::running).with_state(chat_state.clone()),
             )
             .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
             // `nest` puts the collection at `/api/channels`; accept the
@@ -399,10 +406,16 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             // The frontend posts to /api/chat/ (trailing slash); register a
             // root-only router at /api/chat/ too (agentlite 307-redirects it).
             .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
-            // 桌面壳退出前的“还有会话在跑吗”查询（见 chat::desktop_running）。
+            // 桌面壳：渲染器心跳 + 退出前的“还有会话在跑吗”（见 desktop.rs）。
+            .route(
+                "/api/desktop/alive",
+                get(crate::desktop::status)
+                    .post(crate::desktop::beat)
+                    .with_state(chat_state.clone()),
+            )
             .route(
                 "/api/desktop/running",
-                get(chat::desktop_running).with_state(chat_state.clone()),
+                get(crate::desktop::running).with_state(chat_state.clone()),
             )
             .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
             // `nest` puts the collection at `/api/channels`; accept the
@@ -591,8 +604,10 @@ async fn entitlement_guard(
         || path == "/health"
         || path == "/api/entitlements"
         || path == "/api/config/app"
-        // The desktop shell asks this right before quitting; it has no cookie
-        // while the login page is still up, and the body only lists session ids.
+        // Desktop shell endpoints: the page has to beat before a cookie exists,
+        // and neither response carries user data (a beat is empty, the quit
+        // query lists session ids only).
+        || path == "/api/desktop/alive"
         || path == "/api/desktop/running"
         || matches!(
             path.as_str(),
