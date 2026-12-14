@@ -428,8 +428,8 @@ v1 内置：
 | kind | segment | 分组 | 能力 | 传输 | 说明 |
 |---|---|---|---|---|---|
 | `ai` | `ai` | Direct | 附件/步骤/排队/产物 | `ai-ws` | 现有 actforce WS 全套能力 |
-| `channel` | `ch` | Channels | 提及/在线/线程/输入中 | `channel-ws` | 后端待接入（见 §12） |
-| `thread` | `t`（嵌套在 channel 下） | Threads | 同 channel + 根消息 | `channel-ws` | 不是一级列表，URL 嵌套 |
+| `channel` | `ch` | Channels | 提及/在线/线程/输入中 | `channel-ws` | 已就绪：`/api/channels/*`；侧边栏与 `ai` 共用 `/chat` 入口，频道在 `/chat/ch/:id` |
+| `thread` | `t`（嵌套在 channel 下） | Threads | 同 channel + 根消息 | `channel-ws` | 已就绪：`/api/threads/{tid}`、`subscribe.thread_ids` |
 
 未来扩展（示例，不实现）：`room`（多人 + 多 Agent）、`run`（任务执行会话）、`broadcast`（只读公告）。新增只需注册 descriptor + transport，不改列表/消息/壳。
 
@@ -439,7 +439,9 @@ v1 内置：
 features/chat/
   transport/types.ts        ChatEvent 定义（跨传输统一）
   transport/aiWs.ts         现有 /api/chat/ws：snapshot/token/step_status/queued/done/...
-  transport/channelWs.ts    未来 /api/channels/ws：message/presence/typing/read
+  transport/channelWs.ts    /api/channels/ws：thread.*/message.* → store；WS 只是提示
+  sync/channelSync.ts       /api/channels/sync?since=：增量游标（真值来源），
+                            `sync.required` / `410 sync_expired` 时重新引导
   store/conversations.ts    列表、分组、未读、置顶
   store/messages.ts         按会话归一化消息
   store/runtime.ts          流式、步骤、排队、连接、输入中
@@ -669,7 +671,7 @@ type Extensions = {
 | **P1 壳与路由**（1–2 周） | `AppLayout/TopBar/NavTabs`；路由（chat/files/settings/admin）；登录页；`PageHeader/Toolbar`；旧聊天先挂在 `/chat/ai/:id` | 深链/刷新/后退可用；super 构建通过；功能无回归；窄屏 Tab 可用 |
 | **P2 聊天模型**（2–3 周） | `Conversation/Message/Part` + `ChatKind` 注册表；会话侧栏（Direct/Channels/Threads）；Composer/消息/步骤/附件重构；右侧产物面板；草稿；断线恢复 | AI 全能力等价；`Thread.jsx` 拆到 <400 行；reducer 单测；消息不落 localStorage |
 | **P3 文件与设置**（1–2 周） | 文件页面路由化 + 预览面板 + 统一 `PreviewRegistry`；上传中心；设置/管理路由化；Confirm/Toast 服务替换 `window.*` | `/files/*` 可分享；预览与聊天共用；`window.confirm/alert` 清零；暗色下 Office/PDF 可读 |
-| **P4 频道/线程**（2–3 周，后端就绪后） | `channelWs` 传输；频道列表/头部/成员/在线/输入中/@/线程面板；未读与通知 | mock → 真实接口切换；多会话并行；线程 URL 可分享；移动端整页 |
+| **P4 频道/线程**（2–3 周，后端已就绪） | `channelSync` + `channelWs` 两段式；按 `capabilities.presentation` 渲染（时间线 / 帖子列表 / 画廊）；频道列表/头部/线程面板；未读与通知 | 游标恢复（`since` → `sync.required` → 重新引导）；多会话并行；线程 URL 可分享；移动端整页 |
 | **P5 打磨**（1–2 周） | 键盘/⌘K、a11y、空态/错误态、性能（虚拟列表、懒加载、bundle 预算）、字体/图标统一、super 回归 | 首屏 gzip ≤220KB；聊天路由 ≤400KB；axe 无严重问题；中英 + 明暗 4 组合截图验收 |
 
 > P1 之前不重写聊天；P2 之前不接频道；避免"重构 + 新功能"叠加。

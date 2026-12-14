@@ -69,6 +69,7 @@ dependencies = [
  "sysinfo 0.30.13",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-tungstenite",
  "tower",
  "tower-http",
  "tracing",

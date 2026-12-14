@@ -14,6 +14,10 @@ pub enum ChannelsError {
         code: &'static str,
         message: String,
     },
+    Conflict {
+        code: &'static str,
+        message: String,
+    },
     SyncExpired {
         oldest_seq: i64,
     },
@@ -32,6 +36,13 @@ impl ChannelsError {
     pub fn internal(message: impl Into<String>) -> Self {
         Self::Internal(message.into())
     }
+
+    pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
+        Self::Conflict {
+            code,
+            message: message.into(),
+        }
+    }
 }
 
 impl std::fmt::Display for ChannelsError {
@@ -41,6 +52,7 @@ impl std::fmt::Display for ChannelsError {
             Self::Forbidden => write!(f, "forbidden"),
             Self::NotFound(what) => write!(f, "{what} not found"),
             Self::BadRequest { code, message } => write!(f, "{code}: {message}"),
+            Self::Conflict { code, message } => write!(f, "{code}: {message}"),
             Self::SyncExpired { oldest_seq } => {
                 write!(f, "sync expired (oldest_seq={oldest_seq})")
             }
@@ -80,6 +92,7 @@ impl IntoResponse for ChannelsError {
                 None,
             ),
             Self::BadRequest { code, message } => (StatusCode::BAD_REQUEST, code, message, None),
+            Self::Conflict { code, message } => (StatusCode::CONFLICT, code, message, None),
             Self::SyncExpired { oldest_seq } => (
                 StatusCode::GONE,
                 "sync_expired",

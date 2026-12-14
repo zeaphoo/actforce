@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AlertTriangle, Loader2, LogIn } from 'lucide-react'
 import { TopBar } from './shell/TopBar'
 import LoginPage from './pages/LoginPage'
@@ -126,6 +126,14 @@ function RequireAdmin({ children }) {
   return children
 }
 
+function LegacyChannelRedirect() {
+  const { channelId, threadId } = useParams()
+  const target = threadId
+    ? `/chat/ch/${channelId}/t/${threadId}`
+    : `/chat/ch/${channelId}`
+  return <Navigate to={target} replace />
+}
+
 function NotFound() {
   const { t } = useI18n()
   const navigate = useNavigate()
@@ -216,6 +224,25 @@ function AppFrame() {
               </RequireAccess>
             }
           />
+          <Route
+            path="/chat/ch/:channelId"
+            element={
+              <RequireAccess>
+                <ChatPage />
+              </RequireAccess>
+            }
+          />
+          <Route
+            path="/chat/ch/:channelId/t/:channelThreadId"
+            element={
+              <RequireAccess>
+                <ChatPage />
+              </RequireAccess>
+            }
+          />
+          <Route path="/channels" element={<Navigate to="/chat" replace />} />
+          <Route path="/channels/:channelId" element={<LegacyChannelRedirect />} />
+          <Route path="/channels/:channelId/t/:threadId" element={<LegacyChannelRedirect />} />
           <Route
             path="/files"
             element={

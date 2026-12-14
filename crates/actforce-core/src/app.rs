@@ -281,8 +281,15 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
 
     // Team channels run in-process against the same SQLite pool. Membership /
     // visibility is a seam (v1: workspace-wide); see channels/visibility.rs.
-    let channels_state = crate::channels::ChannelsState::new(db_pool.clone());
+    let channels_state = crate::channels::ChannelsState::new(db_pool.clone())
+        .with_channel_visibility(std::sync::Arc::new(
+            crate::channels::support::visibility::SupportVisible,
+        ))
+        .with_thread_visibility(std::sync::Arc::new(
+            crate::channels::support::visibility::SupportThreadVisibility,
+        ));
     crate::channels::spawn_retention(db_pool.clone());
+    crate::channels::spawn_thread_janitor(db_pool.clone(), channels_state.hub.clone());
 
     // Register builtin skills from compiled .skill.json files
     {
@@ -374,6 +381,18 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                 get(crate::desktop::running).with_state(chat_state.clone()),
             )
             .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
+            .nest(
+                "/api/threads",
+                crate::channels::thread_router().with_state(channels_state.clone()),
+            )
+            .nest(
+                "/api/support",
+                crate::channels::support::router().with_state(channels_state.clone()),
+            )
+            .route(
+                "/api/channel-kinds",
+                get(crate::channels::routes::channel_kinds).with_state(channels_state.clone()),
+            )
             // `nest` puts the collection at `/api/channels`; accept the
             // trailing-slash form too so clients can use either.
             .route(
@@ -418,6 +437,18 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                 get(crate::desktop::running).with_state(chat_state.clone()),
             )
             .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
+            .nest(
+                "/api/threads",
+                crate::channels::thread_router().with_state(channels_state.clone()),
+            )
+            .nest(
+                "/api/support",
+                crate::channels::support::router().with_state(channels_state.clone()),
+            )
+            .route(
+                "/api/channel-kinds",
+                get(crate::channels::routes::channel_kinds).with_state(channels_state.clone()),
+            )
             // `nest` puts the collection at `/api/channels`; accept the
             // trailing-slash form too so clients can use either.
             .route(

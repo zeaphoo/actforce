@@ -59,6 +59,57 @@ impl ChannelVisibility for WorkspaceVisible {
     }
 }
 
+/// Thread-level predicate. The default inherits the channel; a private thread
+/// narrows to its owner, members and admins. Support/ticketing swaps in its own
+/// implementation (inbox agents see every ticket, an assignee only their own).
+#[async_trait]
+pub trait ThreadVisibility: Send + Sync {
+    async fn allows(
+        &self,
+        pool: &DbPool,
+        identity_id: &str,
+        is_admin: bool,
+        thread_id: &str,
+    ) -> anyhow::Result<bool>;
+}
+
+pub struct InheritChannel;
+
+#[async_trait]
+impl ThreadVisibility for InheritChannel {
+    async fn allows(
+        &self,
+        pool: &DbPool,
+        identity_id: &str,
+        is_admin: bool,
+        thread_id: &str,
+    ) -> anyhow::Result<bool> {
+        let row: Option<(i64, String)> = sqlx::query_as(
+            "SELECT is_private, owner_identity_id FROM threads WHERE id = ?",
+        )
+        .bind(thread_id)
+        .fetch_optional(pool)
+        .await?;
+
+        // A missing row means the thread was deleted: deliver the tombstone.
+        let Some((is_private, owner_identity_id)) = row else {
+            return Ok(true);
+        };
+        if is_private == 0 || is_admin || owner_identity_id == identity_id {
+            return Ok(true);
+        }
+
+        let member: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM thread_members WHERE thread_id = ? AND identity_id = ?",
+        )
+        .bind(thread_id)
+        .bind(identity_id)
+        .fetch_optional(pool)
+        .await?;
+        Ok(member.is_some())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

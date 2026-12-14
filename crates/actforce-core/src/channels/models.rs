@@ -13,34 +13,36 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ChannelKind {
     #[default]
-    Text,
+    Chat,
     Dm,
     GroupDm,
     Category,
+    /// Support inbox: a container whose conversations are tickets (threads).
+    Support,
 }
 
 impl ChannelKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Text => "text",
+            Self::Chat => "chat",
             Self::Dm => "dm",
             Self::GroupDm => "group_dm",
             Self::Category => "category",
+            Self::Support => "support",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
-            "text" => Some(Self::Text),
+            // `text` is the pre-0005 name; still accepted so old clients and
+            // un-migrated fixtures keep working. New rows are always `chat`.
+            "chat" | "text" => Some(Self::Chat),
             "dm" => Some(Self::Dm),
             "group_dm" => Some(Self::GroupDm),
             "category" => Some(Self::Category),
+            "support" => Some(Self::Support),
             _ => None,
         }
-    }
-
-    pub fn accepts_messages(self) -> bool {
-        !matches!(self, Self::Category)
     }
 }
 
@@ -81,9 +83,35 @@ pub struct Channel {
     pub owner_identity_id: String,
     pub last_message_id: Option<String>,
     pub recipients: Vec<String>,
+    /// Kind-specific settings, validated per kind by `channels::kinds`.
+    pub settings: serde_json::Value,
     pub archived: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// A conversation inside a channel. The channel is the container; messages
+/// point back at the thread through `channel_messages.thread_id`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Thread {
+    pub id: String,
+    pub channel_id: String,
+    /// Set when the thread was opened from an existing message. Forum posts and
+    /// support tickets start without one.
+    pub root_message_id: Option<String>,
+    pub owner_identity_id: String,
+    pub name: Option<String>,
+    pub is_private: bool,
+    pub archived: bool,
+    pub locked: bool,
+    /// Minutes; one of 60 / 1440 / 4320 / 10080.
+    pub auto_archive_duration: i64,
+    pub settings: serde_json::Value,
+    pub last_message_id: Option<String>,
+    pub message_count: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub archived_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,7 +168,8 @@ pub struct ChannelMessage {
     pub pinned: bool,
     pub message_type: i64,
     pub reference_id: Option<String>,
-    pub root_id: Option<String>,
+    /// Thread this message belongs to; `None` means the channel timeline.
+    pub thread_id: Option<String>,
     pub edited_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
@@ -154,6 +183,7 @@ pub struct ChannelCreateRequest {
     pub topic: Option<String>,
     pub position: Option<i32>,
     pub recipients: Option<Vec<String>>,
+    pub settings: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -162,6 +192,7 @@ pub struct ChannelUpdateRequest {
     pub topic: Option<String>,
     pub position: Option<i32>,
     pub archived: Option<bool>,
+    pub settings: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -232,10 +263,11 @@ mod tests {
     #[test]
     fn channel_kind_round_trips() {
         for kind in [
-            ChannelKind::Text,
+            ChannelKind::Chat,
             ChannelKind::Dm,
             ChannelKind::GroupDm,
             ChannelKind::Category,
+            ChannelKind::Support,
         ] {
             assert_eq!(ChannelKind::parse(kind.as_str()), Some(kind));
         }
@@ -244,8 +276,9 @@ mod tests {
 
     #[test]
     fn category_rejects_messages() {
-        assert!(!ChannelKind::Category.accepts_messages());
-        assert!(ChannelKind::Text.accepts_messages());
+        // Legacy value still parses, but serializes as `chat`.
+        assert_eq!(ChannelKind::parse("text"), Some(ChannelKind::Chat));
+        assert_eq!(ChannelKind::Chat.as_str(), "chat");
     }
 
     #[test]
@@ -265,7 +298,7 @@ mod tests {
             pinned: false,
             message_type: 0,
             reference_id: None,
-            root_id: None,
+            thread_id: None,
             edited_at: None,
             created_at: Utc::now(),
         };

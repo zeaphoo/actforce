@@ -6,12 +6,18 @@
 
 pub mod error;
 pub mod hub;
+pub mod kinds;
 pub mod models;
 pub mod routes;
 pub mod snowflake;
 pub mod store;
+pub mod support;
+pub mod thread_routes;
+pub mod threads;
 pub mod visibility;
 pub mod ws;
+#[cfg(test)]
+mod ws_tests;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +27,7 @@ use axum::Router;
 use tracing::{info, warn};
 
 use crate::channels::hub::{ChannelHub, TypingTracker};
-use crate::channels::visibility::{ChannelVisibility, WorkspaceVisible};
+use crate::channels::visibility::{ChannelVisibility, InheritChannel, ThreadVisibility, WorkspaceVisible};
 use crate::database::DbPool;
 
 
@@ -34,6 +40,9 @@ pub struct ChannelsState {
     /// v1 policy is "workspace-wide visible". Every read path goes through this
     /// so adding membership later is an implementation swap, not a migration.
     pub visibility: Arc<dyn ChannelVisibility>,
+    /// Thread-level predicate used by the push and sync paths. Defaults to
+    /// "inherit the channel, private threads only for members".
+    pub thread_visibility: Arc<dyn ThreadVisibility>,
 }
 
 impl ChannelsState {
@@ -47,7 +56,18 @@ impl ChannelsState {
             hub: Arc::new(ChannelHub::new()),
             typing: Arc::new(TypingTracker::default()),
             visibility,
+            thread_visibility: Arc::new(InheritChannel),
         }
+    }
+
+    pub fn with_channel_visibility(mut self, visibility: Arc<dyn ChannelVisibility>) -> Self {
+        self.visibility = visibility;
+        self
+    }
+
+    pub fn with_thread_visibility(mut self, visibility: Arc<dyn ThreadVisibility>) -> Self {
+        self.thread_visibility = visibility;
+        self
     }
 }
 
@@ -56,6 +76,9 @@ impl ChannelsState {
 pub fn router() -> Router<ChannelsState> {
     Router::new()
         .route("/", get(routes::list).post(routes::create))
+        .route("/kinds", get(routes::channel_kinds))
+        .route("/identities", get(routes::list_identities))
+        .route("/unread", get(routes::unread))
         .route("/sync", get(routes::sync))
         .route("/ws", get(ws::upgrade))
         .route(
@@ -63,6 +86,10 @@ pub fn router() -> Router<ChannelsState> {
             get(routes::get)
                 .patch(routes::update)
                 .delete(routes::remove),
+        )
+        .route(
+            "/{channel_id}/read",
+            axum::routing::post(routes::mark_read),
         )
         .route(
             "/{channel_id}/messages",
@@ -74,6 +101,57 @@ pub fn router() -> Router<ChannelsState> {
                 .patch(routes::update_message)
                 .delete(routes::remove_message),
         )
+        .route(
+            "/{channel_id}/threads",
+            get(thread_routes::list).post(thread_routes::create),
+        )
+        .route(
+            "/{channel_id}/messages/{message_id}/thread",
+            axum::routing::post(thread_routes::create_from_message),
+        )
+}
+
+/// Thread routes live under `/api/threads` (not `/api/channels/...`) so a thread
+/// keeps one canonical URL: `/api/threads/{id}`.
+pub fn thread_router() -> Router<ChannelsState> {
+    Router::new()
+        .route(
+            "/{thread_id}",
+            get(thread_routes::get)
+                .patch(thread_routes::update)
+                .delete(thread_routes::remove),
+        )
+        .route(
+            "/{thread_id}/read",
+            axum::routing::post(thread_routes::mark_read),
+        )
+        .route(
+            "/{thread_id}/messages",
+            get(thread_routes::list_messages).post(thread_routes::create_message),
+        )
+}
+
+/// Archive threads that have been idle longer than their
+/// `auto_archive_duration`. Runs inside the process against the same pool; the
+/// events it produces are broadcast like any other `thread.update`.
+pub fn spawn_thread_janitor(pool: DbPool, hub: Arc<ChannelHub>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            match threads::archive_idle(&pool).await {
+                Ok(events) => {
+                    for event in events {
+                        if let Ok(text) = serde_json::to_string(&event) {
+                            hub.broadcast(Arc::<str>::from(text));
+                        }
+                    }
+                }
+                Err(error) => warn!(error = %error, "thread auto-archive failed"),
+            }
+        }
+    });
 }
 
 /// Event retention. Events are the recovery log, so they are kept for a while
@@ -126,13 +204,29 @@ mod tests {
         .await
         .unwrap();
 
+        // Reverse order, newest first: each layer references the one below it,
+        // and dropping a parent while a child still points at it fails.
+        sqlx::raw_sql(include_str!("../../migrations/0007_support.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0006_channel_reads.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0005_channel_threads.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::raw_sql(include_str!("../../migrations/0004_channels.down.sql"))
             .execute(&pool)
             .await
             .unwrap();
 
         let tables: Vec<(String,)> = sqlx::query_as(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('channels', 'channel_messages', 'channel_events')",
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND (name IN \
+             ('channels', 'channel_messages', 'channel_events', 'threads', 'thread_members', 'channel_reads') \
+             OR name LIKE 'support_%')",
         )
         .fetch_all(&pool)
         .await
@@ -144,5 +238,123 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(conversations.0, 1);
+    }
+
+    #[tokio::test]
+    async fn thread_migration_keeps_messages_and_renames_text() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+
+        sqlx::raw_sql(include_str!("../../migrations/0004_channels.up.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO channels (id, kind, name, owner_identity_id, created_at, updated_at) \
+             VALUES ('ch1', 'text', 't', 'ui1', 'x', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO channel_messages (id, channel_id, sort_key, sender_id, created_at) \
+             VALUES ('m1', 'ch1', 1, 'ui1', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO channel_events (type, channel_id, payload, created_at) \
+             VALUES ('message.create', 'ch1', '{}', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::raw_sql(include_str!("../../migrations/0005_channel_threads.up.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let kind: (String,) = sqlx::query_as("SELECT kind FROM channels WHERE id = 'ch1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kind.0, "chat");
+
+        let thread_id: (Option<String>,) =
+            sqlx::query_as("SELECT thread_id FROM channel_messages WHERE id = 'm1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(thread_id.0.is_none());
+
+        let indexes: Vec<(String,)> = sqlx::query_as(
+            "SELECT name FROM sqlite_master WHERE type = 'index' \
+             AND tbl_name IN ('channel_messages', 'threads') \
+             AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let indexes: Vec<&str> = indexes.iter().map(|(name,)| name.as_str()).collect();
+        assert_eq!(
+            indexes,
+            vec![
+                "ix_channel_messages_page",
+                "ix_channel_messages_thread",
+                "ix_threads_channel",
+                "ux_channel_messages_client_id",
+                "ux_threads_root",
+            ]
+        );
+
+        let events: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM channel_events")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(events.0, 1, "channel_events must be untouched");
+
+        sqlx::query(
+            "INSERT INTO threads (id, channel_id, root_message_id, owner_identity_id, created_at, updated_at) \
+             VALUES ('th1', 'ch1', 'm1', 'ui1', 'x', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO channel_messages (id, channel_id, thread_id, sort_key, sender_id, created_at) \
+             VALUES ('m2', 'ch1', 'th1', 2, 'ui1', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let main: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM channel_messages WHERE channel_id = 'ch1' AND thread_id IS NULL",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(main.0, 1, "thread messages must not leak into the timeline");
+
+        sqlx::raw_sql(include_str!("../../migrations/0005_channel_threads.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let kind: (String,) = sqlx::query_as("SELECT kind FROM channels WHERE id = 'ch1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kind.0, "text");
+        let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM channel_messages")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count.0, 2, "rollback keeps messages, drops thread grouping");
     }
 }

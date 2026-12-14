@@ -8,7 +8,7 @@
 use chrono::{DateTime, Duration, NaiveDateTime, SecondsFormat, Utc};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use sqlx::{FromRow, SqliteConnection};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqliteConnection};
 
 use crate::channels::error::ChannelsError;
 use crate::channels::models::{
@@ -31,6 +31,7 @@ struct ChannelRow {
     owner_identity_id: String,
     last_message_id: Option<String>,
     recipients: String,
+    settings: String,
     archived: i64,
     created_at: String,
     updated_at: String,
@@ -52,7 +53,7 @@ struct MessageRow {
     pinned: i64,
     message_type: i64,
     reference_id: Option<String>,
-    root_id: Option<String>,
+    thread_id: Option<String>,
     edited_at: Option<String>,
     created_at: String,
 }
@@ -70,11 +71,11 @@ struct EventRow {
 // Conversions
 // ---------------------------------------------------------------------------
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn parse_ts(value: &str) -> DateTime<Utc> {
+pub(crate) fn parse_ts(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value)
         .map(|parsed| parsed.with_timezone(&Utc))
         .or_else(|_| {
@@ -84,11 +85,11 @@ fn parse_ts(value: &str) -> DateTime<Utc> {
         .unwrap_or_else(|_| Utc::now())
 }
 
-fn parse_ts_opt(value: Option<&str>) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_ts_opt(value: Option<&str>) -> Option<DateTime<Utc>> {
     value.map(parse_ts)
 }
 
-fn parse_json<T: DeserializeOwned + Default>(value: &str) -> T {
+pub(crate) fn parse_json<T: DeserializeOwned + Default>(value: &str) -> T {
     serde_json::from_str(value).unwrap_or_default()
 }
 
@@ -103,6 +104,7 @@ impl From<ChannelRow> for Channel {
             owner_identity_id: row.owner_identity_id,
             last_message_id: row.last_message_id,
             recipients: parse_json(&row.recipients),
+            settings: serde_json::from_str(&row.settings).unwrap_or_else(|_| serde_json::json!({})),
             archived: row.archived != 0,
             created_at: parse_ts(&row.created_at),
             updated_at: parse_ts(&row.updated_at),
@@ -127,7 +129,7 @@ impl From<MessageRow> for ChannelMessage {
             pinned: row.pinned != 0,
             message_type: row.message_type,
             reference_id: row.reference_id,
-            root_id: row.root_id,
+            thread_id: row.thread_id,
             edited_at: parse_ts_opt(row.edited_at.as_deref()),
             created_at: parse_ts(&row.created_at),
         }
@@ -173,7 +175,7 @@ async fn fetch_message(
     Ok(row.map(ChannelMessage::from))
 }
 
-async fn append_event(
+pub(crate) async fn append_event(
     conn: &mut SqliteConnection,
     kind: &str,
     channel_id: Option<&str>,
@@ -198,11 +200,11 @@ async fn append_event(
     })
 }
 
-fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, ChannelsError> {
+pub(crate) fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, ChannelsError> {
     serde_json::to_value(value).map_err(|error| ChannelsError::internal(error.to_string()))
 }
 
-fn is_unique_violation(error: &sqlx::Error) -> bool {
+pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
         .map(|database| database.is_unique_violation())
@@ -213,34 +215,42 @@ fn is_unique_violation(error: &sqlx::Error) -> bool {
 // Channels
 // ---------------------------------------------------------------------------
 
+pub struct NewChannel<'a> {
+    pub owner_identity_id: &'a str,
+    pub kind: ChannelKind,
+    pub name: Option<&'a str>,
+    pub topic: Option<&'a str>,
+    pub position: i32,
+    pub recipients: &'a [String],
+    pub settings: &'a Value,
+}
+
 pub async fn create_channel(
     pool: &DbPool,
-    owner_identity_id: &str,
-    kind: ChannelKind,
-    name: Option<&str>,
-    topic: Option<&str>,
-    position: i32,
-    recipients: &[String],
+    new: NewChannel<'_>,
 ) -> Result<(Channel, ChannelEvent), ChannelsError> {
     let (id, _) = snowflake::next();
     let now = now_iso();
-    let recipients_json = serde_json::to_string(recipients).unwrap_or_else(|_| "[]".into());
+    let recipients_json = serde_json::to_string(new.recipients).unwrap_or_else(|_| "[]".into());
+    let settings_json = serde_json::to_string(new.settings).unwrap_or_else(|_| "{}".into());
 
     let mut tx = pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO channels
-            (id, kind, name, topic, position, owner_identity_id, last_message_id, recipients, archived, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 0, ?, ?)
+            (id, kind, name, topic, position, owner_identity_id, last_message_id, recipients,
+             settings, archived, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?)
         "#,
     )
     .bind(&id)
-    .bind(kind.as_str())
-    .bind(name)
-    .bind(topic)
-    .bind(position)
-    .bind(owner_identity_id)
+    .bind(new.kind.as_str())
+    .bind(new.name)
+    .bind(new.topic)
+    .bind(new.position)
+    .bind(new.owner_identity_id)
     .bind(&recipients_json)
+    .bind(&settings_json)
     .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
@@ -298,6 +308,7 @@ pub struct ChannelUpdate<'a> {
     pub topic: Option<&'a str>,
     pub position: Option<i32>,
     pub archived: Option<bool>,
+    pub settings: Option<Value>,
 }
 
 pub async fn update_channel(
@@ -315,15 +326,21 @@ pub async fn update_channel(
     let topic = update.topic.or(current.topic.as_deref());
     let position = update.position.unwrap_or(current.position);
     let archived = update.archived.unwrap_or(current.archived);
+    let settings = match update.settings {
+        Some(settings) => settings,
+        None => current.settings.clone(),
+    };
+    let settings_json = serde_json::to_string(&settings).unwrap_or_else(|_| "{}".into());
     let now = now_iso();
 
     sqlx::query(
-        "UPDATE channels SET name = ?, topic = ?, position = ?, archived = ?, updated_at = ? WHERE id = ?",
+        "UPDATE channels SET name = ?, topic = ?, position = ?, archived = ?, settings = ?, updated_at = ? WHERE id = ?",
     )
     .bind(name)
     .bind(topic)
     .bind(position)
     .bind(archived as i64)
+    .bind(&settings_json)
     .bind(&now)
     .bind(id)
     .execute(&mut *tx)
@@ -379,6 +396,8 @@ pub struct NewMessage<'a> {
     pub mentions: &'a [String],
     pub reference_id: Option<&'a str>,
     pub client_msg_id: Option<&'a str>,
+    /// `Some` writes the message into a thread instead of the channel timeline.
+    pub thread_id: Option<&'a str>,
 }
 
 async fn find_message_by_client_id(
@@ -413,6 +432,24 @@ pub async fn create_message(
         }
     }
 
+    if let Some(thread_id) = new.thread_id {
+        let owner: Option<(String,)> =
+            sqlx::query_as("SELECT channel_id FROM threads WHERE id = ?")
+                .bind(thread_id)
+                .fetch_optional(pool)
+                .await?;
+        match owner {
+            Some((channel_id,)) if channel_id == new.channel_id => {}
+            Some(_) => {
+                return Err(ChannelsError::bad_request(
+                    "invalid_thread",
+                    "thread belongs to another channel",
+                ))
+            }
+            None => return Err(ChannelsError::NotFound("thread")),
+        }
+    }
+
     let (id, sort_key) = snowflake::next();
     let now = now_iso();
     let message_type: i64 = if new.reference_id.is_some() { 19 } else { 0 };
@@ -426,8 +463,8 @@ pub async fn create_message(
         INSERT INTO channel_messages
             (id, channel_id, sort_key, client_msg_id, sender_id, sender_kind, sender_name,
              content, embeds, attachments, mentions, pinned, message_type, reference_id,
-             root_id, edited_at, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NULL, NULL, ?)
+             thread_id, edited_at, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, ?)
         "#,
     )
     .bind(&id)
@@ -443,6 +480,7 @@ pub async fn create_message(
     .bind(&mentions)
     .bind(message_type)
     .bind(new.reference_id)
+    .bind(new.thread_id)
     .bind(&now)
     .execute(&mut *tx)
     .await;
@@ -476,6 +514,11 @@ pub async fn create_message(
         .execute(&mut *tx)
         .await?;
 
+    if let Some(thread_id) = new.thread_id {
+        // Same transaction: the counter can never drift from the messages.
+        crate::channels::threads::bump_thread(&mut tx, thread_id, &id, &now).await?;
+    }
+
     let message = fetch_message(&mut tx, new.channel_id, &id)
         .await?
         .ok_or_else(|| ChannelsError::internal("created message disappeared"))?;
@@ -506,93 +549,115 @@ pub async fn get_message(
     Ok(row.map(ChannelMessage::from))
 }
 
-async fn cursor_sort_key(
+/// Which message list to read: the channel timeline (thread messages excluded)
+/// or one thread.
+#[derive(Debug, Clone, Copy)]
+pub enum MessageScope<'a> {
+    Channel(&'a str),
+    Thread(&'a str),
+}
+
+async fn scope_cursor_key(
     pool: &DbPool,
-    channel_id: &str,
+    scope: MessageScope<'_>,
     message_id: &str,
 ) -> Result<Option<i64>, ChannelsError> {
-    let row: Option<(i64,)> = sqlx::query_as(
-        "SELECT sort_key FROM channel_messages WHERE channel_id = ? AND id = ?",
-    )
-    .bind(channel_id)
-    .bind(message_id)
-    .fetch_optional(pool)
-    .await?;
+    let row: Option<(i64,)> = match scope {
+        MessageScope::Channel(channel_id) => sqlx::query_as(
+            "SELECT sort_key FROM channel_messages WHERE channel_id = ? AND thread_id IS NULL AND id = ?",
+        )
+        .bind(channel_id)
+        .bind(message_id)
+        .fetch_optional(pool)
+        .await?,
+        MessageScope::Thread(thread_id) => sqlx::query_as(
+            "SELECT sort_key FROM channel_messages WHERE thread_id = ? AND id = ?",
+        )
+        .bind(thread_id)
+        .bind(message_id)
+        .fetch_optional(pool)
+        .await?,
+    };
     Ok(row.map(|(key,)| key))
 }
 
 pub async fn list_messages(
     pool: &DbPool,
-    channel_id: &str,
+    scope: MessageScope<'_>,
     before: Option<&str>,
     after: Option<&str>,
     limit: u32,
 ) -> Result<Vec<ChannelMessage>, ChannelsError> {
     let limit = limit.clamp(1, 100) as i64;
 
-    let rows = if let Some(before) = before {
-        let Some(key) = cursor_sort_key(pool, channel_id, before).await? else {
-            return Err(ChannelsError::bad_request(
-                "invalid_cursor",
-                "before does not reference a message in this channel",
-            ));
-        };
-        let mut rows = sqlx::query_as::<_, MessageRow>(
-            r#"
-            SELECT * FROM channel_messages
-            WHERE channel_id = ? AND (sort_key < ? OR (sort_key = ? AND id < ?))
-            ORDER BY sort_key DESC, id DESC
-            LIMIT ?
-            "#,
-        )
-        .bind(channel_id)
-        .bind(key)
-        .bind(key)
-        .bind(before)
-        .bind(limit)
-        .fetch_all(pool)
-        .await?;
-        rows.reverse();
-        rows
-    } else if let Some(after) = after {
-        let Some(key) = cursor_sort_key(pool, channel_id, after).await? else {
-            return Err(ChannelsError::bad_request(
-                "invalid_cursor",
-                "after does not reference a message in this channel",
-            ));
-        };
-        sqlx::query_as::<_, MessageRow>(
-            r#"
-            SELECT * FROM channel_messages
-            WHERE channel_id = ? AND (sort_key > ? OR (sort_key = ? AND id > ?))
-            ORDER BY sort_key ASC, id ASC
-            LIMIT ?
-            "#,
-        )
-        .bind(channel_id)
-        .bind(key)
-        .bind(key)
-        .bind(after)
-        .bind(limit)
-        .fetch_all(pool)
-        .await?
-    } else {
-        let mut rows = sqlx::query_as::<_, MessageRow>(
-            r#"
-            SELECT * FROM channel_messages
-            WHERE channel_id = ?
-            ORDER BY sort_key DESC, id DESC
-            LIMIT ?
-            "#,
-        )
-        .bind(channel_id)
-        .bind(limit)
-        .fetch_all(pool)
-        .await?;
-        rows.reverse();
-        rows
+    let cursor = match before.or(after) {
+        Some(message_id) => Some(
+            scope_cursor_key(pool, scope, message_id)
+                .await?
+                .ok_or_else(|| {
+                ChannelsError::bad_request(
+                    "invalid_cursor",
+                    "cursor does not reference a message in this scope",
+                )
+            })?,
+        ),
+        None => None,
     };
 
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT * FROM channel_messages WHERE ");
+    match scope {
+        MessageScope::Channel(channel_id) => {
+            builder
+                .push("channel_id = ")
+                .push_bind(channel_id.to_string())
+                .push(" AND thread_id IS NULL");
+        }
+        MessageScope::Thread(thread_id) => {
+            builder
+                .push("thread_id = ")
+                .push_bind(thread_id.to_string());
+        }
+    }
+
+    match (cursor, before, after) {
+        (Some(key), Some(before), _) => {
+            builder
+                .push(" AND (sort_key < ")
+                .push_bind(key)
+                .push(" OR (sort_key = ")
+                .push_bind(key)
+                .push(" AND id < ")
+                .push_bind(before.to_string())
+                .push(")) ORDER BY sort_key DESC, id DESC LIMIT ")
+                .push_bind(limit);
+        }
+        (Some(key), _, Some(after)) => {
+            builder
+                .push(" AND (sort_key > ")
+                .push_bind(key)
+                .push(" OR (sort_key = ")
+                .push_bind(key)
+                .push(" AND id > ")
+                .push_bind(after.to_string())
+                .push(")) ORDER BY sort_key ASC, id ASC LIMIT ")
+                .push_bind(limit);
+        }
+        _ => {
+            builder
+                .push(" ORDER BY sort_key DESC, id DESC LIMIT ")
+                .push_bind(limit);
+        }
+    }
+
+    let mut rows = builder
+        .build_query_as::<MessageRow>()
+        .fetch_all(pool)
+        .await?;
+    // `before` and the default page are fetched newest-first; flip them so the
+    // wire order is always chronological. `after` is already ascending.
+    if after.is_none() {
+        rows.reverse();
+    }
     Ok(rows.into_iter().map(ChannelMessage::from).collect())
 }
 
@@ -640,21 +705,35 @@ pub async fn delete_message(
     id: &str,
 ) -> Result<Option<ChannelEvent>, ChannelsError> {
     let mut tx = pool.begin().await?;
-    if fetch_message(&mut tx, channel_id, id).await?.is_none() {
+    let Some(message) = fetch_message(&mut tx, channel_id, id).await? else {
         tx.rollback().await?;
         return Ok(None);
-    }
+    };
 
     sqlx::query("DELETE FROM channel_messages WHERE channel_id = ? AND id = ?")
         .bind(channel_id)
         .bind(id)
         .execute(&mut *tx)
         .await?;
+
+    if let Some(thread_id) = message.thread_id.as_deref() {
+        sqlx::query(
+            "UPDATE threads SET \
+                 message_count = MAX(message_count - 1, 0), \
+                 last_message_id = (SELECT id FROM channel_messages WHERE thread_id = ? ORDER BY sort_key DESC, id DESC LIMIT 1) \
+             WHERE id = ?",
+        )
+        .bind(thread_id)
+        .bind(thread_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
     let event = append_event(
         &mut tx,
         "message.delete",
         Some(channel_id),
-        json!({ "id": id, "channel_id": channel_id }),
+        json!({ "id": id, "channel_id": channel_id, "thread_id": message.thread_id }),
     )
     .await?;
     tx.commit().await?;
@@ -665,6 +744,143 @@ pub async fn delete_message(
 // ---------------------------------------------------------------------------
 // Event log
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Read cursors and unread counts
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct UnreadCount {
+    pub channel_id: String,
+    pub thread_id: Option<String>,
+    pub count: i64,
+}
+
+/// Advance the read cursor for a channel timeline or a thread. Cursors only move
+/// forward, so an out-of-order request cannot mark newer messages as read.
+pub async fn mark_read(
+    pool: &DbPool,
+    identity_id: &str,
+    scope: MessageScope<'_>,
+    last_message_id: Option<&str>,
+) -> Result<i64, ChannelsError> {
+    let sort_key = match last_message_id {
+        Some(message_id) => scope_cursor_key(pool, scope, message_id)
+            .await?
+            .ok_or_else(|| {
+                ChannelsError::bad_request(
+                    "invalid_cursor",
+                    "last_message_id does not reference a message in this scope",
+                )
+            })?,
+        None => {
+            let row: (i64,) = match scope {
+                MessageScope::Channel(channel_id) => sqlx::query_as(
+                    "SELECT COALESCE(MAX(sort_key), 0) FROM channel_messages WHERE channel_id = ? AND thread_id IS NULL",
+                )
+                .bind(channel_id)
+                .fetch_one(pool)
+                .await?,
+                MessageScope::Thread(thread_id) => sqlx::query_as(
+                    "SELECT COALESCE(MAX(sort_key), 0) FROM channel_messages WHERE thread_id = ?",
+                )
+                .bind(thread_id)
+                .fetch_one(pool)
+                .await?,
+            };
+            row.0
+        }
+    };
+
+    let (scope_kind, scope_id) = match scope {
+        MessageScope::Channel(channel_id) => ("channel", channel_id),
+        MessageScope::Thread(thread_id) => ("thread", thread_id),
+    };
+
+    sqlx::query(
+        r#"
+        INSERT INTO channel_reads (identity_id, scope_kind, scope_id, last_sort_key, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(identity_id, scope_kind, scope_id) DO UPDATE SET
+            last_sort_key = CASE
+                WHEN excluded.last_sort_key > channel_reads.last_sort_key
+                THEN excluded.last_sort_key
+                ELSE channel_reads.last_sort_key
+            END,
+            updated_at = excluded.updated_at
+        "#,
+    )
+    .bind(identity_id)
+    .bind(scope_kind)
+    .bind(scope_id)
+    .bind(sort_key)
+    .bind(now_iso())
+    .execute(pool)
+    .await?;
+
+    Ok(sort_key)
+}
+
+/// Unread messages per channel timeline and per thread, excluding the caller's
+/// own messages. Counts are derived, so deletions and replays cannot drift.
+pub async fn unread_counts(
+    pool: &DbPool,
+    identity_id: &str,
+) -> Result<Vec<UnreadCount>, ChannelsError> {
+    let mut counts = Vec::new();
+
+    let channel_rows: Vec<(String, i64)> = sqlx::query_as(
+        r#"
+        SELECT m.channel_id, COUNT(*)
+        FROM channel_messages m
+        LEFT JOIN channel_reads r
+               ON r.identity_id = ? AND r.scope_kind = 'channel' AND r.scope_id = m.channel_id
+        WHERE m.thread_id IS NULL
+          AND m.sender_id <> ?
+          AND (r.last_sort_key IS NULL OR m.sort_key > r.last_sort_key)
+        GROUP BY m.channel_id
+        "#,
+    )
+    .bind(identity_id)
+    .bind(identity_id)
+    .fetch_all(pool)
+    .await?;
+
+    for (channel_id, count) in channel_rows {
+        counts.push(UnreadCount {
+            channel_id,
+            thread_id: None,
+            count,
+        });
+    }
+
+    let thread_rows: Vec<(String, String, i64)> = sqlx::query_as(
+        r#"
+        SELECT m.thread_id, m.channel_id, COUNT(*)
+        FROM channel_messages m
+        LEFT JOIN channel_reads r
+               ON r.identity_id = ? AND r.scope_kind = 'thread' AND r.scope_id = m.thread_id
+        WHERE m.thread_id IS NOT NULL
+          AND m.sender_id <> ?
+          AND (r.last_sort_key IS NULL OR m.sort_key > r.last_sort_key)
+        GROUP BY m.thread_id
+        "#,
+    )
+    .bind(identity_id)
+    .bind(identity_id)
+    .fetch_all(pool)
+    .await?;
+
+    for (thread_id, channel_id, count) in thread_rows {
+        counts.push(UnreadCount {
+            channel_id,
+            thread_id: Some(thread_id),
+            count,
+        });
+    }
+
+    Ok(counts)
+}
 
 pub async fn events_since(
     pool: &DbPool,
@@ -727,7 +943,18 @@ mod tests {
     }
 
     async fn make_channel(pool: &DbPool, name: &str) -> Channel {
-        create_channel(pool, "ui_owner", ChannelKind::Text, Some(name), None, 0, &[])
+        create_channel(
+        pool,
+        NewChannel {
+            owner_identity_id: "ui_owner",
+            kind: ChannelKind::Chat,
+            name: Some(name),
+            topic: None,
+            position: 0,
+            recipients: &[],
+            settings: &serde_json::json!({}),
+        },
+    )
             .await
             .unwrap()
             .0
@@ -745,6 +972,7 @@ mod tests {
             mentions: &[],
             reference_id: None,
             client_msg_id: None,
+            thread_id: None,
         }
     }
 
@@ -752,7 +980,7 @@ mod tests {
     async fn channel_crud_writes_events_and_cascades() {
         let pool = migrated_pool().await;
         let created = make_channel(&pool, "general").await;
-        assert_eq!(created.kind, ChannelKind::Text);
+        assert_eq!(created.kind, ChannelKind::Chat);
         assert_eq!(created.owner_identity_id, "ui_owner");
 
         let listed = list_channels(&pool, false).await.unwrap();
@@ -782,7 +1010,7 @@ mod tests {
         let deleted = delete_channel(&pool, &created.id).await.unwrap().unwrap();
         assert_eq!(deleted.kind, "channel.delete");
         assert!(get_channel(&pool, &created.id).await.unwrap().is_none());
-        assert!(list_messages(&pool, &created.id, None, None, 50)
+        assert!(list_messages(&pool, MessageScope::Channel(&created.id), None, None, 50)
             .await
             .unwrap()
             .is_empty());
@@ -817,11 +1045,11 @@ mod tests {
             ids.push(message.id);
         }
 
-        let latest = list_messages(&pool, &channel.id, None, None, 3).await.unwrap();
+        let latest = list_messages(&pool, MessageScope::Channel(&channel.id), None, None, 3).await.unwrap();
         assert_eq!(latest.len(), 3);
         assert_eq!(latest[2].content, "message 4");
 
-        let older = list_messages(&pool, &channel.id, Some(&latest[0].id), None, 10)
+        let older = list_messages(&pool, MessageScope::Channel(&channel.id), Some(&latest[0].id), None, 10)
             .await
             .unwrap();
         assert_eq!(
@@ -829,17 +1057,17 @@ mod tests {
             vec!["message 0", "message 1"]
         );
 
-        let newer = list_messages(&pool, &channel.id, None, Some(&latest[2].id), 10)
+        let newer = list_messages(&pool, MessageScope::Channel(&channel.id), None, Some(&latest[2].id), 10)
             .await
             .unwrap();
         assert!(newer.is_empty());
 
-        let newer = list_messages(&pool, &channel.id, None, Some(&latest[0].id), 10)
+        let newer = list_messages(&pool, MessageScope::Channel(&channel.id), None, Some(&latest[0].id), 10)
             .await
             .unwrap();
         assert_eq!(newer.len(), 2);
 
-        let missing = list_messages(&pool, &channel.id, Some("nope"), None, 10).await;
+        let missing = list_messages(&pool, MessageScope::Channel(&channel.id), Some("nope"), None, 10).await;
         assert!(matches!(
             missing,
             Err(ChannelsError::BadRequest {
@@ -850,7 +1078,7 @@ mod tests {
 
         // Messages from another channel must not leak into the page.
         let other = make_channel(&pool, "other").await;
-        assert!(list_messages(&pool, &other.id, None, None, 50)
+        assert!(list_messages(&pool, MessageScope::Channel(&other.id), None, None, 50)
             .await
             .unwrap()
             .is_empty());
@@ -934,6 +1162,112 @@ mod tests {
         let batch = events_since(&pool, first, 1).await.unwrap();
         assert_eq!(batch.len(), 1);
         assert_eq!(batch[0].seq, first + 1);
+    }
+
+    #[tokio::test]
+    async fn unread_counts_exclude_own_messages_and_reset_on_read() {
+        let pool = migrated_pool().await;
+        let channel = make_channel(&pool, "chat").await;
+
+        let mut other = new_message(&channel.id, "from someone else");
+        other.sender_id = "ui_other";
+        create_message(&pool, other).await.unwrap();
+        create_message(&pool, new_message(&channel.id, "mine")).await.unwrap();
+
+        let counts = unread_counts(&pool, "ui_1").await.unwrap();
+        assert_eq!(counts.len(), 1);
+        assert_eq!(counts[0].channel_id, channel.id);
+        assert_eq!(counts[0].thread_id, None);
+        assert_eq!(counts[0].count, 1, "own messages never count as unread");
+
+        mark_read(&pool, "ui_1", MessageScope::Channel(&channel.id), None)
+            .await
+            .unwrap();
+        assert!(unread_counts(&pool, "ui_1").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn unread_counts_threads_and_cursor_only_moves_forward() {
+        let pool = migrated_pool().await;
+        let channel = make_channel(&pool, "chat").await;
+
+        let (root, _) = create_message(&pool, new_message(&channel.id, "root")).await.unwrap();
+        let (thread, _) = crate::channels::threads::create_thread(
+            &pool,
+            crate::channels::threads::NewThread {
+                channel_id: &channel.id,
+                root_message_id: Some(&root.id),
+                owner_identity_id: "ui_1",
+                name: Some("t"),
+                is_private: false,
+                auto_archive_duration: 1440,
+                settings: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+
+        let mut other = new_message(&channel.id, "thread reply");
+        other.sender_id = "ui_other";
+        other.thread_id = Some(&thread.id);
+        let (reply, _) = create_message(&pool, other).await.unwrap();
+
+        let mut second = new_message(&channel.id, "thread reply 2");
+        second.sender_id = "ui_other";
+        second.thread_id = Some(&thread.id);
+        let (reply2, _) = create_message(&pool, second).await.unwrap();
+
+        let counts = unread_counts(&pool, "ui_1").await.unwrap();
+        let thread_count = counts
+            .iter()
+            .find(|entry| entry.thread_id.as_deref() == Some(thread.id.as_str()))
+            .expect("thread count");
+        assert_eq!(thread_count.count, 2);
+
+        // Reading up to the newest reply clears it.
+        mark_read(
+            &pool,
+            "ui_1",
+            MessageScope::Thread(&thread.id),
+            Some(&reply2.id),
+        )
+        .await
+        .unwrap();
+        assert!(unread_counts(&pool, "ui_1").await.unwrap().is_empty());
+
+        // Replaying an older cursor must not move the position backwards.
+        mark_read(
+            &pool,
+            "ui_1",
+            MessageScope::Thread(&thread.id),
+            Some(&reply.id),
+        )
+        .await
+        .unwrap();
+        let cursor: (i64,) = sqlx::query_as(
+            "SELECT last_sort_key FROM channel_reads WHERE identity_id = 'ui_1' AND scope_kind = 'thread' AND scope_id = ?",
+        )
+        .bind(&thread.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let expected: (i64,) =
+            sqlx::query_as("SELECT sort_key FROM channel_messages WHERE id = ?")
+                .bind(&reply2.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(cursor.0, expected.0, "cursor only moves forward");
+
+        // A message from another scope is rejected instead of silently clamping.
+        mark_read(
+            &pool,
+            "ui_1",
+            MessageScope::Thread(&thread.id),
+            Some(&root.id),
+        )
+        .await
+        .unwrap_err();
     }
 
     #[tokio::test]

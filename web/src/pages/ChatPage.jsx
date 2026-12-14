@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { PanelLeft, PanelLeftOpen, PanelRight } from 'lucide-react'
 import { ChatThread } from '../components/Thread'
-import { ThreadSidebar, useThreads } from '../components/ThreadSidebar'
+import { ChatSidebar } from '../components/chat/ChatSidebar'
+import { ChannelView } from '../components/channels/ChannelView'
+import { CreateChannelDialog } from '../components/channels/CreateChannelDialog'
+import { NewDmDialog } from '../components/channels/NewDmDialog'
+import { useThreads } from '../lib/aiThreads'
+import { useChannelsStore } from '../lib/channels/useChannels'
 import { ArtifactPane } from '../components/chat/ArtifactPane'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { SplitHandle, useSplitWidth } from '../components/ui/splitter'
@@ -14,7 +19,7 @@ import { toast } from '../components/Toast'
 import { cn } from '../lib/utils'
 
 export default function ChatPage() {
-  const { threadId } = useParams()
+  const { threadId, channelId, channelThreadId } = useParams()
   const navigate = useNavigate()
   const { t } = useI18n()
   const { identityId } = useAuth()
@@ -32,6 +37,9 @@ export default function ChatPage() {
   const sidebarSplit = useSplitWidth('chat.sidebar', { initial: 280, min: 220, max: 420 })
   const artifactSplit = useSplitWidth('chat.artifact', { initial: 380, min: 300, max: 640, invert: true })
   const [pendingModelId, setPendingModelId] = useState(null)
+  const [createChannelOpen, setCreateChannelOpen] = useState(false)
+  const [createDmOpen, setCreateDmOpen] = useState(false)
+  const [channelsState, channelsStore] = useChannelsStore()
 
   useEffect(() => {
     if (artifact) setArtifactVisible(true)
@@ -40,7 +48,7 @@ export default function ChatPage() {
   useEffect(() => {
     closeArtifact()
     setArtifactVisible(false)
-  }, [threadId, closeArtifact])
+  }, [threadId, channelId, closeArtifact])
 
   const activeThread = useMemo(
     () => threads.find((thread) => String(thread.id) === String(threadId)),
@@ -51,6 +59,20 @@ export default function ChatPage() {
     !activeThread?.title || activeThread.title === '新对话'
       ? t('chat.new')
       : activeThread.title
+
+  const handleCreateChannel = async (payload) => {
+    const channel = await channelsStore.createChannel(payload)
+    setCreateChannelOpen(false)
+    navigate(`/chat/ch/${channel.id}`)
+    return channel
+  }
+
+  const handleCreateDm = async (payload) => {
+    const channel = await channelsStore.createChannel(payload)
+    setCreateDmOpen(false)
+    navigate(`/chat/ch/${channel.id}`)
+    return channel
+  }
 
   const handleCreate = async () => {
     if (creating) return
@@ -96,14 +118,23 @@ export default function ChatPage() {
 
   return (
     <div className="flex h-full min-h-0">
-      <ThreadSidebar
-        threads={threads}
-        activeThreadId={threadId}
-        loading={loading}
+      <ChatSidebar
+        channels={channelsState.channels}
+        unread={channelsState.unread}
+        identities={channelsState.identities}
+        aiThreads={threads}
+        loadingAi={loading}
+        activeChannelId={channelId}
+        activeChannelThreadId={channelThreadId}
+        activeAiThreadId={threadId}
         collapsed={collapsed}
-        onSelect={(id) => navigate(`/chat/ai/${id}`)}
-        onCreate={handleCreate}
-        onDelete={setDeleteTarget}
+        onSelectChannel={(id) => navigate(`/chat/ch/${id}`)}
+        onSelectAiThread={(id) => navigate(`/chat/ai/${id}`)}
+        onCreateConversation={handleCreate}
+        onCreateChannel={() => setCreateChannelOpen(true)}
+        onCreateDm={() => setCreateDmOpen(true)}
+        onDeleteConversation={setDeleteTarget}
+        onExpand={toggleSidebar}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
         width={sidebarSplit.width}
@@ -117,6 +148,18 @@ export default function ChatPage() {
         />
       )}
 
+      {channelId ? (
+        <section className="flex min-h-0 min-w-0 flex-1 bg-background">
+          <ChannelView
+            channelId={channelId}
+            threadId={channelThreadId}
+            collapsed={collapsed}
+            onToggleSidebar={toggleSidebar}
+            onOpenThread={(id) => navigate(`/chat/ch/${channelId}/t/${id}`)}
+            onCloseThread={() => navigate(`/chat/ch/${channelId}`)}
+          />
+        </section>
+      ) : (
       <section className="flex min-h-0 min-w-0 flex-1 bg-background">
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex h-pageheader shrink-0 items-center gap-2 px-3">
@@ -192,6 +235,20 @@ export default function ChatPage() {
           </>
         ) : null}
       </section>
+      )}
+
+      <CreateChannelDialog
+        open={createChannelOpen}
+        onClose={() => setCreateChannelOpen(false)}
+        kinds={channelsState.kinds}
+        onCreate={handleCreateChannel}
+      />
+      <NewDmDialog
+        open={createDmOpen}
+        onClose={() => setCreateDmOpen(false)}
+        identities={channelsState.identities}
+        onCreate={handleCreateDm}
+      />
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}

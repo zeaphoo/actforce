@@ -28,6 +28,7 @@ use crate::channels::hub::ChannelHub;
 use crate::channels::models::{typing_event, ChannelEvent};
 use crate::channels::routes::{identity_still_valid, resolve_identity_id, Identity};
 use crate::channels::store;
+use crate::channels::threads::{self, ThreadAccess};
 use crate::channels::visibility::Visibility;
 use crate::channels::ChannelsState;
 use crate::database::DbPool;
@@ -132,17 +133,21 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let since = hello
-        .get("since")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
+    // Absent `since` means "live only": a fresh client has already bootstrapped
+    // over REST and must not replay the whole retention window. An explicit
+    // value (including 0) asks for replay from that cursor.
+    let since = hello.get("since").and_then(Value::as_i64).map(|value| value.max(0));
 
     let mut visibility = state
         .visibility
         .visible(&state.pool, &identity.id)
         .await
         .unwrap_or(Visibility::All);
+    let mut access = ThreadAccess::with_visibility(
+        identity.id.clone(),
+        identity.is_admin,
+        state.thread_visibility.clone(),
+    );
 
     // Subscribe before replaying so no live event can slip through the gap.
     let mut live = state.hub.subscribe();
@@ -171,12 +176,12 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
     }
 
     let mut subscription = Subscription::all();
-    let mut cursor = since;
+    let mut cursor = since.unwrap_or(latest);
 
     // Replay from the durable log. If the cursor predates retention, ask the
     // client to bootstrap instead of pretending we can replay it.
     let oldest = store::oldest_seq(&state.pool).await.unwrap_or(None);
-    let expired = oldest.map(|oldest| cursor < oldest - 1).unwrap_or(false);
+    let expired = since.is_some() && oldest.map(|oldest| cursor < oldest - 1).unwrap_or(false);
     if expired {
         push_sync_required(&out_tx, &lagging, "expired", latest);
         cursor = latest;
@@ -197,6 +202,9 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
             for event in &batch {
                 cursor = cursor.max(event.seq);
                 if !deliverable(event, &visibility, &subscription) {
+                    continue;
+                }
+                if !threads::event_allowed(&state.pool, &mut access, &event.kind, &event.data).await {
                     continue;
                 }
                 if let Ok(text) = serde_json::to_string(event) {
@@ -229,8 +237,12 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
                     }
                     cursor = seq;
                 }
+                let kind = value.get("type").and_then(Value::as_str).unwrap_or_default();
+                let data = value.get("data").cloned().unwrap_or(Value::Null);
                 if visibility.allows_optional(channel)
                     && subscription.wants(channel)
+                    && subscription.wants_thread(threads::event_thread_id(kind, &data))
+                    && threads::event_allowed(&state.pool, &mut access, kind, &data).await
                     && !push_text(&out_tx, &lagging, text.to_string())
                 {
                     writer.abort();
@@ -248,7 +260,7 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
 
     info!(
         identity = %identity.id,
-        since,
+        since = since.unwrap_or(-1),
         connections = state.hub.connection_count(),
         "channel ws connected"
     );
@@ -269,16 +281,16 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
                             continue;
                         }
                     };
-                    let keep_going = handle_client_message(
-                        value,
-                        &state,
-                        &identity,
-                        &mut subscription,
-                        &visibility,
-                        &out_tx,
-                        &lagging,
-                    )
-                    .await;
+                    let mut ctx = ClientContext {
+                        state: &state,
+                        identity: &identity,
+                        visibility: &visibility,
+                        access: &mut access,
+                        out_tx: &out_tx,
+                        lagging: &lagging,
+                    };
+                    let keep_going =
+                        handle_client_message(value, &mut subscription, &mut ctx).await;
                     if !keep_going {
                         break;
                     }
@@ -293,10 +305,20 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
             },
             event = live.recv() => match event {
                 Ok(text) => {
-                    if should_deliver(&text, &visibility, &subscription)
-                        && !push_text(&out_tx, &lagging, text.to_string())
-                    {
-                        break;
+                    if should_deliver(&text, &visibility, &subscription) {
+                        let parsed = serde_json::from_str::<Value>(&text).ok();
+                        let allowed = match parsed {
+                            Some(value) => {
+                                let kind =
+                                    value.get("type").and_then(Value::as_str).unwrap_or_default();
+                                let data = value.get("data").cloned().unwrap_or(Value::Null);
+                                threads::event_allowed(&state.pool, &mut access, kind, &data).await
+                            }
+                            None => false,
+                        };
+                        if allowed && !push_text(&out_tx, &lagging, text.to_string()) {
+                            break;
+                        }
                     }
                 }
                 Err(RecvError::Lagged(skipped)) => {
@@ -375,18 +397,32 @@ async fn writer_loop(
 
 struct Subscription {
     /// `None` means "all channels". A set narrows delivery; it never authorizes.
-    only: Option<HashSet<String>>,
+    channels: Option<HashSet<String>>,
+    /// `None` means "every thread of the subscribed channels". Messages on the
+    /// channel timeline are always delivered.
+    threads: Option<HashSet<String>>,
 }
 
 impl Subscription {
     fn all() -> Self {
-        Self { only: None }
+        Self {
+            channels: None,
+            threads: None,
+        }
     }
 
     fn wants(&self, channel_id: Option<&str>) -> bool {
-        match (&self.only, channel_id) {
+        match (&self.channels, channel_id) {
             (None, _) => true,
             (Some(_), None) => true,
+            (Some(set), Some(id)) => set.contains(id),
+        }
+    }
+
+    fn wants_thread(&self, thread_id: Option<&str>) -> bool {
+        match (&self.threads, thread_id) {
+            // No narrowing, or a channel-level event: always wanted.
+            (None, _) | (Some(_), None) => true,
             (Some(set), Some(id)) => set.contains(id),
         }
     }
@@ -395,16 +431,36 @@ impl Subscription {
 fn deliverable(event: &ChannelEvent, visibility: &Visibility, subscription: &Subscription) -> bool {
     visibility.allows_optional(event.channel_id.as_deref())
         && subscription.wants(event.channel_id.as_deref())
+        && subscription.wants_thread(threads::event_thread_id(&event.kind, &event.data))
 }
 
 fn should_deliver(text: &str, visibility: &Visibility, subscription: &Subscription) -> bool {
     match serde_json::from_str::<Value>(text) {
         Ok(value) => {
             let channel = value.get("channel_id").and_then(Value::as_str);
-            visibility.allows_optional(channel) && subscription.wants(channel)
+            let kind = value.get("type").and_then(Value::as_str).unwrap_or_default();
+            let thread = value
+                .get("data")
+                .and_then(|data| threads::event_thread_id(kind, data));
+            visibility.allows_optional(channel)
+                && subscription.wants(channel)
+                && subscription.wants_thread(thread)
         }
         Err(_) => false,
     }
+}
+
+fn string_array(value: &Value, key: &str) -> Vec<String> {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn push_text(tx: &mpsc::Sender<Message>, lagging: &AtomicBool, text: String) -> bool {
@@ -445,86 +501,162 @@ fn push_sync_required(
 }
 
 /// Returns false when the connection should be closed (queue gone).
+struct ClientContext<'a> {
+    state: &'a ChannelsState,
+    identity: &'a Identity,
+    visibility: &'a Visibility,
+    access: &'a mut ThreadAccess,
+    out_tx: &'a mpsc::Sender<Message>,
+    lagging: &'a AtomicBool,
+}
+
 async fn handle_client_message(
     value: Value,
-    state: &ChannelsState,
-    identity: &Identity,
     subscription: &mut Subscription,
-    visibility: &Visibility,
-    out_tx: &mpsc::Sender<Message>,
-    lagging: &AtomicBool,
+    ctx: &mut ClientContext<'_>,
 ) -> bool {
+    let ClientContext {
+        state,
+        identity,
+        visibility,
+        access,
+        out_tx,
+        lagging,
+    } = ctx;
     let kind = value.get("type").and_then(Value::as_str).unwrap_or_default();
 
     match kind {
         "ping" => push_json(out_tx, lagging, json!({ "type": "pong" })),
         "ack" => true,
         "subscribe" => {
-            let requested: Vec<String> = value
-                .get("channel_ids")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| item.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            if requested.is_empty() {
-                subscription.only = None;
+            let has_channels = value.get("channel_ids").is_some();
+            let has_threads = value.get("thread_ids").is_some();
+            if !has_channels && !has_threads {
+                // Backwards compatibility: a bare `subscribe` means "everything".
+                *subscription = Subscription::all();
                 return true;
             }
 
-            let mut valid = HashSet::new();
-            let mut invalid = Vec::new();
-            for channel_id in &requested {
-                match store::get_channel(&state.pool, channel_id).await {
-                    Ok(Some(_)) if visibility.allows(channel_id) => {
-                        valid.insert(channel_id.clone());
+            if has_channels {
+                let requested = string_array(&value, "channel_ids");
+                if requested.is_empty() {
+                    subscription.channels = None;
+                } else {
+                    let mut valid = HashSet::new();
+                    let mut invalid = Vec::new();
+                    for channel_id in &requested {
+                        match store::get_channel(&state.pool, channel_id).await {
+                            Ok(Some(_)) if visibility.allows(channel_id) => {
+                                valid.insert(channel_id.clone());
+                            }
+                            _ => invalid.push(channel_id.clone()),
+                        }
                     }
-                    _ => invalid.push(channel_id.clone()),
+                    if !invalid.is_empty() {
+                        push_error(
+                            out_tx,
+                            lagging,
+                            "unknown_channel",
+                            &format!(
+                                "ignored unknown or invisible channels: {}",
+                                invalid.join(", ")
+                            ),
+                        );
+                    }
+                    subscription.channels = if valid.is_empty() { None } else { Some(valid) };
                 }
             }
-            if !invalid.is_empty() {
-                push_error(
-                    out_tx,
-                    lagging,
-                    "unknown_channel",
-                    &format!("ignored unknown or invisible channels: {}", invalid.join(", ")),
-                );
-            }
-            if !valid.is_empty() {
-                subscription.only = Some(valid);
+
+            if has_threads {
+                let requested = string_array(&value, "thread_ids");
+                if requested.is_empty() {
+                    subscription.threads = None;
+                } else {
+                    let mut valid = HashSet::new();
+                    let mut invalid = Vec::new();
+                    for thread_id in &requested {
+                        let ok = match threads::get_thread(&state.pool, thread_id).await {
+                            Ok(Some(thread)) => {
+                                visibility.allows(&thread.channel_id)
+                                    && access.allows(&state.pool, thread_id).await
+                            }
+                            _ => false,
+                        };
+                        if ok {
+                            valid.insert(thread_id.clone());
+                        } else {
+                            invalid.push(thread_id.clone());
+                        }
+                    }
+                    if !invalid.is_empty() {
+                        push_error(
+                            out_tx,
+                            lagging,
+                            "unknown_thread",
+                            &format!(
+                                "ignored unknown or invisible threads: {}",
+                                invalid.join(", ")
+                            ),
+                        );
+                    }
+                    subscription.threads = if valid.is_empty() { None } else { Some(valid) };
+                }
             }
             true
         }
         "unsubscribe" => {
-            let requested: Vec<String> = value
-                .get("channel_ids")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| item.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            let mut current = match &subscription.only {
-                Some(set) => set.clone(),
-                None => match store::list_channels(&state.pool, true).await {
-                    Ok(channels) => channels.into_iter().map(|channel| channel.id).collect(),
-                    Err(error) => {
-                        warn!(error = %error, "channel ws could not list channels");
-                        return true;
-                    }
-                },
-            };
-            for channel_id in requested {
-                current.remove(&channel_id);
+            if value.get("channel_ids").is_some() {
+                let requested = string_array(&value, "channel_ids");
+                let mut current = match &subscription.channels {
+                    Some(set) => set.clone(),
+                    None => match store::list_channels(&state.pool, true).await {
+                        Ok(channels) => channels.into_iter().map(|channel| channel.id).collect(),
+                        Err(error) => {
+                            warn!(error = %error, "channel ws could not list channels");
+                            return true;
+                        }
+                    },
+                };
+                for channel_id in requested {
+                    current.remove(&channel_id);
+                }
+                subscription.channels = Some(current);
             }
-            subscription.only = Some(current);
+
+            if value.get("thread_ids").is_some() {
+                let requested = string_array(&value, "thread_ids");
+                let mut current = match &subscription.threads {
+                    Some(set) => set.clone(),
+                    None => {
+                        let channel_ids: Vec<String> = match &subscription.channels {
+                            Some(set) => set.iter().cloned().collect(),
+                            None => match store::list_channels(&state.pool, true).await {
+                                Ok(channels) => {
+                                    channels.into_iter().map(|channel| channel.id).collect()
+                                }
+                                Err(error) => {
+                                    warn!(error = %error, "channel ws could not list channels");
+                                    return true;
+                                }
+                            },
+                        };
+                        let mut set = HashSet::new();
+                        for channel_id in channel_ids {
+                            if let Ok(threads) =
+                                threads::list_threads(&state.pool, &channel_id, true, None, 100)
+                                    .await
+                            {
+                                set.extend(threads.into_iter().map(|thread| thread.id));
+                            }
+                        }
+                        set
+                    }
+                };
+                for thread_id in requested {
+                    current.remove(&thread_id);
+                }
+                subscription.threads = Some(current);
+            }
             true
         }
         "typing" => {
@@ -590,7 +722,8 @@ mod tests {
     #[test]
     fn visibility_and_subscription_are_both_required() {
         let subscription = Subscription {
-            only: Some(HashSet::from(["ch_1".to_string()])),
+            channels: Some(HashSet::from(["ch_1".to_string()])),
+            threads: None,
         };
         let visible = Visibility::Only(HashSet::from(["ch_1".to_string()]));
         let hidden = Visibility::Only(HashSet::from(["ch_2".to_string()]));
@@ -600,6 +733,38 @@ mod tests {
         assert!(!deliverable(&event(1, "ch_1"), &hidden, &subscription));
         // Visible but not subscribed (narrowed away).
         assert!(!deliverable(&event(1, "ch_2"), &Visibility::All, &subscription));
+    }
+
+    #[test]
+    fn thread_subscription_narrows_thread_events_only() {
+        let subscription = Subscription {
+            channels: None,
+            threads: Some(HashSet::from(["th_1".to_string()])),
+        };
+
+        let mut event = ChannelEvent {
+            seq: 1,
+            kind: "message.create".into(),
+            channel_id: Some("ch_1".into()),
+            data: json!({ "thread_id": "th_1" }),
+        };
+        assert!(deliverable(&event, &Visibility::All, &subscription));
+
+        event.data = json!({ "thread_id": "th_2" });
+        assert!(!deliverable(&event, &Visibility::All, &subscription));
+
+        // Channel timeline messages are still delivered.
+        event.data = json!({});
+        assert!(deliverable(&event, &Visibility::All, &subscription));
+
+        // Thread metadata for other threads is narrowed away too.
+        let other_thread = ChannelEvent {
+            seq: 2,
+            kind: "thread.update".into(),
+            channel_id: Some("ch_1".into()),
+            data: json!({ "id": "th_2", "archived": true }),
+        };
+        assert!(!deliverable(&other_thread, &Visibility::All, &subscription));
     }
 
     #[tokio::test]
@@ -627,7 +792,8 @@ mod tests {
         })
         .to_string();
         let subscription = Subscription {
-            only: Some(HashSet::from(["ch_2".to_string()])),
+            channels: Some(HashSet::from(["ch_2".to_string()])),
+            threads: None,
         };
         assert!(!should_deliver(&typing, &Visibility::All, &subscription));
         assert!(should_deliver(&typing, &Visibility::All, &Subscription::all()));

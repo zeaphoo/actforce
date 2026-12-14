@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use crate::channels::error::ChannelsError;
+use crate::channels::kinds;
 use crate::channels::models::{
     Channel, ChannelCreateRequest, ChannelEvent, ChannelKind, ChannelMessage,
     ChannelUpdateRequest, MessageCreateRequest, MessageUpdateRequest, MessagesQuery,
@@ -214,7 +215,7 @@ pub async fn create(
 ) -> Result<Json<Channel>, ChannelsError> {
     let identity = resolve_identity(&state.pool, &headers).await?;
     let kind = match request.kind.as_deref() {
-        None => ChannelKind::Text,
+        None => ChannelKind::Chat,
         Some(value) => ChannelKind::parse(value).ok_or_else(|| {
             ChannelsError::bad_request(
                 "invalid_kind",
@@ -222,6 +223,13 @@ pub async fn create(
             )
         })?,
     };
+
+    if kind == ChannelKind::Support {
+        return Err(ChannelsError::bad_request(
+            "use_support_endpoint",
+            "create support inboxes through /api/support/inboxes",
+        ));
+    }
 
     let name = request
         .name
@@ -245,7 +253,7 @@ pub async fn create(
     recipients.dedup();
 
     match kind {
-        ChannelKind::Text | ChannelKind::Category => {
+        ChannelKind::Chat | ChannelKind::Category | ChannelKind::Support => {
             if name.is_none() {
                 return Err(ChannelsError::bad_request(
                     "name_required",
@@ -263,18 +271,68 @@ pub async fn create(
         }
     }
 
+    let settings = request.settings.unwrap_or_else(|| json!({}));
+    kinds::validate_settings(kind, &settings)
+        .map_err(|reason| ChannelsError::bad_request("invalid_settings", reason))?;
+
     let (channel, event) = store::create_channel(
         &state.pool,
-        &identity.id,
-        kind,
-        name,
-        request.topic.as_deref().map(str::trim),
-        request.position.unwrap_or(0),
-        &recipients,
+        store::NewChannel {
+            owner_identity_id: &identity.id,
+            kind,
+            name,
+            topic: request.topic.as_deref().map(str::trim),
+            position: request.position.unwrap_or(0),
+            recipients: &recipients,
+            settings: &settings,
+        },
     )
     .await?;
     broadcast_event(&state, &event);
     Ok(Json(channel))
+}
+
+/// Identities the caller may start a DM with. Channels use identity ids (not
+/// user ids) as participants, so the sidebar needs this list to build a DM.
+#[derive(Debug, serde::Serialize)]
+pub struct IdentitySummary {
+    pub id: String,
+    pub display_name: String,
+}
+
+pub async fn list_identities(
+    State(state): State<ChannelsState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<IdentitySummary>>, ChannelsError> {
+    resolve_identity(&state.pool, &headers).await?;
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        r#"
+        SELECT ui.id, u.display_name
+        FROM user_identities ui
+        JOIN users u ON u.id = ui.user_id
+        ORDER BY COALESCE(u.display_name, ui.id) ASC
+        LIMIT 500
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, display_name)| IdentitySummary {
+                display_name: display_name
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| display_fallback(&id)),
+                id,
+            })
+            .collect(),
+    ))
+}
+
+/// `GET /api/channel-kinds` (also mounted as `/api/channels/kinds`): the kind
+/// matrix clients render from, so they never branch on `kind` themselves.
+pub async fn channel_kinds() -> Json<Value> {
+    Json(json!({ "kinds": kinds::all_kinds() }))
 }
 
 pub async fn get(
@@ -313,6 +371,11 @@ pub async fn update(
         }
     }
 
+    if let Some(settings) = request.settings.as_ref() {
+        kinds::validate_settings(channel.kind, settings)
+            .map_err(|reason| ChannelsError::bad_request("invalid_settings", reason))?;
+    }
+
     let updated = store::update_channel(
         &state.pool,
         &channel_id,
@@ -321,6 +384,7 @@ pub async fn update(
             topic: request.topic.as_deref().map(str::trim).or(channel.topic.as_deref()),
             position: request.position,
             archived: request.archived,
+            settings: request.settings,
         },
     )
     .await?
@@ -368,7 +432,7 @@ pub async fn list_messages(
 
     let messages = store::list_messages(
         &state.pool,
-        &channel_id,
+        store::MessageScope::Channel(&channel_id),
         query.before.as_deref(),
         query.after.as_deref(),
         query.limit.unwrap_or(50),
@@ -377,7 +441,7 @@ pub async fn list_messages(
     Ok(Json(messages))
 }
 
-fn validate_message_payload(
+pub(crate) fn validate_message_payload(
     request: &MessageCreateRequest,
 ) -> Result<(), ChannelsError> {
     let content = request.content.trim();
@@ -446,11 +510,20 @@ pub async fn create_message(
 ) -> Result<Json<ChannelMessage>, ChannelsError> {
     let identity = resolve_identity(&state.pool, &headers).await?;
     let channel = visible_channel(&state, &identity, &channel_id).await?;
-    if !channel.kind.accepts_messages() {
-        return Err(ChannelsError::bad_request(
-            "not_a_message_channel",
-            "this channel kind does not accept messages",
-        ));
+    match kinds::capabilities(channel.kind).channel_messages {
+        kinds::ChannelMessagePolicy::Allowed => {}
+        kinds::ChannelMessagePolicy::ThreadsOnly => {
+            return Err(ChannelsError::bad_request(
+                "use_thread_endpoint",
+                "this channel kind only accepts messages inside a thread",
+            ))
+        }
+        kinds::ChannelMessagePolicy::Forbidden => {
+            return Err(ChannelsError::bad_request(
+                "not_a_message_channel",
+                "this channel kind does not accept messages",
+            ))
+        }
     }
     validate_message_payload(&request)?;
 
@@ -488,6 +561,7 @@ pub async fn create_message(
             mentions: &mentions,
             reference_id: request.reference_id.as_deref(),
             client_msg_id,
+            thread_id: None,
         },
     )
     .await?;
@@ -563,6 +637,73 @@ pub async fn remove_message(
 // Sync
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Deserialize)]
+pub struct ReadRequest {
+    /// The newest message the caller has seen. Omitted means "everything so far".
+    pub last_message_id: Option<String>,
+}
+
+/// `GET /api/channels/unread` — derived counts, filtered by the same visibility
+/// and private-thread rules as every other read path.
+pub async fn unread(
+    State(state): State<ChannelsState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ChannelsError> {
+    let identity = resolve_identity(&state.pool, &headers).await?;
+    let visibility = visibility_for(&state, &identity).await?;
+    let mut access = crate::channels::threads::ThreadAccess::with_visibility(
+        identity.id.clone(),
+        identity.is_admin,
+        state.thread_visibility.clone(),
+    );
+
+    let counts = store::unread_counts(&state.pool, &identity.id).await?;
+    let mut channels = Vec::new();
+    let mut threads = Vec::new();
+    for entry in counts {
+        if !visibility.allows(&entry.channel_id) {
+            continue;
+        }
+        match entry.thread_id {
+            None => channels.push(json!({
+                "channel_id": entry.channel_id,
+                "count": entry.count,
+            })),
+            Some(thread_id) => {
+                if access.allows(&state.pool, &thread_id).await {
+                    threads.push(json!({
+                        "thread_id": thread_id,
+                        "channel_id": entry.channel_id,
+                        "count": entry.count,
+                    }));
+                }
+            }
+        }
+    }
+
+    Ok(Json(json!({ "channels": channels, "threads": threads })))
+}
+
+/// `POST /api/channels/{id}/read` — advance the channel timeline cursor.
+pub async fn mark_read(
+    State(state): State<ChannelsState>,
+    headers: HeaderMap,
+    Path(channel_id): Path<String>,
+    Json(request): Json<ReadRequest>,
+) -> Result<Json<Value>, ChannelsError> {
+    let identity = resolve_identity(&state.pool, &headers).await?;
+    visible_channel(&state, &identity, &channel_id).await?;
+
+    let sort_key = store::mark_read(
+        &state.pool,
+        &identity.id,
+        store::MessageScope::Channel(&channel_id),
+        request.last_message_id.as_deref(),
+    )
+    .await?;
+    Ok(Json(json!({ "last_sort_key": sort_key })))
+}
+
 pub async fn sync(
     State(state): State<ChannelsState>,
     headers: HeaderMap,
@@ -590,10 +731,31 @@ pub async fn sync(
     }
     let next = events.last().map(|event| event.seq).unwrap_or(since);
 
-    let events = events
-        .into_iter()
-        .filter(|event| visibility.allows_optional(event.channel_id.as_deref()))
-        .collect();
+    // Visibility is evaluated per event, exactly like the WebSocket replay:
+    // private threads must not leak through `sync` either.
+    let mut access = crate::channels::threads::ThreadAccess::with_visibility(
+        identity.id.clone(),
+        identity.is_admin,
+        state.thread_visibility.clone(),
+    );
+    let mut visible = Vec::with_capacity(events.len());
+    for event in events {
+        if !visibility.allows_optional(event.channel_id.as_deref()) {
+            continue;
+        }
+        if !crate::channels::threads::event_allowed(
+            &state.pool,
+            &mut access,
+            &event.kind,
+            &event.data,
+        )
+        .await
+        {
+            continue;
+        }
+        visible.push(event);
+    }
+    let events = visible;
 
     Ok(Json(SyncResponse {
         events,
@@ -684,6 +846,93 @@ mod tests {
         let (status, body) = call(&app, "GET", "/", None, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert_eq!(body["code"], "identity_required");
+    }
+
+    #[tokio::test]
+    async fn channel_settings_are_validated_per_kind() {
+        let pool = migrated_pool().await;
+        let app = app(pool);
+
+        let (status, body) = call(
+            &app,
+            "POST",
+            "/",
+            Some("ui_alice"),
+            Some(json!({"name": "产品", "settings": {"slowmode_secs": 30}})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["settings"]["slowmode_secs"], 30);
+
+        let (status, body) = call(
+            &app,
+            "POST",
+            "/",
+            Some("ui_alice"),
+            Some(json!({"name": "拼错", "settings": {"slow_mode": 30}})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["code"], "invalid_settings");
+
+        let (status, body) = call(
+            &app,
+            "POST",
+            "/",
+            Some("ui_alice"),
+            Some(json!({"kind": "dm", "recipients": ["ui_bob"], "settings": {"x": 1}})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["code"], "invalid_settings");
+    }
+
+    #[tokio::test]
+    async fn identities_lists_linked_accounts_only() {
+        let pool = migrated_pool().await;
+        sqlx::query(
+            "INSERT INTO users (id, login_id, display_name) VALUES ('u1', 'alice', 'Alice')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE user_identities SET user_id = 'u1' WHERE id = 'ui_alice'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let app = app(pool);
+        let (status, body) = call(&app, "GET", "/identities", Some("ui_alice"), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let list = body.as_array().unwrap();
+        assert_eq!(list.len(), 1, "anonymous identities are not DM candidates");
+        assert_eq!(list[0]["id"], "ui_alice");
+        assert_eq!(list[0]["display_name"], "Alice");
+    }
+
+    #[tokio::test]
+    async fn kind_matrix_is_exposed() {
+        let pool = migrated_pool().await;
+        let app = app(pool);
+
+        let (status, body) = call(&app, "GET", "/kinds", None, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let kinds = body["kinds"].as_array().unwrap();
+        let chat = kinds
+            .iter()
+            .find(|kind| kind["kind"] == "chat")
+            .expect("chat kind");
+        assert_eq!(chat["capabilities"]["channel_messages"], "allowed");
+        assert_eq!(
+            chat["capabilities"]["threads"],
+            json!(["public", "private"])
+        );
+        assert_eq!(chat["capabilities"]["presentation"], "timeline");
+        assert!(chat["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field == "slowmode_secs"));
     }
 
     #[tokio::test]
@@ -888,6 +1137,53 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["attachments"][0]["filename"], "a.pdf");
+    }
+
+    #[tokio::test]
+    async fn unread_counts_and_mark_read_endpoint() {
+        let pool = migrated_pool().await;
+        let app = app(pool);
+
+        let (_, channel) = call(
+            &app,
+            "POST",
+            "/",
+            Some("ui_alice"),
+            Some(json!({"name": "chat"})),
+        )
+        .await;
+        let channel_id = channel["id"].as_str().unwrap().to_string();
+
+        call(
+            &app,
+            "POST",
+            &format!("/{channel_id}/messages"),
+            Some("ui_bob"),
+            Some(json!({"content": "hi"})),
+        )
+        .await;
+
+        let (status, body) = call(&app, "GET", "/unread", Some("ui_alice"), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["channels"][0]["channel_id"], channel_id);
+        assert_eq!(body["channels"][0]["count"], 1);
+
+        // The sender's own message is never unread for them.
+        let (_, body) = call(&app, "GET", "/unread", Some("ui_bob"), None).await;
+        assert!(body["channels"].as_array().unwrap().is_empty());
+
+        let (status, body) = call(
+            &app,
+            "POST",
+            &format!("/{channel_id}/read"),
+            Some("ui_alice"),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        let (_, body) = call(&app, "GET", "/unread", Some("ui_alice"), None).await;
+        assert!(body["channels"].as_array().unwrap().is_empty());
     }
 
     #[tokio::test]
