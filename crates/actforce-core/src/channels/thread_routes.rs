@@ -216,7 +216,7 @@ pub async fn create(
     if channel.kind == crate::channels::models::ChannelKind::Support {
         return Err(ChannelsError::bad_request(
             "use_support_endpoint",
-            "support tickets are created through /api/support/inboxes/{id}/cases",
+            "support tickets are created through /api/channels/{id}/support/cases",
         ));
     }
     let thread = create_thread(&state, &identity, &channel, request, None).await?;
@@ -410,6 +410,7 @@ pub async fn create_message(
             mentions: &mentions,
             reference_id: request.reference_id.as_deref(),
             client_msg_id,
+            external_id: None,
         },
     )
     .await?;

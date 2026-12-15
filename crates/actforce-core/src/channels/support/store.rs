@@ -1,58 +1,18 @@
-//! SQLite persistence for support inboxes and tickets.
+//! SQLite persistence for support tickets.
 //!
-//! An inbox is a `channels` row (`kind = 'support'`) whose settings live in
-//! `channels.settings`. A ticket is a `threads` row under the inbox with a 1:1
-//! `support_cases` side row pointing at an `external_contacts` row.
+//! A `support` channel is a normal `channels` row; a ticket is a `threads` row
+//! under it with a 1:1 `support_cases` side row pointing at an
+//! `external_contacts` row.
 
 use serde_json::{json, Value};
 use sqlx::FromRow;
 
 use crate::channels::error::ChannelsError;
-use crate::channels::kinds::{self, SupportSettings, DEFAULT_THREAD_SILENCE_MINUTES};
-use crate::channels::models::{
-    Channel, ChannelEvent, ChannelKind, ChannelMessage, SenderKind,
-};
-use crate::channels::store::{self, MessageScope, NewChannel, NewMessage};
+use crate::channels::models::{ChannelEvent, ChannelMessage, SenderKind};
+use crate::channels::store::{self, MessageScope, NewMessage};
 use crate::channels::threads::{self, NewThread, ThreadUpdate};
-use crate::channels::support::models::{
-    Case, Inbox, InboxCreateRequest, InboxUpdateRequest,
-};
+use crate::channels::support::models::Case;
 use crate::database::DbPool;
-
-fn public_key() -> String {
-    // Capability URL for the widget; 64 hex chars is plenty of entropy.
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
-}
-
-fn settings_of(channel: &Channel) -> SupportSettings {
-    serde_json::from_value(channel.settings.clone()).unwrap_or_default()
-}
-
-fn inbox_from_channel(channel: Channel) -> Inbox {
-    let settings = settings_of(&channel);
-    Inbox {
-        channel_id: channel.id,
-        name: channel.name,
-        topic: channel.topic,
-        archived: channel.archived,
-        public_key: settings.public_key.unwrap_or_default(),
-        auto_reply: settings.auto_reply.unwrap_or_else(|| "all".to_string()),
-        greeting: settings.greeting,
-        offline_message: settings.offline_message,
-        default_locale: settings
-            .default_locale
-            .unwrap_or_else(|| "zh-CN".to_string()),
-        thread_silence_minutes: settings
-            .thread_silence_minutes
-            .unwrap_or(DEFAULT_THREAD_SILENCE_MINUTES),
-        created_at: channel.created_at,
-        updated_at: channel.updated_at,
-    }
-}
 
 #[derive(Debug, FromRow)]
 struct CaseRow {
@@ -112,159 +72,25 @@ const CASE_SELECT: &str = r#"
 "#;
 
 // ---------------------------------------------------------------------------
-// Inboxes (support channels + channels.settings)
-// ---------------------------------------------------------------------------
-
-pub async fn fetch_inbox(pool: &DbPool, channel_id: &str) -> Result<Option<Inbox>, ChannelsError> {
-    let Some(channel) = store::get_channel(pool, channel_id).await? else {
-        return Ok(None);
-    };
-    if channel.kind != ChannelKind::Support {
-        return Ok(None);
-    }
-    Ok(Some(inbox_from_channel(channel)))
-}
-
-pub async fn list_inboxes(pool: &DbPool) -> Result<Vec<Inbox>, ChannelsError> {
-    let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT id FROM channels WHERE kind = 'support' ORDER BY position ASC, id ASC",
-    )
-    .fetch_all(pool)
-    .await?;
-
-    let mut inboxes = Vec::with_capacity(rows.len());
-    for (id,) in rows {
-        if let Some(inbox) = fetch_inbox(pool, &id).await? {
-            inboxes.push(inbox);
-        }
-    }
-    Ok(inboxes)
-}
-
-pub async fn create_inbox(
-    pool: &DbPool,
-    owner_identity_id: &str,
-    request: &InboxCreateRequest,
-) -> Result<(Inbox, ChannelEvent), ChannelsError> {
-    let name = request.name.trim();
-    if name.is_empty() {
-        return Err(ChannelsError::bad_request(
-            "invalid_name",
-            "inbox name is required",
-        ));
-    }
-
-    let settings = SupportSettings {
-        public_key: Some(public_key()),
-        auto_reply: Some(
-            request
-                .auto_reply
-                .clone()
-                .unwrap_or_else(|| "all".to_string()),
-        ),
-        greeting: request.greeting.clone(),
-        offline_message: request.offline_message.clone(),
-        default_locale: Some(
-            request
-                .default_locale
-                .clone()
-                .unwrap_or_else(|| "zh-CN".to_string()),
-        ),
-        thread_silence_minutes: Some(
-            request
-                .thread_silence_minutes
-                .unwrap_or(DEFAULT_THREAD_SILENCE_MINUTES),
-        ),
-    };
-    let value = serde_json::to_value(&settings).unwrap_or_else(|_| json!({}));
-    kinds::validate_settings(ChannelKind::Support, &value)
-        .map_err(|reason| ChannelsError::bad_request("invalid_settings", reason))?;
-
-    let (channel, event) = store::create_channel(
-        pool,
-        NewChannel {
-            owner_identity_id,
-            kind: ChannelKind::Support,
-            name: Some(name),
-            topic: request.topic.as_deref(),
-            position: 0,
-            recipients: &[],
-            settings: &value,
-        },
-    )
-    .await?;
-
-    let inbox = inbox_from_channel(channel);
-    Ok((inbox, event))
-}
-
-pub async fn update_inbox(
-    pool: &DbPool,
-    channel_id: &str,
-    request: &InboxUpdateRequest,
-) -> Result<Option<(Inbox, ChannelEvent)>, ChannelsError> {
-    let Some(channel) = store::get_channel(pool, channel_id).await? else {
-        return Ok(None);
-    };
-    if channel.kind != ChannelKind::Support {
-        return Ok(None);
-    }
-
-    let mut settings = settings_of(&channel);
-    if let Some(auto_reply) = request.auto_reply.clone() {
-        settings.auto_reply = Some(auto_reply);
-    }
-    if let Some(greeting) = request.greeting.clone() {
-        settings.greeting = Some(greeting);
-    }
-    if let Some(offline_message) = request.offline_message.clone() {
-        settings.offline_message = Some(offline_message);
-    }
-    if let Some(default_locale) = request.default_locale.clone() {
-        settings.default_locale = Some(default_locale);
-    }
-    if let Some(minutes) = request.thread_silence_minutes {
-        settings.thread_silence_minutes = Some(minutes);
-    }
-    if settings.public_key.is_none() {
-        settings.public_key = Some(public_key());
-    }
-
-    let value = serde_json::to_value(&settings).unwrap_or_else(|_| json!({}));
-    kinds::validate_settings(ChannelKind::Support, &value)
-        .map_err(|reason| ChannelsError::bad_request("invalid_settings", reason))?;
-
-    let updated = store::update_channel(
-        pool,
-        channel_id,
-        store::ChannelUpdate {
-            name: request.name.as_deref(),
-            topic: request.topic.as_deref(),
-            position: None,
-            archived: request.archived,
-            settings: Some(value),
-        },
-    )
-    .await?
-    .ok_or(ChannelsError::NotFound("inbox"))?;
-
-    Ok(Some((inbox_from_channel(updated.0), updated.1)))
-}
-
-pub async fn delete_inbox(
-    pool: &DbPool,
-    channel_id: &str,
-) -> Result<Option<ChannelEvent>, ChannelsError> {
-    store::delete_channel(pool, channel_id).await
-}
-
-// ---------------------------------------------------------------------------
 // External contacts
 // ---------------------------------------------------------------------------
 
 /// Upsert the external person for `(channel, external_key)` and return its id.
 pub async fn upsert_contact(
     pool: &DbPool,
+    channel_id: &str,
+    external_key: &str,
+    display_name: &str,
+    email: Option<&str>,
+    reply_to: Option<&str>,
+) -> Result<String, ChannelsError> {
+    let mut conn = pool.acquire().await?;
+    upsert_contact_conn(&mut conn, channel_id, external_key, display_name, email, reply_to).await
+}
+
+/// Transaction-scoped variant of [`upsert_contact`].
+pub(crate) async fn upsert_contact_conn(
+    conn: &mut sqlx::SqliteConnection,
     channel_id: &str,
     external_key: &str,
     display_name: &str,
@@ -296,7 +122,7 @@ pub async fn upsert_contact(
     .bind(reply_to)
     .bind(&now)
     .bind(&now)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
 
     let row: (String,) = sqlx::query_as(
@@ -304,7 +130,7 @@ pub async fn upsert_contact(
     )
     .bind(channel_id)
     .bind(external_key)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?;
     Ok(row.0)
 }
@@ -522,9 +348,10 @@ pub async fn send_case_message(
     case: &Case,
     reply: CaseReply<'_>,
 ) -> Result<(ChannelMessage, Option<ChannelEvent>), ChannelsError> {
-    let (message, event) = store::create_message(
-        pool,
-        NewMessage {
+    let mut tx = pool.begin().await?;
+    let (message, event) = store::create_message_conn(
+        &mut tx,
+        &NewMessage {
             channel_id: &case.channel_id,
             thread_id: Some(&case.thread_id),
             sender_id: reply.sender_id,
@@ -536,6 +363,7 @@ pub async fn send_case_message(
             mentions: &[],
             reference_id: None,
             client_msg_id: reply.client_msg_id,
+            external_id: None,
         },
     )
     .await?;
@@ -547,16 +375,33 @@ pub async fn send_case_message(
     .bind(&now)
     .bind(&now)
     .bind(&case.thread_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
-    if let Some(connector_id) = case.connector_id.as_deref() {
-        // TODO(email-connector): fold the enqueue into the message transaction.
+    // Reply through the connector the ticket last came in on; if the ticket was
+    // created manually, fall back to the channel's earliest bound connector.
+    let connector_id: Option<String> = match case.connector_id.clone() {
+        Some(id) => Some(id),
+        None => {
+            let row: Option<(String,)> = sqlx::query_as(
+                "SELECT connector_id FROM channel_connectors \
+                 WHERE channel_id = ? ORDER BY created_at ASC, connector_id ASC LIMIT 1",
+            )
+            .bind(&case.channel_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            row.map(|(id,)| id)
+        }
+    };
+    if let Some(connector_id) = connector_id.as_deref() {
+        // Same transaction: a reply can never show as sent without a delivery
+        // row (and a retry with the same client_msg_id is a no-op).
         sqlx::query(
             r#"
             INSERT INTO outbox
                 (message_id, connector_id, thread_id, state, attempts, next_attempt_at, created_at)
             VALUES (?, ?, ?, 'pending', 0, ?, ?)
+            ON CONFLICT(message_id) DO NOTHING
             "#,
         )
         .bind(&message.id)
@@ -564,10 +409,11 @@ pub async fn send_case_message(
         .bind(&case.thread_id)
         .bind(&now)
         .bind(&now)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     }
 
+    tx.commit().await?;
     Ok((message, event))
 }
 
@@ -593,6 +439,7 @@ pub async fn create_case_note(
             mentions: &[],
             reference_id: None,
             client_msg_id: None,
+            external_id: None,
         },
     )
     .await
@@ -632,4 +479,62 @@ pub async fn inbox_stats(
         "open": open,
         "closed": total - open,
     }))
+}
+
+/// Test helper: create a `support` channel the way the API does.
+#[cfg(test)]
+pub(crate) async fn create_support_channel_for_test(pool: &DbPool, name: &str) -> String {
+    let settings = json!({});
+    let (channel, _) = store::create_channel(
+        pool,
+        crate::channels::store::NewChannel {
+            owner_identity_id: "ui_owner",
+            kind: crate::channels::models::ChannelKind::Support,
+            name: Some(name),
+            topic: None,
+            position: 0,
+            recipients: &[],
+            settings: &settings,
+        },
+    )
+    .await
+    .unwrap();
+    channel.id
+}
+
+/// Test helper: insert a connector row and bind it to a channel.
+#[cfg(test)]
+pub(crate) async fn insert_connector_for_test(
+    pool: &DbPool,
+    id: &str,
+    channel_id: &str,
+    provider: &str,
+    account_key: &str,
+) {
+    let now = store::now_iso();
+    sqlx::query(
+        r#"
+        INSERT INTO connectors
+            (id, provider, account_key, display_name, config, secrets, status,
+             created_at, updated_at)
+        VALUES (?, ?, ?, '邮箱', '{}', '{}', 'pending', ?, ?)
+        "#,
+    )
+    .bind(id)
+    .bind(provider)
+    .bind(account_key)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO channel_connectors (channel_id, connector_id, created_at) VALUES (?, ?, ?)",
+    )
+    .bind(channel_id)
+    .bind(id)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
 }

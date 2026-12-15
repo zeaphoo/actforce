@@ -90,11 +90,15 @@
 
 ## 8. 前端最小面
 
+> **口径已修订**：不新建 `/support` 页面。收件箱就是聊天页里的 `kind='support'` 频道，
+> `presentation: thread_list` 已是工单卡片列表；前端工作改为在聊天页内对接 `/api/support/*`
+> （详见 `add-email-connector` 任务 §10）。
+
 - [ ] 8.1 `web/src/lib/support.js`：`/api/support/*` 客户端与错误码映射
-- [ ] 8.2 `web/src/pages/SupportPage.jsx`：收件箱切换、工单列表（状态/指派人/未读）、会话（复用 `@actforce/chat-ui`）、回复框、`mode` 切换、草稿确认
-- [ ] 8.3 `web/src/components/support/`：`CaseList`、`CaseHeader`、`ConnectorForm`（含「测试连接」与凭据脱敏）、`FaqEditor`、`AgentList`、`WidgetEmbed`（展示嵌入码与 `allowed_origins` 提示）
-- [ ] 8.4 路由与导航：`App.jsx` 增加 `/support`，仅在 `support.basic` 可用时显示入口；i18n 补 `zh` / `en`
-- [ ] 8.5 坐席视角的失败可见性：outbox `dead` 时在工单内展示「发送失败/重试」，草稿未发送有明确状态
+- [ ] 8.2 聊天页 `thread_list` 与工单面板对接 support API（工单列表、新建、回复/备注、关闭/重开）
+- [ ] 8.3 客服设置面板（限 owner/admin）：收件箱设置 + 邮件 Connector 表单（测试连接、凭据脱敏）
+- [ ] 8.4 `ChatSidebar` 新建下拉增加「客服收件箱」；i18n 补 `zh` / `en`
+- [ ] 8.5 失败可见性：outbox `dead` 时在工单内展示「发送失败/重试」
 - [ ] 8.6 移动端仅保证可读可用，不做专项适配（记为后续 polish）
 
 ## 9. 授权、文档与运维

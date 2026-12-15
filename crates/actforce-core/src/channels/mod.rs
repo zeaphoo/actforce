@@ -27,6 +27,8 @@ use axum::Router;
 use tracing::{info, warn};
 
 use crate::channels::hub::{ChannelHub, TypingTracker};
+use crate::channels::support::connectors::crypto::SecretStore;
+use crate::channels::support::connectors::Registry;
 use crate::channels::visibility::{ChannelVisibility, InheritChannel, ThreadVisibility, WorkspaceVisible};
 use crate::database::DbPool;
 
@@ -43,6 +45,11 @@ pub struct ChannelsState {
     /// Thread-level predicate used by the push and sync paths. Defaults to
     /// "inherit the channel, private threads only for members".
     pub thread_visibility: Arc<dyn ThreadVisibility>,
+    /// External channel connectors available in this build.
+    pub connectors: Arc<Registry>,
+    /// Credential encryption key. `None` means "load the process-wide key on
+    /// first use" (tests inject a fixed key instead).
+    secrets: Option<Arc<SecretStore>>,
 }
 
 impl ChannelsState {
@@ -57,7 +64,26 @@ impl ChannelsState {
             typing: Arc::new(TypingTracker::default()),
             visibility,
             thread_visibility: Arc::new(InheritChannel),
+            connectors: Arc::new(crate::channels::support::connectors::builtin()),
+            secrets: None,
         }
+    }
+
+    pub fn with_connectors(mut self, connectors: Arc<Registry>) -> Self {
+        self.connectors = connectors;
+        self
+    }
+
+    pub fn with_secret_store(mut self, secrets: Arc<SecretStore>) -> Self {
+        self.secrets = Some(secrets);
+        self
+    }
+
+    /// Credential store: injected in tests, otherwise the process-wide key.
+    pub fn secret_store(&self) -> Arc<SecretStore> {
+        self.secrets
+            .clone()
+            .unwrap_or_else(|| Arc::new(SecretStore::global()))
     }
 
     pub fn with_channel_visibility(mut self, visibility: Arc<dyn ChannelVisibility>) -> Self {
@@ -86,6 +112,35 @@ pub fn router() -> Router<ChannelsState> {
             get(routes::get)
                 .patch(routes::update)
                 .delete(routes::remove),
+        )
+        .route(
+            "/{channel_id}/settings",
+            axum::routing::patch(routes::patch_settings),
+        )
+        .route(
+            "/{channel_id}/agent",
+            axum::routing::patch(routes::patch_agent),
+        )
+        .route(
+            "/{channel_id}/appearance",
+            axum::routing::patch(routes::patch_appearance),
+        )
+        .route(
+            "/{channel_id}/support/cases",
+            get(support::routes::list_cases).post(support::routes::create_case),
+        )
+        .route(
+            "/{channel_id}/support/stats",
+            get(support::routes::channel_stats),
+        )
+        .route(
+            "/{channel_id}/connectors",
+            get(support::connectors::routes::list_channel_connectors)
+                .post(support::connectors::routes::bind_connector),
+        )
+        .route(
+            "/{channel_id}/connectors/{connector_id}",
+            axum::routing::delete(support::connectors::routes::unbind_connector),
         )
         .route(
             "/{channel_id}/read",
@@ -206,6 +261,10 @@ mod tests {
 
         // Reverse order, newest first: each layer references the one below it,
         // and dropping a parent while a child still points at it fails.
+        sqlx::raw_sql(include_str!("../../migrations/0008_channel_connectors.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::raw_sql(include_str!("../../migrations/0007_support.down.sql"))
             .execute(&pool)
             .await
@@ -226,7 +285,7 @@ mod tests {
         let tables: Vec<(String,)> = sqlx::query_as(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND (name IN \
              ('channels', 'channel_messages', 'channel_events', 'threads', 'thread_members', 'channel_reads', \
-              'connectors', 'external_contacts', 'support_cases', 'outbox') \
+              'connectors', 'channel_connectors', 'external_contacts', 'support_cases', 'outbox') \
              OR name LIKE 'support_%')",
         )
         .fetch_all(&pool)

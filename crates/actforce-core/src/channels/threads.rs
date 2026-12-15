@@ -209,6 +209,64 @@ pub async fn create_thread(
     Ok((thread, event))
 }
 
+/// Same as `create_thread` but inside a caller-owned transaction. The caller
+/// MUST have validated the channel kind (threads capability) and MUST pass
+/// `root_message_id: None` / `is_private: false` (inbound ticket creation).
+pub(crate) async fn create_thread_conn(
+    conn: &mut SqliteConnection,
+    new: NewThread<'_>,
+) -> Result<(Thread, ChannelEvent), ChannelsError> {
+    if new.is_private {
+        return Err(ChannelsError::bad_request(
+            "private_threads_not_supported",
+            "inbound ticket threads are never private",
+        ));
+    }
+    if new.root_message_id.is_some() {
+        return Err(ChannelsError::bad_request(
+            "invalid_root_message",
+            "inbound ticket threads have no root message",
+        ));
+    }
+    validate_auto_archive(new.auto_archive_duration)?;
+
+    let (id, _) = snowflake::next();
+    let now = now_iso();
+    let settings = serde_json::to_string(&new.settings).unwrap_or_else(|_| "{}".into());
+
+    sqlx::query(
+        r#"
+        INSERT INTO threads
+            (id, channel_id, root_message_id, owner_identity_id, name, is_private, archived,
+             locked, auto_archive_duration, settings, last_message_id, message_count,
+             created_at, updated_at, archived_at)
+        VALUES (?, ?, NULL, ?, ?, 0, 0, 0, ?, ?, NULL, 0, ?, ?, NULL)
+        "#,
+    )
+    .bind(&id)
+    .bind(new.channel_id)
+    .bind(new.owner_identity_id)
+    .bind(new.name)
+    .bind(new.auto_archive_duration)
+    .bind(&settings)
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *conn)
+    .await?;
+
+    let thread = fetch_thread(conn, &id)
+        .await?
+        .ok_or_else(|| ChannelsError::internal("created thread disappeared"))?;
+    let event = append_event(
+        conn,
+        "thread.create",
+        Some(new.channel_id),
+        to_value(&thread)?,
+    )
+    .await?;
+    Ok((thread, event))
+}
+
 pub async fn get_thread(pool: &DbPool, id: &str) -> Result<Option<Thread>, ChannelsError> {
     let row = sqlx::query_as::<_, ThreadRow>("SELECT * FROM threads WHERE id = ?")
         .bind(id)
@@ -631,6 +689,7 @@ mod tests {
                 mentions: &[],
                 reference_id: None,
                 client_msg_id: None,
+                external_id: None,
                 thread_id: None,
             },
         )

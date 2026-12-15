@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS outbox (
                       CHECK (state IN ('pending', 'sending', 'sent', 'failed', 'dead')),
     attempts          INTEGER NOT NULL DEFAULT 0,
     next_attempt_at   DATETIME,
+    locked_at         DATETIME,                            -- claimed when state = 'sending'
     last_error        TEXT,
     sent_at           DATETIME,
     created_at        DATETIME NOT NULL

@@ -124,7 +124,7 @@ MUST NOT 新增消息、事件或联系人。
 
 #### Scenario: 读取脱敏
 
-- **WHEN** 请求 `GET /api/support/connectors/{id}`
+- **WHEN** 请求 `GET /api/connectors/{id}`
 - **THEN** 凭据字段返回占位符，不含明文
 
 #### Scenario: 字段级更新
@@ -224,7 +224,7 @@ MUST NOT 自动回复，只记录系统备注。系统 MUST 忽略退信（`mult
 
 #### Scenario: 测试连接
 
-- **WHEN** 请求 `POST /api/support/connectors/{id}/test`
+- **WHEN** 请求 `POST /api/connectors/{id}/test`
 - **THEN** 返回连通性结果与耗时，不返回凭据
 
 #### Scenario: 连续失败标记

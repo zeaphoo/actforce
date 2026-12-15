@@ -167,7 +167,7 @@ hub.broadcast(event)
 ### 14. 出站 outbox 状态机
 
 表结构（`0007_support` 已建）：`message_id PK, connector_id, thread_id, state, attempts,
-next_attempt_at, last_error, sent_at, created_at`。
+next_attempt_at, locked_at, last_error, sent_at, created_at`。
 
 ```
 pending ──claim──> sending ──ok──> sent
@@ -181,8 +181,9 @@ pending ──claim──> sending ──ok──> sent
 - **单飞**：同工单同一时刻只允许一条 `sending`（服务层用事务 + 唯一临时状态，或在 SQLite 上
   用「同一 thread 只取最老的一条 pending」），保证回复顺序；
 - **退避**：`5s → 15s → 60s → 5m → 30m → 2h → 6h`，10 次或 24h 进 `dead`；
-- **锁超时**：`state='sending'` 且更新时间超过 5 分钟 → 回 `pending`（需要一个 `locked_at`，
-  可用 `next_attempt_at` 复用或加列，见 Open Questions）；
+- **锁超时**：claim 时写 `locked_at = now`、`state='sending'`；回收任务把
+  `state='sending' AND locked_at < now - 5m` 的行改回 `pending`（`locked_at = NULL`），
+  这样进程崩溃不会让回复永远停在发送中；
 - **成功**：`state='sent', sent_at=now`，更新 connector `last_outbound_at`；
 - **失败**：`attempts+1`、`last_error`（脱敏）、`next_attempt_at = now + backoff`、`state='failed'`。
 - 内部备注（`sender_kind='system'`）永不入队。
@@ -284,7 +285,7 @@ support_cases(
 
 outbox(
   message_id PK → channel_messages, connector_id → connectors, thread_id → threads,
-  state, attempts, next_attempt_at, last_error, sent_at, created_at)
+  state, attempts, next_attempt_at, locked_at, last_error, sent_at, created_at)
 ```
 
 收件箱设置（`channels.settings`，`SupportSettings`）：`public_key`、`auto_reply`、
@@ -360,7 +361,7 @@ outbox worker（并发 4）
 
 ## Open Questions
 
-1. outbox 的锁超时回收需要 `locked_at`（0007 的 `outbox` 没有这一列）：加列（0008）还是复用
-   `next_attempt_at` 表示锁到期？（推荐 0008 加 `locked_at DATETIME`）
-2. 重扫上限 200 封是否够？要不要「只看接入后的新邮件」开关？
-3. 出站引用原文是否默认带上（当前默认引用最近一条 ≤20 行）？
+1. 重扫上限 200 封是否够？要不要「只看接入后的新邮件」开关？
+2. 出站引用原文是否默认带上（当前默认引用最近一条 ≤20 行）？
+
+> 已决议：`outbox.locked_at` 已直接加入 `0007_support`（`state='sending'` 的租约时间）。

@@ -53,6 +53,8 @@ pub enum SenderKind {
     User,
     Agent,
     System,
+    /// External person (a customer/visitor); `sender_id` is `external_contacts.id`.
+    Contact,
 }
 
 impl SenderKind {
@@ -61,6 +63,7 @@ impl SenderKind {
             Self::User => "user",
             Self::Agent => "agent",
             Self::System => "system",
+            Self::Contact => "contact",
         }
     }
 
@@ -68,6 +71,7 @@ impl SenderKind {
         match value {
             "agent" => Self::Agent,
             "system" => Self::System,
+            "contact" => Self::Contact,
             _ => Self::User,
         }
     }
@@ -83,8 +87,13 @@ pub struct Channel {
     pub owner_identity_id: String,
     pub last_message_id: Option<String>,
     pub recipients: Vec<String>,
-    /// Kind-specific settings, validated per kind by `channels::kinds`.
+    /// Core settings, validated per kind by `channels::kinds`.
     pub settings: serde_json::Value,
+    /// Agent working principles (prompt/tools/model); empty object when the
+    /// kind does not support the `agent` section.
+    pub agent: serde_json::Value,
+    /// User-visible copy (greeting/offline message/locale).
+    pub appearance: serde_json::Value,
     pub archived: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -158,6 +167,10 @@ pub struct ChannelMessage {
     pub sort_key: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_msg_id: Option<String>,
+    /// Provider message id (e.g. an email `Message-ID`). Null for internal
+    /// messages. Unique per channel; used for inbound dedupe and reply lookup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
     pub sender_id: String,
     pub sender_kind: SenderKind,
     pub sender_name: String,
@@ -192,6 +205,8 @@ pub struct ChannelUpdateRequest {
     pub topic: Option<String>,
     pub position: Option<i32>,
     pub archived: Option<bool>,
+    /// Rejected: settings have dedicated section endpoints so they can be
+    /// patched field by field (`PATCH /api/channels/{id}/settings|agent|appearance`).
     pub settings: Option<serde_json::Value>,
 }
 
@@ -288,6 +303,7 @@ mod tests {
             channel_id: "c1".into(),
             sort_key: 1_700_000_000_000_000_000,
             client_msg_id: None,
+            external_id: None,
             sender_id: "u1".into(),
             sender_kind: SenderKind::User,
             sender_name: "U".into(),
@@ -305,6 +321,20 @@ mod tests {
         let value = serde_json::to_value(&message).unwrap();
         assert!(value.get("sort_key").is_none());
         assert_eq!(value["sender_kind"], "user");
+        assert!(value.get("external_id").is_none());
+    }
+
+    #[test]
+    fn sender_kind_round_trips() {
+        for kind in [
+            SenderKind::User,
+            SenderKind::Agent,
+            SenderKind::System,
+            SenderKind::Contact,
+        ] {
+            assert_eq!(SenderKind::parse(kind.as_str()), kind);
+        }
+        assert_eq!(SenderKind::Contact.as_str(), "contact");
     }
 }
 

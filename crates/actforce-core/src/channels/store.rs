@@ -32,6 +32,8 @@ struct ChannelRow {
     last_message_id: Option<String>,
     recipients: String,
     settings: String,
+    agent: Option<String>,
+    appearance: Option<String>,
     archived: i64,
     created_at: String,
     updated_at: String,
@@ -43,6 +45,7 @@ struct MessageRow {
     channel_id: String,
     sort_key: i64,
     client_msg_id: Option<String>,
+    external_id: Option<String>,
     sender_id: String,
     sender_kind: String,
     sender_name: String,
@@ -105,6 +108,16 @@ impl From<ChannelRow> for Channel {
             last_message_id: row.last_message_id,
             recipients: parse_json(&row.recipients),
             settings: serde_json::from_str(&row.settings).unwrap_or_else(|_| serde_json::json!({})),
+            agent: row
+                .agent
+                .as_deref()
+                .and_then(|value| serde_json::from_str(value).ok())
+                .unwrap_or_else(|| json!({})),
+            appearance: row
+                .appearance
+                .as_deref()
+                .and_then(|value| serde_json::from_str(value).ok())
+                .unwrap_or_else(|| json!({})),
             archived: row.archived != 0,
             created_at: parse_ts(&row.created_at),
             updated_at: parse_ts(&row.updated_at),
@@ -119,6 +132,7 @@ impl From<MessageRow> for ChannelMessage {
             channel_id: row.channel_id,
             sort_key: row.sort_key,
             client_msg_id: row.client_msg_id,
+            external_id: row.external_id,
             sender_id: row.sender_id,
             sender_kind: SenderKind::parse(&row.sender_kind),
             sender_name: row.sender_name,
@@ -239,8 +253,8 @@ pub async fn create_channel(
         r#"
         INSERT INTO channels
             (id, kind, name, topic, position, owner_identity_id, last_message_id, recipients,
-             settings, archived, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?)
+             settings, agent, appearance, archived, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, '{}', '{}', 0, ?, ?)
         "#,
     )
     .bind(&id)
@@ -309,6 +323,8 @@ pub struct ChannelUpdate<'a> {
     pub position: Option<i32>,
     pub archived: Option<bool>,
     pub settings: Option<Value>,
+    pub agent: Option<Value>,
+    pub appearance: Option<Value>,
 }
 
 pub async fn update_channel(
@@ -326,21 +342,24 @@ pub async fn update_channel(
     let topic = update.topic.or(current.topic.as_deref());
     let position = update.position.unwrap_or(current.position);
     let archived = update.archived.unwrap_or(current.archived);
-    let settings = match update.settings {
-        Some(settings) => settings,
-        None => current.settings.clone(),
-    };
+    let settings = update.settings.unwrap_or_else(|| current.settings.clone());
+    let agent = update.agent.unwrap_or_else(|| current.agent.clone());
+    let appearance = update.appearance.unwrap_or_else(|| current.appearance.clone());
     let settings_json = serde_json::to_string(&settings).unwrap_or_else(|_| "{}".into());
+    let agent_json = serde_json::to_string(&agent).unwrap_or_else(|_| "{}".into());
+    let appearance_json = serde_json::to_string(&appearance).unwrap_or_else(|_| "{}".into());
     let now = now_iso();
 
     sqlx::query(
-        "UPDATE channels SET name = ?, topic = ?, position = ?, archived = ?, settings = ?, updated_at = ? WHERE id = ?",
+        "UPDATE channels SET name = ?, topic = ?, position = ?, archived = ?, settings = ?, agent = ?, appearance = ?, updated_at = ? WHERE id = ?",
     )
     .bind(name)
     .bind(topic)
     .bind(position)
     .bind(archived as i64)
     .bind(&settings_json)
+    .bind(&agent_json)
+    .bind(&appearance_json)
     .bind(&now)
     .bind(id)
     .execute(&mut *tx)
@@ -396,12 +415,14 @@ pub struct NewMessage<'a> {
     pub mentions: &'a [String],
     pub reference_id: Option<&'a str>,
     pub client_msg_id: Option<&'a str>,
+    /// Provider message id (external systems); unique per channel.
+    pub external_id: Option<&'a str>,
     /// `Some` writes the message into a thread instead of the channel timeline.
     pub thread_id: Option<&'a str>,
 }
 
 async fn find_message_by_client_id(
-    pool: &DbPool,
+    conn: &mut SqliteConnection,
     channel_id: &str,
     sender_id: &str,
     client_msg_id: &str,
@@ -412,22 +433,61 @@ async fn find_message_by_client_id(
     .bind(channel_id)
     .bind(sender_id)
     .bind(client_msg_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await?;
     Ok(row.map(ChannelMessage::from))
 }
 
-/// Insert a message, bump `last_message_id` and append the event, all in one
-/// transaction. Returns `None` for the event when an idempotent retry hit an
-/// existing message (nothing new was written).
-pub async fn create_message(
+async fn find_message_by_external_id(
+    conn: &mut SqliteConnection,
+    channel_id: &str,
+    external_id: &str,
+) -> Result<Option<ChannelMessage>, ChannelsError> {
+    let row = sqlx::query_as::<_, MessageRow>(
+        "SELECT * FROM channel_messages WHERE channel_id = ? AND external_id = ?",
+    )
+    .bind(channel_id)
+    .bind(external_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(ChannelMessage::from))
+}
+
+async fn find_idempotent_message(
     pool: &DbPool,
-    new: NewMessage<'_>,
+    new: &NewMessage<'_>,
+) -> Result<Option<ChannelMessage>, ChannelsError> {
+    let mut conn = pool.acquire().await?;
+    if let Some(external_id) = new.external_id {
+        if let Some(existing) = find_message_by_external_id(&mut conn, new.channel_id, external_id).await? {
+            return Ok(Some(existing));
+        }
+    }
+    if let Some(client_msg_id) = new.client_msg_id {
+        if let Some(existing) =
+            find_message_by_client_id(&mut conn, new.channel_id, new.sender_id, client_msg_id).await?
+        {
+            return Ok(Some(existing));
+        }
+    }
+    Ok(None)
+}
+
+/// Insert a message on a caller-owned transaction. Returns `(existing, None)`
+/// when an idempotency key (client_msg_id / external_id) already exists.
+pub(crate) async fn create_message_conn(
+    conn: &mut SqliteConnection,
+    new: &NewMessage<'_>,
 ) -> Result<(ChannelMessage, Option<ChannelEvent>), ChannelsError> {
     if let Some(client_msg_id) = new.client_msg_id {
         if let Some(existing) =
-            find_message_by_client_id(pool, new.channel_id, new.sender_id, client_msg_id).await?
+            find_message_by_client_id(conn, new.channel_id, new.sender_id, client_msg_id).await?
         {
+            return Ok((existing, None));
+        }
+    }
+    if let Some(external_id) = new.external_id {
+        if let Some(existing) = find_message_by_external_id(conn, new.channel_id, external_id).await? {
             return Ok((existing, None));
         }
     }
@@ -436,7 +496,7 @@ pub async fn create_message(
         let owner: Option<(String,)> =
             sqlx::query_as("SELECT channel_id FROM threads WHERE id = ?")
                 .bind(thread_id)
-                .fetch_optional(pool)
+                .fetch_optional(&mut *conn)
                 .await?;
         match owner {
             Some((channel_id,)) if channel_id == new.channel_id => {}
@@ -457,20 +517,20 @@ pub async fn create_message(
     let attachments = serde_json::to_string(new.attachments).unwrap_or_else(|_| "[]".into());
     let mentions = serde_json::to_string(new.mentions).unwrap_or_else(|_| "[]".into());
 
-    let mut tx = pool.begin().await?;
     let insert = sqlx::query(
         r#"
         INSERT INTO channel_messages
-            (id, channel_id, sort_key, client_msg_id, sender_id, sender_kind, sender_name,
+            (id, channel_id, sort_key, client_msg_id, external_id, sender_id, sender_kind, sender_name,
              content, embeds, attachments, mentions, pinned, message_type, reference_id,
              thread_id, edited_at, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, ?)
         "#,
     )
     .bind(&id)
     .bind(new.channel_id)
     .bind(sort_key)
     .bind(new.client_msg_id)
+    .bind(new.external_id)
     .bind(new.sender_id)
     .bind(new.sender_kind.as_str())
     .bind(new.sender_name)
@@ -482,28 +542,11 @@ pub async fn create_message(
     .bind(new.reference_id)
     .bind(new.thread_id)
     .bind(&now)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await;
 
     match insert {
         Ok(_) => {}
-        Err(error) if is_unique_violation(&error) => {
-            // Lost a race on the same client_msg_id: return the winner.
-            tx.rollback().await?;
-            if let Some(client_msg_id) = new.client_msg_id {
-                if let Some(existing) = find_message_by_client_id(
-                    pool,
-                    new.channel_id,
-                    new.sender_id,
-                    client_msg_id,
-                )
-                .await?
-                {
-                    return Ok((existing, None));
-                }
-            }
-            return Err(error.into());
-        }
         Err(error) => return Err(error.into()),
     }
 
@@ -511,27 +554,49 @@ pub async fn create_message(
         .bind(&id)
         .bind(&now)
         .bind(new.channel_id)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
 
     if let Some(thread_id) = new.thread_id {
         // Same transaction: the counter can never drift from the messages.
-        crate::channels::threads::bump_thread(&mut tx, thread_id, &id, &now).await?;
+        crate::channels::threads::bump_thread(conn, thread_id, &id, &now).await?;
     }
 
-    let message = fetch_message(&mut tx, new.channel_id, &id)
+    let message = fetch_message(conn, new.channel_id, &id)
         .await?
         .ok_or_else(|| ChannelsError::internal("created message disappeared"))?;
     let event = append_event(
-        &mut tx,
+        conn,
         "message.create",
         Some(new.channel_id),
         to_value(&message)?,
     )
     .await?;
-    tx.commit().await?;
-
     Ok((message, Some(event)))
+}
+
+/// Insert a message, bump `last_message_id` and append the event, all in one
+/// transaction. Returns `None` for the event when an idempotent retry hit an
+/// existing message (nothing new was written).
+pub async fn create_message(
+    pool: &DbPool,
+    new: NewMessage<'_>,
+) -> Result<(ChannelMessage, Option<ChannelEvent>), ChannelsError> {
+    let mut tx = pool.begin().await?;
+    match create_message_conn(&mut tx, &new).await {
+        Ok((message, event)) => {
+            tx.commit().await?;
+            Ok((message, event))
+        }
+        Err(error) => {
+            let _ = tx.rollback().await;
+            // Lost a race on client_msg_id / external_id: return the winner.
+            if let Some(existing) = find_idempotent_message(pool, &new).await? {
+                return Ok((existing, None));
+            }
+            Err(error)
+        }
+    }
 }
 
 pub async fn get_message(
@@ -972,6 +1037,7 @@ mod tests {
             mentions: &[],
             reference_id: None,
             client_msg_id: None,
+            external_id: None,
             thread_id: None,
         }
     }

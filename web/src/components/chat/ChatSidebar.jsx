@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Hash,
+  LifeBuoy,
   MessageSquare,
   Pencil,
   Plus,
@@ -389,7 +390,13 @@ export function ChatSidebar({
                 <Row
                   key={channel.id}
                   active={channel.id === activeChannelId}
-                  icon={<Hash className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />}
+                  icon={
+                    channel.kind === 'support' ? (
+                      <LifeBuoy className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                    ) : (
+                      <Hash className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                    )
+                  }
                   label={channel.name || channel.id}
                   trailing={<UnreadBadge count={unreadForChannel(channel.id)} />}
                   onClick={() => select(() => onSelectChannel?.(channel.id))}

@@ -1,134 +1,50 @@
-//! REST surface for support inboxes and tickets.
+//! REST surface for support tickets.
 
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::Response;
 use axum::Json;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::channels::error::ChannelsError;
-use crate::channels::models::{Channel, ChannelMessage, MessageCreateRequest, MessagesQuery};
+use crate::channels::models::{
+    Channel, ChannelKind, ChannelMessage, MessageCreateRequest, MessagesQuery,
+};
 use crate::channels::routes::{
     broadcast_event, resolve_identity, validate_message_payload, visible_channel, Identity,
 };
-use crate::channels::support::models::{
-    Case, CaseCreateRequest, CaseListQuery, CaseUpdateRequest, Inbox, InboxCreateRequest,
-    InboxUpdateRequest,
-};
+use crate::channels::support::files;
+use crate::channels::support::models::{Case, CaseCreateRequest, CaseListQuery, CaseUpdateRequest};
 use crate::channels::support::store::{self, CasePatch, CaseReply, NewCase};
 use crate::channels::thread_routes::visible_thread;
 use crate::channels::ChannelsState;
 
-async fn visible_inbox(
+/// Load a channel the identity can see and require `kind = support`.
+pub(crate) async fn visible_support_channel(
     state: &ChannelsState,
     identity: &Identity,
     channel_id: &str,
-) -> Result<Inbox, ChannelsError> {
+) -> Result<Channel, ChannelsError> {
     let channel = visible_channel(state, identity, channel_id).await?;
-    if channel.kind != crate::channels::models::ChannelKind::Support {
-        return Err(ChannelsError::NotFound("inbox"));
+    if channel.kind != ChannelKind::Support {
+        return Err(ChannelsError::NotFound("support channel"));
     }
-    store::fetch_inbox(&state.pool, channel_id)
-        .await?
-        .ok_or(ChannelsError::NotFound("inbox"))
-}
-
-fn require_inbox_manager(channel: &Channel, identity: &Identity) -> Result<(), ChannelsError> {
-    if channel.owner_identity_id == identity.id || identity.is_admin {
-        Ok(())
-    } else {
-        Err(ChannelsError::Forbidden)
-    }
-}
-
-pub async fn list_inboxes(
-    State(state): State<ChannelsState>,
-    headers: HeaderMap,
-) -> Result<Json<Vec<Inbox>>, ChannelsError> {
-    let identity = resolve_identity(&state.pool, &headers).await?;
-    let visibility = state
-        .visibility
-        .visible(&state.pool, &identity.id)
-        .await
-        .map_err(|error| ChannelsError::internal(error.to_string()))?;
-
-    let inboxes = store::list_inboxes(&state.pool)
-        .await?
-        .into_iter()
-        .filter(|inbox| visibility.allows(&inbox.channel_id))
-        .collect();
-    Ok(Json(inboxes))
-}
-
-pub async fn create_inbox(
-    State(state): State<ChannelsState>,
-    headers: HeaderMap,
-    Json(request): Json<InboxCreateRequest>,
-) -> Result<Json<Inbox>, ChannelsError> {
-    let identity = resolve_identity(&state.pool, &headers).await?;
-    let (inbox, event) = store::create_inbox(&state.pool, &identity.id, &request).await?;
-    broadcast_event(&state, &event);
-    Ok(Json(inbox))
-}
-
-pub async fn get_inbox(
-    State(state): State<ChannelsState>,
-    headers: HeaderMap,
-    Path(inbox_id): Path<String>,
-) -> Result<Json<Inbox>, ChannelsError> {
-    let identity = resolve_identity(&state.pool, &headers).await?;
-    Ok(Json(visible_inbox(&state, &identity, &inbox_id).await?))
-}
-
-pub async fn update_inbox(
-    State(state): State<ChannelsState>,
-    headers: HeaderMap,
-    Path(inbox_id): Path<String>,
-    Json(request): Json<InboxUpdateRequest>,
-) -> Result<Json<Inbox>, ChannelsError> {
-    let identity = resolve_identity(&state.pool, &headers).await?;
-    let channel = visible_channel(&state, &identity, &inbox_id).await?;
-    if channel.kind != crate::channels::models::ChannelKind::Support {
-        return Err(ChannelsError::NotFound("inbox"));
-    }
-    require_inbox_manager(&channel, &identity)?;
-
-    let (inbox, event) = store::update_inbox(&state.pool, &inbox_id, &request)
-        .await?
-        .ok_or(ChannelsError::NotFound("inbox"))?;
-    broadcast_event(&state, &event);
-    Ok(Json(inbox))
-}
-
-pub async fn remove_inbox(
-    State(state): State<ChannelsState>,
-    headers: HeaderMap,
-    Path(inbox_id): Path<String>,
-) -> Result<Json<Value>, ChannelsError> {
-    let identity = resolve_identity(&state.pool, &headers).await?;
-    let channel = visible_channel(&state, &identity, &inbox_id).await?;
-    if channel.kind != crate::channels::models::ChannelKind::Support {
-        return Err(ChannelsError::NotFound("inbox"));
-    }
-    require_inbox_manager(&channel, &identity)?;
-
-    if let Some(event) = store::delete_inbox(&state.pool, &inbox_id).await? {
-        broadcast_event(&state, &event);
-    }
-    Ok(Json(json!({ "id": inbox_id })))
+    Ok(channel)
 }
 
 pub async fn list_cases(
     State(state): State<ChannelsState>,
     headers: HeaderMap,
-    Path(inbox_id): Path<String>,
+    Path(channel_id): Path<String>,
     Query(query): Query<CaseListQuery>,
 ) -> Result<Json<Vec<Case>>, ChannelsError> {
     let identity = resolve_identity(&state.pool, &headers).await?;
-    visible_inbox(&state, &identity, &inbox_id).await?;
+    visible_support_channel(&state, &identity, &channel_id).await?;
 
     let cases = store::list_cases(
         &state.pool,
-        &inbox_id,
+        &channel_id,
         query.status.as_deref(),
         query.before.as_deref(),
         query.limit.unwrap_or(50),
@@ -140,16 +56,16 @@ pub async fn list_cases(
 pub async fn create_case(
     State(state): State<ChannelsState>,
     headers: HeaderMap,
-    Path(inbox_id): Path<String>,
+    Path(channel_id): Path<String>,
     Json(request): Json<CaseCreateRequest>,
 ) -> Result<Json<Case>, ChannelsError> {
     let identity = resolve_identity(&state.pool, &headers).await?;
-    visible_inbox(&state, &identity, &inbox_id).await?;
+    visible_support_channel(&state, &identity, &channel_id).await?;
 
     let (case, event) = store::create_case(
         &state.pool,
         NewCase {
-            channel_id: &inbox_id,
+            channel_id: &channel_id,
             owner_identity_id: &identity.id,
             external_key: request.contact_external_key.as_deref(),
             contact_name: request.contact_name.as_deref(),
@@ -292,12 +208,95 @@ pub async fn create_note(
     Ok(Json(message))
 }
 
-pub async fn inbox_stats(
+pub async fn channel_stats(
     State(state): State<ChannelsState>,
     headers: HeaderMap,
-    Path(inbox_id): Path<String>,
+    Path(channel_id): Path<String>,
 ) -> Result<Json<Value>, ChannelsError> {
     let identity = resolve_identity(&state.pool, &headers).await?;
-    visible_inbox(&state, &identity, &inbox_id).await?;
-    Ok(Json(store::inbox_stats(&state.pool, &inbox_id).await?))
+    visible_support_channel(&state, &identity, &channel_id).await?;
+    Ok(Json(store::inbox_stats(&state.pool, &channel_id).await?))
+}
+
+/// `GET /api/support/files/{token}`: download an attachment via its signed link.
+pub async fn download_file(
+    State(state): State<ChannelsState>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+) -> Result<Response, ChannelsError> {
+    let identity = resolve_identity(&state.pool, &headers).await?;
+    let store = state.secret_store();
+    let signed = files::verify_token(&store, &token).ok_or_else(|| {
+        ChannelsError::bad_request("invalid_file_token", "attachment link is invalid or expired")
+    })?;
+
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT channel_id, thread_id FROM channel_messages WHERE id = ?")
+            .bind(&signed.m)
+            .fetch_optional(&state.pool)
+            .await?;
+    let (channel_id, thread_id) = row.ok_or(ChannelsError::NotFound("attachment"))?;
+    let thread_id = thread_id.ok_or(ChannelsError::NotFound("attachment"))?;
+    visible_thread(&state, &identity, &thread_id).await?;
+
+    let connector: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT connector_id FROM support_cases WHERE thread_id = ?")
+            .bind(&thread_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let connector_id = connector
+        .and_then(|(id,)| id)
+        .unwrap_or_else(|| "default".to_string());
+
+    let path = files::path_for(
+        &crate::config::CONFIG.data_root,
+        &channel_id,
+        &connector_id,
+        &signed.m,
+        &signed.f,
+    );
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(_) => return Err(ChannelsError::NotFound("attachment")),
+    };
+
+    let mut response = Response::new(Body::from(bytes));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(mime_for(&signed.f))
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    let disposition = format!("inline; filename=\"{}\"", signed.f.replace('"', "_"));
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition)
+            .unwrap_or_else(|_| HeaderValue::from_static("inline")),
+    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=600"));
+    Ok(response)
+}
+
+fn mime_for(filename: &str) -> &'static str {
+    let extension = filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" | "log" => "text/plain; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "html" | "htm" => "text/html; charset=utf-8",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _ => "application/octet-stream",
+    }
 }

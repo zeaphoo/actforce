@@ -158,7 +158,7 @@ pub fn broadcast_event(state: &ChannelsState, event: &ChannelEvent) {
     }
 }
 
-fn require_owner_or_admin(channel: &Channel, identity: &Identity) -> Result<(), ChannelsError> {
+pub(crate) fn require_owner_or_admin(channel: &Channel, identity: &Identity) -> Result<(), ChannelsError> {
     if channel.owner_identity_id == identity.id || identity.is_admin {
         Ok(())
     } else {
@@ -223,13 +223,6 @@ pub async fn create(
             )
         })?,
     };
-
-    if kind == ChannelKind::Support {
-        return Err(ChannelsError::bad_request(
-            "use_support_endpoint",
-            "create support inboxes through /api/support/inboxes",
-        ));
-    }
 
     let name = request
         .name
@@ -371,15 +364,11 @@ pub async fn update(
         }
     }
 
-    if channel.kind == ChannelKind::Support && request.settings.is_some() {
+    if request.settings.is_some() {
         return Err(ChannelsError::bad_request(
-            "use_support_endpoint",
-            "support inbox settings are managed through /api/support/inboxes",
+            "use_settings_endpoint",
+            "patch settings through /api/channels/{id}/settings, /agent or /appearance",
         ));
-    }
-    if let Some(settings) = request.settings.as_ref() {
-        kinds::validate_settings(channel.kind, settings)
-            .map_err(|reason| ChannelsError::bad_request("invalid_settings", reason))?;
     }
 
     let updated = store::update_channel(
@@ -390,7 +379,7 @@ pub async fn update(
             topic: request.topic.as_deref().map(str::trim).or(channel.topic.as_deref()),
             position: request.position,
             archived: request.archived,
-            settings: request.settings,
+            ..Default::default()
         },
     )
     .await?
@@ -398,6 +387,83 @@ pub async fn update(
 
     broadcast_event(&state, &updated.1);
     Ok(Json(updated.0))
+}
+
+/// Patch one configuration section field by field. `null` removes a key so the
+/// default applies again; the merged object is validated before it is stored.
+async fn patch_section(
+    state: &ChannelsState,
+    headers: &HeaderMap,
+    channel_id: &str,
+    patch: Value,
+    section: kinds::SettingSection,
+) -> Result<Json<Channel>, ChannelsError> {
+    let identity = resolve_identity(&state.pool, headers).await?;
+    let channel = visible_channel(state, &identity, channel_id).await?;
+    require_owner_or_admin(&channel, &identity)?;
+
+    type ValidateSection = fn(ChannelKind, &Value) -> Result<(), String>;
+    let (current, validate): (Value, ValidateSection) = match section {
+        kinds::SettingSection::Settings => (channel.settings.clone(), kinds::validate_settings),
+        kinds::SettingSection::Agent => (channel.agent.clone(), kinds::validate_agent),
+        kinds::SettingSection::Appearance => (channel.appearance.clone(), kinds::validate_appearance),
+    };
+    let code = match section {
+        kinds::SettingSection::Settings => "invalid_settings",
+        kinds::SettingSection::Agent => "invalid_agent",
+        kinds::SettingSection::Appearance => "invalid_appearance",
+    };
+
+    let merged = kinds::merge_patch(&current, &patch)
+        .map_err(|reason| ChannelsError::bad_request(code, reason))?;
+    validate(channel.kind, &merged)
+        .map_err(|reason| ChannelsError::bad_request(code, reason))?;
+
+    let mut update = ChannelUpdate {
+        name: channel.name.as_deref(),
+        topic: channel.topic.as_deref(),
+        position: None,
+        archived: None,
+        ..Default::default()
+    };
+    match section {
+        kinds::SettingSection::Settings => update.settings = Some(merged),
+        kinds::SettingSection::Agent => update.agent = Some(merged),
+        kinds::SettingSection::Appearance => update.appearance = Some(merged),
+    }
+
+    let updated = store::update_channel(&state.pool, channel_id, update)
+        .await?
+        .ok_or(ChannelsError::NotFound("channel"))?;
+    broadcast_event(state, &updated.1);
+    Ok(Json(updated.0))
+}
+
+pub async fn patch_settings(
+    State(state): State<ChannelsState>,
+    headers: HeaderMap,
+    Path(channel_id): Path<String>,
+    Json(patch): Json<Value>,
+) -> Result<Json<Channel>, ChannelsError> {
+    patch_section(&state, &headers, &channel_id, patch, kinds::SettingSection::Settings).await
+}
+
+pub async fn patch_agent(
+    State(state): State<ChannelsState>,
+    headers: HeaderMap,
+    Path(channel_id): Path<String>,
+    Json(patch): Json<Value>,
+) -> Result<Json<Channel>, ChannelsError> {
+    patch_section(&state, &headers, &channel_id, patch, kinds::SettingSection::Agent).await
+}
+
+pub async fn patch_appearance(
+    State(state): State<ChannelsState>,
+    headers: HeaderMap,
+    Path(channel_id): Path<String>,
+    Json(patch): Json<Value>,
+) -> Result<Json<Channel>, ChannelsError> {
+    patch_section(&state, &headers, &channel_id, patch, kinds::SettingSection::Appearance).await
 }
 
 pub async fn remove(
@@ -567,6 +633,7 @@ pub async fn create_message(
             mentions: &mentions,
             reference_id: request.reference_id.as_deref(),
             client_msg_id,
+            external_id: None,
             thread_id: None,
         },
     )

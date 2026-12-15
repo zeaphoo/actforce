@@ -59,8 +59,10 @@
 - **后台任务**：connector 轮询调度（30s/轮）、outbox 消费（并发 4）、每 60s 对账、优雅停机。
 - **附件**：入站附件落盘（按 channel/connector 隔离），消息 `attachments` 引用；
   单封 25MB / 单附件 10MB；下载走 HMAC 签名 URL（TTL 10 分钟）。
-- **前端最小面**（`/support`）：收件箱切换、工单列表（open/closed）、会话（复用 `@chat-ui`）、
-  回复框、Connector 表单（含「测试连接」与凭据脱敏）。
+- **前端最小面（在现有聊天页内）**：收件箱就是 `kind='support'` 的频道，已有
+  `presentation: thread_list` 渲染卡片列表；本变更把「工单列表 / 新建工单 / 回复与备注 /
+  关闭重开」接到 `/api/support/*`，并在频道头部增加 owner/admin 可见的客服设置面板
+  （收件箱设置 + 邮件 Connector 表单）。**不新增 `/support` 页面或路由。**
 
 ## Capabilities
 
@@ -87,8 +89,9 @@
   `chacha20poly1305`、`html2text`。全部纯 Rust、不引外部命令行工具，桌面随包仍单二进制。
 - **接口**：新增 `/api/support/connectors/*`；`POST /api/support/cases/{id}/messages` 保持原样
   （多了 outbox 入队）；`sender_kind='contact'` 的工单消息对外只读。
-- **前端**：新增 `web/src/lib/support.js`、`web/src/pages/SupportPage.jsx`、
-  `web/src/components/support/*`、`/support` 路由与 i18n。
+- **前端**：新增 `web/src/lib/support.js`、客服设置面板与 Connector 表单组件；
+  改造 `ChannelView`（`thread_list` 与工单面板对接到 support API）、`ChatSidebar`（新建客服收件箱）、
+  `lib/channels/api.js`；不新增路由与页面。
 - **非目标**：FAQ 检索、AI 自动应答策略（agent 是否/如何回复由另一变更负责，本变更只做收发）、
   人工坐席/权限名单、widget 公开入口（`add-openfront-service`）、飞书/企微/淘宝、
   多邮箱别名合并、按主题拆分线程、DKIM 签名、IMAP IDLE、发信配额与退信处置、授权分级。

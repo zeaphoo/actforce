@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   ChevronLeft,
   Hash,
+  LifeBuoy,
   Loader2,
   Lock,
   MessageSquarePlus,
@@ -11,6 +12,7 @@ import {
   PanelLeftOpen,
   Plus,
   Send,
+  Settings,
   Unlock,
 } from 'lucide-react'
 import { Button } from '../ui/button'
@@ -18,8 +20,10 @@ import { Input, Textarea } from '../ui/input'
 import { Modal } from '../ui/modal'
 import { getStoredIdentity } from '../../lib/auth'
 import { useChannelsStore } from '../../lib/channels/useChannels'
+import * as supportApi from '../../lib/support'
 import { useI18n } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
+import { ChannelSettingsDialog } from './ChannelSettingsDialog'
 import { toast } from '../Toast'
 
 function formatTime(value) {
@@ -182,6 +186,42 @@ function ThreadCard({ thread, unread = 0, onOpen }) {
   )
 }
 
+function CaseCard({ entry, unread = 0, onOpen }) {
+  const { t } = useI18n()
+  const closed = entry.status === 'closed'
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full rounded-md border border-border bg-card p-3 text-left hover:bg-surface-2"
+    >
+      <div className="flex items-center gap-2">
+        <span
+          className={cn(
+            'h-1.5 w-1.5 shrink-0 rounded-full',
+            closed ? 'bg-muted-foreground/40' : 'bg-success',
+          )}
+        />
+        <span className="truncate text-[13px] font-medium text-foreground">
+          {entry.subject || entry.contact_name || entry.thread_id}
+        </span>
+        <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
+          {closed ? t('chat.support.statusClosed') : t('chat.support.statusOpen')}
+        </span>
+        {unread ? (
+          <span className="grid h-4 min-w-4 place-items-center rounded-full bg-action px-1 text-[10px] font-semibold leading-none text-action-foreground">
+            {unread > 99 ? '99+' : unread}
+          </span>
+        ) : null}
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+        <span className="truncate">{entry.contact_name || entry.contact_email || ''}</span>
+        <span className="ml-auto shrink-0">{formatTime(entry.last_activity_at)}</span>
+      </div>
+    </button>
+  )
+}
+
 export function ChannelView({
   channelId,
   threadId,
@@ -194,6 +234,13 @@ export function ChannelView({
   const [state, store] = useChannelsStore()
   const [createThreadOpen, setCreateThreadOpen] = useState(false)
   const [threadName, setThreadName] = useState('')
+  const [cases, setCases] = useState(null)
+  const [activeCase, setActiveCase] = useState(null)
+  const [caseStatus, setCaseStatus] = useState('open')
+  const [caseRefresh, setCaseRefresh] = useState(0)
+  const [caseForm, setCaseForm] = useState({ subject: '', email: '', name: '' })
+  const [noteMode, setNoteMode] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
   const channel = channelId ? store.findChannel(channelId) : null
   const kinds = Array.isArray(state.kinds) ? state.kinds : []
@@ -203,7 +250,13 @@ export function ChannelView({
   const channelPolicy = capabilities?.channel_messages || 'allowed'
   const threadPolicies = capabilities?.threads || []
 
+  const isSupport = channel?.kind === 'support'
   const thread = threadId ? store.findThread(threadId) : null
+  const currentCase = isSupport && threadId
+    ? activeCase?.thread_id === threadId
+      ? activeCase
+      : cases?.find((entry) => entry.thread_id === threadId) || null
+    : null
   const threads = channel ? store.channelThreads(channel.id) : []
   const timeline = channel ? store.messagesFor(`ch:${channel.id}`) : null
   const threadMessages = threadId ? store.messagesFor(`th:${threadId}`) : null
@@ -221,7 +274,7 @@ export function ChannelView({
     // cursor past content the user has not actually seen.
     void (async () => {
       if (presentation === 'timeline') await store.ensureScope({ channelId })
-      if (threadId) await store.ensureScope({ channelId, threadId })
+      if (threadId) await store.ensureScope({ channelId, threadId, support: isSupport })
       if (cancelled) return
       store.setActiveScope(threadId ? `th:${threadId}` : `ch:${channelId}`)
     })()
@@ -229,11 +282,62 @@ export function ChannelView({
       cancelled = true
       store.setActiveScope(null)
     }
-  }, [channelId, threadId, presentation, store])
+  }, [channelId, threadId, presentation, isSupport, store])
 
   useEffect(() => {
     if (state.error) toast.error(state.error)
   }, [state.error])
+
+  useEffect(() => {
+    if (!isSupport || !channelId) return undefined
+    let cancelled = false
+    void (async () => {
+      try {
+        const list = await supportApi.listCases(channelId, {
+          status: caseStatus === 'all' ? undefined : caseStatus,
+          limit: 100,
+        })
+        if (!cancelled) setCases(Array.isArray(list) ? list : [])
+      } catch (error) {
+        if (!cancelled) {
+          setCases([])
+          toast.error(error.message)
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [isSupport, channelId, caseStatus, caseRefresh, state.unread])
+
+  // A closed ticket may be outside the current status filter; fetch it so the
+  // panel always knows the ticket state and never falls back to the generic
+  // thread composer (which the backend rejects for support threads).
+  useEffect(() => {
+    if (!isSupport || !threadId) {
+      setActiveCase(null)
+      return undefined
+    }
+    let cancelled = false
+    void supportApi
+      .getCase(threadId)
+      .then((entry) => {
+        if (!cancelled) setActiveCase(entry)
+      })
+      .catch(() => {
+        if (!cancelled) setActiveCase(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isSupport, threadId, caseRefresh])
+
+  // Support tickets are threads too; load them so the thread panel can render.
+  useEffect(() => {
+    if (!isSupport || !channelId) return
+    if (store.channelThreads(channelId).length) return
+    void store.loadThreads(channelId).catch(() => {})
+  }, [isSupport, channelId, store])
 
   async function openThreadFromMessage(message) {
     if (!channel) return
@@ -264,6 +368,54 @@ export function ChannelView({
       setCreateThreadOpen(false)
       setThreadName('')
       onOpenThread(created.id)
+    } catch (error) {
+      toast.error(error.message)
+    }
+  }
+
+  async function createSupportCase(event) {
+    event.preventDefault()
+    if (!channel) return
+    const subject = caseForm.subject.trim()
+    const email = caseForm.email.trim()
+    try {
+      const created = await supportApi.createCase(channel.id, {
+        subject: subject || undefined,
+        contact_external_key: email ? `email:${email.toLowerCase()}` : undefined,
+        contact_email: email || undefined,
+        contact_name: caseForm.name.trim() || undefined,
+      })
+      await store.loadThreads(channel.id)
+      setCreateThreadOpen(false)
+      setCaseForm({ subject: '', email: '', name: '' })
+      setCaseRefresh((value) => value + 1)
+      onOpenThread(created.thread_id)
+    } catch (error) {
+      toast.error(error.message)
+    }
+  }
+
+  async function changeCaseStatus(status) {
+    if (!thread) return
+    try {
+      await supportApi.updateCase(thread.id, { status })
+      setCaseRefresh((value) => value + 1)
+    } catch (error) {
+      toast.error(error.message)
+    }
+  }
+
+  async function sendSupport(content) {
+    if (!thread) return
+    try {
+      await store.sendMessage({
+        channelId: channel.id,
+        threadId: thread.id,
+        content,
+        support: true,
+        note: noteMode,
+      })
+      setCaseRefresh((value) => value + 1)
     } catch (error) {
       toast.error(error.message)
     }
@@ -315,11 +467,21 @@ export function ChannelView({
             {threadPolicies.includes('posts') ? (
               <Button size="sm" variant="secondary" onClick={() => setCreateThreadOpen(true)}>
                 <Plus />
-                {t('channels.newThread')}
+                {isSupport ? t('chat.support.newTicket') : t('channels.newThread')}
+              </Button>
+            ) : null}
+            {channel.owner_identity_id === identityId ? (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title={t('chat.support.settings')}
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings />
               </Button>
             ) : null}
             <span className="rounded-sm bg-surface-2 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
-              {channel.kind}
+              {isSupport ? 'support' : channel.kind}
             </span>
           </span>
         </header>
@@ -343,7 +505,48 @@ export function ChannelView({
           </>
         ) : null}
 
-        {presentation === 'thread_list' ? (
+        {presentation === 'thread_list' && isSupport ? (
+          <div className="flex flex-1 flex-col overflow-hidden">
+            <div className="flex gap-1 px-3 pt-2">
+              {['open', 'closed', 'all'].map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => setCaseStatus(status)}
+                  className={cn(
+                    'rounded-sm px-2 py-1 text-[11px]',
+                    caseStatus === status
+                      ? 'bg-surface-2 text-foreground'
+                      : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+                  )}
+                >
+                  {t(`chat.support.status${status[0].toUpperCase()}${status.slice(1)}`)}
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-4">
+              {cases === null ? (
+                <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {t('chat.support.loadingTickets')}
+                </div>
+              ) : cases.length ? (
+                cases.map((entry) => (
+                  <CaseCard
+                    key={entry.thread_id}
+                    entry={entry}
+                    unread={state.unread.threads.get(entry.thread_id)?.count || 0}
+                    onOpen={() => onOpenThread(entry.thread_id)}
+                  />
+                ))
+              ) : (
+                <p className="text-[12px] text-muted-foreground">{t('chat.support.noTickets')}</p>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {presentation === 'thread_list' && !isSupport ? (
           <div className="flex-1 space-y-2 overflow-y-auto p-4">
             {threads.map((entry) => (
               <ThreadCard
@@ -378,10 +581,36 @@ export function ChannelView({
               <ChevronLeft />
             </Button>
             <span className="truncate text-[13px] font-medium text-foreground">
-              {thread.name || thread.id}
+              {currentCase?.subject || thread.name || thread.id}
             </span>
+            {currentCase ? (
+              <span
+                className={cn(
+                  'rounded-sm px-1.5 py-0.5 text-[10px]',
+                  currentCase.status === 'closed'
+                    ? 'bg-surface-2 text-muted-foreground'
+                    : 'bg-success/15 text-success',
+                )}
+              >
+                {currentCase.status === 'closed'
+                  ? t('chat.support.statusClosed')
+                  : t('chat.support.statusOpen')}
+              </span>
+            ) : null}
             {thread.locked ? <Lock className="h-3.5 w-3.5 text-muted-foreground" /> : null}
-            {canManageThread ? (
+            {currentCase ? (
+              <span className="ml-auto flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => changeCaseStatus(currentCase.status === 'closed' ? 'open' : 'closed')}
+                >
+                  {currentCase.status === 'closed'
+                    ? t('chat.support.reopen')
+                    : t('chat.support.close')}
+                </Button>
+              </span>
+            ) : canManageThread ? (
               <span className="ml-auto flex items-center gap-1">
                 <Button
                   variant="ghost"
@@ -403,43 +632,103 @@ export function ChannelView({
             ) : null}
           </header>
           <MessageList messages={threadMessages} canOpenThread={false} />
-          <Composer
-            disabled={thread.locked}
-            placeholder={
-              thread.locked ? t('channels.threadLocked') : t('channels.composerPlaceholder')
-            }
-            onSend={(content) =>
-              store.sendMessage({ channelId: thread.channel_id, threadId: thread.id, content })
-            }
-          />
+          {isSupport ? (
+            <div className="border-t border-border">
+              <label className="flex items-center gap-1.5 px-3 pt-2 text-[11px] text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={noteMode}
+                  onChange={(event) => setNoteMode(event.target.checked)}
+                />
+                {t('chat.support.noteMode')}
+              </label>
+              <Composer
+                placeholder={
+                  noteMode
+                    ? t('chat.support.notePlaceholder')
+                    : t('channels.composerPlaceholder')
+                }
+                onSend={sendSupport}
+              />
+            </div>
+          ) : (
+            <Composer
+              disabled={thread.locked}
+              placeholder={
+                thread.locked ? t('channels.threadLocked') : t('channels.composerPlaceholder')
+              }
+              onSend={(content) =>
+                store.sendMessage({ channelId: thread.channel_id, threadId: thread.id, content })
+              }
+            />
+          )}
         </section>
       ) : null}
 
       <Modal
         open={createThreadOpen}
         onClose={() => setCreateThreadOpen(false)}
-        title={t('channels.newThread')}
+        title={isSupport ? t('chat.support.newTicket') : t('channels.newThread')}
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setCreateThreadOpen(false)}>
               {t('channels.cancel')}
             </Button>
-            <Button onClick={createThread}>{t('channels.create')}</Button>
+            <Button onClick={isSupport ? createSupportCase : createThread}>
+              {t('channels.create')}
+            </Button>
           </div>
         }
       >
-        <form className="space-y-3 p-4" onSubmit={createThread}>
-          <label className="block text-[12px] text-muted-foreground">
-            {t('channels.threadName')}
-            <Input
-              autoFocus
-              value={threadName}
-              onChange={(event) => setThreadName(event.target.value)}
-              className="mt-1"
-            />
-          </label>
-        </form>
+        {isSupport ? (
+          <form className="space-y-3 p-4" onSubmit={createSupportCase}>
+            <label className="block text-[12px] text-muted-foreground">
+              {t('chat.support.ticketSubject')}
+              <Input
+                autoFocus
+                className="mt-1"
+                value={caseForm.subject}
+                onChange={(event) => setCaseForm({ ...caseForm, subject: event.target.value })}
+              />
+            </label>
+            <label className="block text-[12px] text-muted-foreground">
+              {t('chat.support.contactEmail')}
+              <Input
+                className="mt-1"
+                value={caseForm.email}
+                onChange={(event) => setCaseForm({ ...caseForm, email: event.target.value })}
+              />
+            </label>
+            <label className="block text-[12px] text-muted-foreground">
+              {t('chat.support.contactName')}
+              <Input
+                className="mt-1"
+                value={caseForm.name}
+                onChange={(event) => setCaseForm({ ...caseForm, name: event.target.value })}
+              />
+            </label>
+          </form>
+        ) : (
+          <form className="space-y-3 p-4" onSubmit={createThread}>
+            <label className="block text-[12px] text-muted-foreground">
+              {t('channels.threadName')}
+              <Input
+                autoFocus
+                value={threadName}
+                onChange={(event) => setThreadName(event.target.value)}
+                className="mt-1"
+              />
+            </label>
+          </form>
+        )}
       </Modal>
+
+      <ChannelSettingsDialog
+        open={settingsOpen}
+        channel={channel}
+        onClose={() => setSettingsOpen(false)}
+        onChanged={() => setCaseRefresh((value) => value + 1)}
+      />
     </div>
   )
 }

@@ -12,6 +12,7 @@
 import { getStoredIdentity } from '../auth'
 import { busStatus, connectChannels, onBusMessage } from '../stream/bus'
 import * as api from './api'
+import * as supportApi from '../support'
 
 const SEQ_KEY = 'actforce:channels:seq'
 
@@ -524,13 +525,15 @@ class ChannelsStore {
     return this.state.messages.get(scope) || null
   }
 
-  async ensureScope({ channelId, threadId }) {
+  async ensureScope({ channelId, threadId, support = false }) {
     const key = scopeKey({ channelId, threadId })
     if (this.state.messages.has(key) || this.pendingScopes.has(key)) return
     this.pendingScopes.add(key)
     try {
       const messages = threadId
-        ? await api.listThreadMessages(threadId)
+        ? support
+          ? await supportApi.listCaseMessages(threadId)
+          : await api.listThreadMessages(threadId)
         : await api.listChannelMessages(channelId)
       const next = new Map(this.state.messages)
       next.set(key, messages)
@@ -544,14 +547,38 @@ class ChannelsStore {
 
   // ── writes ───────────────────────────────────────────────────────────────
 
-  async sendMessage({ channelId, threadId, content }) {
-    const payload = { content }
-    const message = threadId
-      ? await api.sendThreadMessage(threadId, payload)
-      : await api.sendChannelMessage(channelId, payload)
+  async sendMessage({ channelId, threadId, content, support = false, note = false }) {
+    let message
+    if (support) {
+      // Tickets use the support endpoints: a note is internal and never delivered.
+      message = note
+        ? await supportApi.createCaseNote(threadId, { content })
+        : await supportApi.sendCaseMessage(threadId, { content })
+    } else {
+      const payload = { content }
+      message = threadId
+        ? await api.sendThreadMessage(threadId, payload)
+        : await api.sendChannelMessage(channelId, payload)
+    }
     // The broadcast will also arrive; `upsertSorted` keeps one copy.
     this.applyMessage(message, true)
     return message
+  }
+
+  /** Reload one channel's threads (e.g. after creating a support ticket). */
+  async loadThreads(channelId) {
+    const threads = await api.listThreads(channelId)
+    const next = new Map(this.state.threads)
+    const existing = new Map(next.get(channelId) || [])
+    for (const thread of threads) existing.set(thread.id, thread)
+    next.set(channelId, existing)
+    this.set({ threads: next })
+    return threads
+  }
+
+  /** Full snapshot reload (after creating an inbox or changing channels). */
+  async reloadChannels() {
+    await this.bootstrap()
   }
 
   async createChannel(payload) {

@@ -63,10 +63,9 @@
 ### Requirement: 静默窗口配置
 
 静默窗口 MUST 存在于收件箱设置（`channels.settings.thread_silence_minutes`，由
-`kinds::SupportSettings` 校验），默认值 MUST 为 `60480`（42 天）。`0` MUST 表示永不复用
-（每封新邮件新建工单）。该值 MUST 通过 `PATCH /api/support/inboxes/{id}` 修改，
-允许范围 `0..=525600`，越界 MUST 返回 400 `invalid_settings`；
-`PATCH /api/channels/{id}` 对 support 频道 MUST 拒绝携带 `settings`（400 `use_support_endpoint`）。
+`kinds::SupportSettings` 校验），默认值 MUST 为 `60480`（42 天，读取时缺省）。`0` MUST 表示永不复用
+（每封新邮件新建工单）。该值 MUST 通过 `PATCH /api/channels/{id}/settings` 字段级修改，
+允许范围 `0..=525600`，越界 MUST 返回 400 `invalid_settings`。
 
 #### Scenario: 默认 42 天
 
@@ -212,7 +211,8 @@ MUST 仅使用 TLS（隐式 TLS 或 STARTTLS），MUST 使用 `BODY.PEEK[]` 不�
 在**同一事务**里入队 `outbox`（`state='pending'`）。worker MUST 按状态机消费：
 `pending → sending → sent | failed → dead`；同一工单 MUST 单飞（同时只有一条 `sending`）；
 失败 MUST 按 `5s → 15s → 60s → 5m → 30m → 2h → 6h` 退避；达到 10 次或累计 24h MUST 进 `dead`；
-`sending` 超过 5 分钟 MUST 视为锁过期回收为 `pending`。内部备注 MUST NOT 入队。
+claim MUST 写 `locked_at`，`sending` 且 `locked_at` 超过 5 分钟 MUST 视为锁过期回收为 `pending`。
+内部备注 MUST NOT 入队。
 
 #### Scenario: 事务内入队
 
@@ -232,8 +232,8 @@ MUST 仅使用 TLS（隐式 TLS 或 STARTTLS），MUST 使用 `BODY.PEEK[]` 不�
 
 #### Scenario: 锁超时回收
 
-- **WHEN** outbox 行处于 `sending` 且锁时间超过 5 分钟
-- **THEN** 回收为 `pending`，可被重新 claim
+- **WHEN** outbox 行处于 `sending` 且 `locked_at` 超过 5 分钟
+- **THEN** 回收为 `pending`（清 `locked_at`），可被重新 claim
 
 #### Scenario: 同工单串行
 
@@ -290,13 +290,16 @@ API 返回的 `secrets` MUST 永久脱敏（只显示是否已配置）；更新
 
 ### Requirement: Connector 管理与权限
 
-系统 SHALL 提供 connector 的 CRUD 与测试接口：
-`GET/POST /api/support/inboxes/{inbox_id}/connectors`、
-`GET/PATCH/DELETE /api/support/connectors/{id}`、
-`POST /api/support/connectors/{id}/test`、`POST /api/support/connectors/{id}/rotate-secret`。
-写操作 MUST 限于收件箱 owner 或管理员；创建 MUST 校验 provider 已注册；
-同一 `(provider, account_key)` MUST 唯一（冲突返回 409 `mailbox_already_bound`）。
-`test` MUST 只做连接/认证校验（IMAP 登录、SMTP EHLO/AUTH），MUST NOT 发送邮件。
+系统 SHALL 提供 connector 的全局 CRUD 与测试接口（`/api/connectors`），凭证全局存储，
+频道通过 `/api/channels/{id}/connectors` 多对多绑定并复用。
+绑定/解绑 MUST 限于频道 owner 或管理员；创建 MUST 校验 provider 已注册；
+同一 `(provider, account_key)` MUST 唯一（冲突 409 `mailbox_already_bound`）。
+`test` MUST 只做连接/认证校验，MUST NOT 发送邮件。
+
+#### Scenario: 一个连接器被多个频道复用
+
+- **WHEN** 同一 `connector.id` 分别绑定到两个频道
+- **THEN** 两个频道的连接器列表都包含它，且只存一份凭证
 
 #### Scenario: 创建邮件连接器
 

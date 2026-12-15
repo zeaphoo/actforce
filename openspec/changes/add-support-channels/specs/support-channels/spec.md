@@ -24,9 +24,9 @@
 
 #### Scenario: 创建收件箱
 
-- **WHEN** 已识别身份提交 `POST /api/support/inboxes` 且 `name = "售前咨询"`
-- **THEN** 返回 200，`channels` 新增一条 `kind='support'` 记录，`channels.settings` 含唯一的
-  `public_key` 与 `thread_silence_minutes`（默认 60480）
+- **WHEN** 已识别身份提交 `POST /api/channels` 且 `{kind:"support", name:"售前咨询"}`
+- **THEN** 返回 200，`channels` 新增一条 `kind='support'` 记录；创建路径 MUST NOT 有任何
+  support 专属入口或前置凭证（`public_key` 已移除）
 
 #### Scenario: 收件箱不接受频道消息
 
@@ -86,23 +86,24 @@
 ### Requirement: 可见性与管理权限
 
 收件箱与工单按普通频道语义**工作区可见**（无坐席名单/ACL）；修改与删除收件箱 MUST 限
-owner 或管理员。收件箱设置 MUST 通过 `PATCH /api/support/inboxes/{id}` 修改，
-`PATCH /api/channels/{id}` 对 `kind='support'` 携带 `settings` MUST 返回 400 `use_support_endpoint`。
+owner 或管理员。设置拆为 `settings` / `agent` / `appearance` 三节，MUST 分别通过
+`PATCH /api/channels/{id}/settings|agent|appearance` 字段级修改（`null` 删除键回到默认）；
+`PATCH /api/channels/{id}` 携带 `settings` MUST 返回 400 `use_settings_endpoint`。
 
 #### Scenario: 工作区成员可见
 
-- **WHEN** 工作区成员请求 `GET /api/support/inboxes`
-- **THEN** 返回全部收件箱
+- **WHEN** 工作区成员请求 `GET /api/channels`
+- **THEN** 返回包含全部 `kind='support'` 频道在内的频道列表
 
 #### Scenario: 非 owner 不能改收件箱
 
-- **WHEN** 非 owner 且非管理员请求 `PATCH /api/support/inboxes/{id}`
+- **WHEN** 非 owner 且非管理员请求 `PATCH /api/channels/{id}/settings`（或 `/agent`、`/appearance`）
 - **THEN** 返回 403
 
 #### Scenario: 通用频道接口不改设置
 
 - **WHEN** 对 support 频道调用 `PATCH /api/channels/{id}` 且携带 `settings`
-- **THEN** 返回 400 `use_support_endpoint`
+- **THEN** 返回 400 `use_settings_endpoint`
 
 ### Requirement: 统一发件路径
 
@@ -203,7 +204,7 @@ agent MUST 只能访问本工单上下文、本收件箱 FAQ 与白名单工具�
 
 #### Scenario: 统计可查
 
-- **WHEN** 请求 `GET /api/support/inboxes/{id}/stats?range=7d`
+- **WHEN** 请求 `GET /api/channels/{id}/support/stats`
 - **THEN** 返回工单量与时长指标，数值与工单记录一致
 
 #### Scenario: 连接器故障可见

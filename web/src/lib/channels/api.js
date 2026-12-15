@@ -39,6 +39,12 @@ export const createChannel = (payload) =>
   request('/channels', { method: 'POST', body: JSON.stringify(payload) })
 export const updateChannel = (channelId, payload) =>
   request(`/channels/${channelId}`, { method: 'PATCH', body: JSON.stringify(payload) })
+export const patchChannelSettings = (channelId, patch) =>
+  request(`/channels/${channelId}/settings`, { method: 'PATCH', body: JSON.stringify(patch) })
+export const patchChannelAgent = (channelId, patch) =>
+  request(`/channels/${channelId}/agent`, { method: 'PATCH', body: JSON.stringify(patch) })
+export const patchChannelAppearance = (channelId, patch) =>
+  request(`/channels/${channelId}/appearance`, { method: 'PATCH', body: JSON.stringify(patch) })
 
 export const listThreads = (channelId, { includeArchived = false } = {}) =>
   request(

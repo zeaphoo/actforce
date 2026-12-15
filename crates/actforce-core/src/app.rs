@@ -284,6 +284,12 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     let channels_state = crate::channels::ChannelsState::new(db_pool.clone());
     crate::channels::spawn_retention(db_pool.clone());
     crate::channels::spawn_thread_janitor(db_pool.clone(), channels_state.hub.clone());
+    crate::channels::support::worker::spawn(
+        db_pool.clone(),
+        channels_state.connectors.clone(),
+        channels_state.secret_store(),
+        channels_state.hub.clone(),
+    );
 
     // Register builtin skills from compiled .skill.json files
     {
@@ -383,6 +389,10 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                 "/api/support",
                 crate::channels::support::router().with_state(channels_state.clone()),
             )
+            .nest(
+                "/api/connectors",
+                crate::channels::support::connectors::router().with_state(channels_state.clone()),
+            )
             .route(
                 "/api/channel-kinds",
                 get(crate::channels::routes::channel_kinds).with_state(channels_state.clone()),
@@ -438,6 +448,10 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest(
                 "/api/support",
                 crate::channels::support::router().with_state(channels_state.clone()),
+            )
+            .nest(
+                "/api/connectors",
+                crate::channels::support::connectors::router().with_state(channels_state.clone()),
             )
             .route(
                 "/api/channel-kinds",
