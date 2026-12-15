@@ -24,7 +24,6 @@ import { useAuth } from '../../lib/AuthContext'
 import { useThreadIsRunning } from '../../lib/threadStore'
 import { useI18n } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
-import { UserMenu } from '../../shell/UserMenu'
 
 const SECTION_KEY = 'actforce:chat-sidebar:sections'
 
@@ -251,9 +250,6 @@ export function ChatSidebar({
         >
           <ChevronRight className="h-4 w-4" />
         </button>
-        <div className="mt-auto">
-          <UserMenu />
-        </div>
       </aside>
     )
   }
@@ -546,21 +542,6 @@ export function ChatSidebar({
           </div>
         </div>
 
-        <div className="flex h-14 shrink-0 items-center gap-2 border-t border-border px-3">
-          <UserMenu />
-          <span className="truncate text-[12px] text-muted-foreground">
-            {user?.display_name || user?.login_id || t('auth.account')}
-          </span>
-          <button
-            type="button"
-            onClick={onExpand}
-            title={t('chat.collapse')}
-            aria-label={t('chat.collapse')}
-            className="ml-auto grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
-          >
-            <ChevronRight className="h-4 w-4 rotate-180" />
-          </button>
-        </div>
       </aside>
     </>
   )

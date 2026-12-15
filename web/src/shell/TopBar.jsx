@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import { Link, NavLink } from 'react-router-dom'
 import { Check, MessageSquareText, Moon, Search, Sun, Folder, Monitor } from 'lucide-react'
 import { useAppConfig } from '../lib/AppConfigContext'
 import { useI18n } from '../lib/i18n'
@@ -113,8 +113,6 @@ function LanguageMenu() {
 }
 
 export function TopBar() {
-  const location = useLocation()
-  const chatOwnsUserMenu = location.pathname.startsWith('/chat')
   const { t } = useI18n()
   const { productName, ui } = useAppConfig()
   const { headerActions } = useExtensions()
@@ -205,7 +203,7 @@ export function TopBar() {
           <LanguageMenu />
           <ThemeMenu />
           {headerActions}
-          {chatOwnsUserMenu ? null : <UserMenu />}
+          <UserMenu />
         </div>
       </header>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
