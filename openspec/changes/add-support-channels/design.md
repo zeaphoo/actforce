@@ -289,6 +289,11 @@ FAQ 不放 agent 的 knowledge store：knowledge 是给「会话内检索」用�
 
 ### 11. 邮件 connector
 
+> **口径修正（`add-email-connector`）**：线程归并规则改为**同收件箱同联系人一条活跃工单，
+> 静默 42 天（`thread_silence_minutes = 60480`）后开新单**；直接回复（`In-Reply-To`/`References` 命中）
+> 仍归旧单并重开。不再使用「主题归一化 + 14 天 + `sha256(from+subject)`」。
+> 本节的 IMAP/MIME/SMTP、附件、过滤、发信信誉部分仍有效，实现由 `add-email-connector` 承接。
+
 **入站（IMAP 轮询）**
 
 - 每 connector 一个 worker，默认 30s 一轮（`poll_interval_secs` 可配）；

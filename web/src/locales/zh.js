@@ -39,7 +39,7 @@ const zh = {
   },
   nav: {
     channels: '频道',
-    chat: '聊天',
+    chat: '对话',
     files: '文件',
     search: '搜索',
     searchPlaceholder: '搜索或跳转…',

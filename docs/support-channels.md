@@ -84,7 +84,22 @@ GET    /api/support/inboxes/{id}/stats
 工作区主动拨 OpenFront（`OPENFRONT_URL` + 配对码 → `workspace_token`）；core 无公网路径。
 本地调试可开 `SUPPORT_LOCAL_PUBLIC=1`（默认关）把公开端点临时挂回 core，不用于生产。
 
+## 邮件线程归并（计划中，`add-email-connector`）
+
+同一收件箱内同一个邮箱地址（同一 contact）默认归入**同一条工单**：
+
+- 未关闭（`closed_at IS NULL`）且 `last_activity_at` 在静默窗口内（默认 42 天，
+  `support_inboxes.thread_silence_minutes = 60480`）→ 复用；
+- 超出窗口 → 旧工单自动 `closed`（`close_reason = 'inactive'`）+ 系统备注，开新工单；
+- `resolved` 在窗口内来信 → 重开为 `open`；`closed` 后来信 → 新工单；
+- `In-Reply-To` / `References` 命中已知消息 → 归旧工单并重开，不受窗口限制；
+- 并发不变式：部分唯一索引 `ux_support_cases_open_contact(inbox_channel_id, contact_id)`
+  `WHERE closed_at IS NULL`。
+
+实现与任务见 `openspec/changes/add-email-connector/`。
+
 ## 尚未实现
 
-连接器（邮件 / 飞书 / 企微）、FAQ 检索、AI 应答与草稿、工单导出与 PII 删除、
-前端客服工作台；公网入口（widget / webhook / 实时）由 `add-openfront-service` 承接。
+邮箱连接器（IMAP/SMTP/outbox）由 `add-email-connector` 承接；FAQ 检索、AI 应答与草稿、
+工单导出与 PII 删除、前端客服工作台、消息 `SenderKind::Contact` 仍待实现；
+飞书/企微等 IM 渠道与公网 widget/webhook 入口（`add-openfront-service`）另立变更。

@@ -35,6 +35,10 @@
 
 ## 4. 连接器框架与出站
 
+> **口径修正（见 `add-email-connector`）**：本节 4.1–4.6（connector 框架、入站管道、outbox、
+> worker、事务化发件）**由 `add-email-connector` 承接并实现**（其任务清单 §4/§5/§8/§9）。
+> 本变更不再重复计这些任务，只保留下面的记录以免丢上下文。
+
 - [ ] 4.1 新增 `support/connectors/mod.rs`：`Connector` trait（`provider` / `capabilities` / `verify` / `handle_hook` / `poll` / `send`）、`Capabilities`、`Inbound`、`Outbound`、`Receipt`；注册表 `BTreeMap<&'static str, Arc<dyn ConnectorFactory>>`
 - [ ] 4.2 能力校验：附件、线程、最大字节、`inbound && outbound` 双向约束；注册 `provider = "webhook"` 返回 `unidirectional_not_supported`；补单测
 - [ ] 4.3 入站管道：`support/inbound.rs` 归一化 → 事务（contact upsert → case upsert（必要时建线程）→ message(thread_id) → external_refs → event）→ 提交后广播；两层幂等（`support_external_refs` + `client_msg_id`）
@@ -68,6 +72,10 @@
 - [ ] 6.6 agent 失败与超时记录：写系统备注（不含客户内容），工单转「需人工」
 
 ## 7. 邮件连接器
+
+> **口径修正（见 `add-email-connector`）**：邮件连接器（IMAP/MIME/SMTP/附件/凭据加密）由
+> `add-email-connector` 实现；线程规则改为「同收件箱同联系人一条活跃工单，静默 42 天开新单」，
+> 不再是本节原设计的「主题归一化 + 14 天」。详见 `add-email-connector/design.md`。
 
 - [ ] 7.1 新增依赖 `async-imap`（tokio + rustls）、`mail-parser`、`lettre`（async + rustls）；确认不影响桌面随包与 `cargo build -p actforce` 产物
 - [ ] 7.2 `support/connectors/email/mailbox.rs`：`Mailbox` trait + `ImapMailbox`（TLS、UID、`UIDVALIDITY`、`BODY.PEEK[]`）+ `MockMailbox`（测试用）
