@@ -371,6 +371,12 @@ pub async fn update(
         }
     }
 
+    if channel.kind == ChannelKind::Support && request.settings.is_some() {
+        return Err(ChannelsError::bad_request(
+            "use_support_endpoint",
+            "support inbox settings are managed through /api/support/inboxes",
+        ));
+    }
     if let Some(settings) = request.settings.as_ref() {
         kinds::validate_settings(channel.kind, settings)
             .map_err(|reason| ChannelsError::bad_request("invalid_settings", reason))?;

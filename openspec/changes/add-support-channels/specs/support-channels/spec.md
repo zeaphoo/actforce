@@ -2,6 +2,12 @@
 
 ## Purpose
 
+> **口径已修订（以实际迁移与 `docs/support-channels.md` 为准）**：`0007_support` 已简化为
+> 4 张表中性命名（`connectors` / `external_contacts` / `support_cases` / `outbox`）+
+> `channels.settings`（收件箱设置）+ `channel_messages.external_id`；不在 `support_` 前缀下
+> 建 inbox/agents/refs/faq 表，也没有坐席/ACL（工作区可见）。工单状态只有 `open` / `closed`
+> （以 `closed_at` 判定）。连接器与邮件行为以 `add-email-connector` 为准。
+
 把「客服」做成频道的一种一等类型：一个客服收件箱（inbox）挂多个外部连接器，每个外部会话
 是一个工单（case），工单的消息复用既有 `channel_messages`。本能力只描述客服域的数据、
 权限、应答策略与 HTTP 契约；连接器实现见 `channel-connectors`，公开嵌入端见 `support-widget`。
@@ -13,13 +19,14 @@
 系统 SHALL 支持 `channels.kind = 'support'`（收件箱），并按 `channel-kinds` 的能力矩阵声明
 `channel_messages = threads_only`、`threads = posts`、`presentation = thread_list`。
 收件箱 MUST NOT 接受频道消息。工单 MUST 是收件箱下的线程（`threads.channel_id = inbox`），
-`support_cases` MUST 以 `thread_id` 作为主键。系统 MUST NOT 新增 `support_case` 频道类型。
+`support_cases` MUST 以 `thread_id` 作为主键；收件箱设置 MUST 存在 `channels.settings` 中
+（`SupportSettings`）。系统 MUST NOT 新增 `support_case` 频道类型。
 
 #### Scenario: 创建收件箱
 
 - **WHEN** 已识别身份提交 `POST /api/support/inboxes` 且 `name = "售前咨询"`
-- **THEN** 返回 200，`channels` 新增一条 `kind='support'` 记录，`support_inboxes` 有对应行，
-  且生成了唯一的 `public_key`
+- **THEN** 返回 200，`channels` 新增一条 `kind='support'` 记录，`channels.settings` 含唯一的
+  `public_key` 与 `thread_silence_minutes`（默认 60480）
 
 #### Scenario: 收件箱不接受频道消息
 
@@ -34,7 +41,7 @@
 
 ### Requirement: 外部联系人与身份隔离
 
-外部联系人 SHALL 存放在 `support_contacts`，按 `(inbox_channel_id, external_key)` 唯一。
+外部联系人 SHALL 存放在 `external_contacts`，按 `(channel_id, external_key)` 唯一。
 联系人 MUST NOT 写入 `user_identities`，MUST NOT 获得工作区身份或工作区可见性。
 外部消息的 `sender_kind` MUST 为 `contact`，`sender_id` MUST 为联系人 id。
 
@@ -50,52 +57,52 @@
 
 ### Requirement: 工单生命周期
 
-系统 SHALL 持久化工单的状态、优先级、指派人、标签、`mode` 与首响/解决时间。状态 MUST 属于
-`open` / `pending` / `resolved` / `closed`。`mode` MUST 属于 `ai` / `draft` / `human`。
-首次对外回复时 MUST 记录 `first_response_at`；状态变为 `resolved` / `closed` 时 MUST 记录
-对应时间戳。工单 MUST 支持按收件箱、状态、指派人分页查询。
+系统 SHALL 持久化工单的 `channel_id`、`contact_id`、`connector_id`、`subject`、
+`last_activity_at`、`closed_at`、`close_reason`。工单状态由 `closed_at` 派生：
+`closed_at IS NULL` 为 `open`，否则为 `closed`（接口上的 `status` 为派生字段）。
+工单 MUST 支持按收件箱与状态分页查询；同一联系人同一收件箱 MUST 至多一条打开工单
+（部分唯一索引保证）。
 
-#### Scenario: 首次回复计时
+#### Scenario: 关闭工单
 
-- **WHEN** 工单创建后，坐席第一次发送对外消息
-- **THEN** 该工单 `first_response_at` 被设置且不再变化
+- **WHEN** 提交 `PATCH /api/support/cases/{id}` 且 `status = "closed"`
+- **THEN** 返回 200，`closed_at` 非空、`close_reason = "manual"`
+
+#### Scenario: 重开工单
+
+- **WHEN** 对已关闭工单提交 `status = "open"`
+- **THEN** 返回 200，`closed_at` 与 `close_reason` 清空
 
 #### Scenario: 非法状态
 
 - **WHEN** `PATCH /api/support/cases/{id}` 提交 `status = "done"`
 - **THEN** 返回 400 `invalid_status`，工单不变
 
-#### Scenario: 关闭工单
+#### Scenario: 重复打开工单
 
-- **WHEN** 坐席把工单置为 `closed`
-- **THEN** 返回 200，`closed_at` 非空；此时客人再发消息会新建工单或按收件箱策略重开
+- **WHEN** 同一联系人已有打开工单时再次建单
+- **THEN** 返回 409 `open_case_exists`
 
-### Requirement: 坐席与可见性
+### Requirement: 可见性与管理权限
 
-系统 SHALL 维护每个收件箱的坐席列表（`support_agents`，角色 `agent` / `viewer`）。
-收件箱 MUST 仅对坐席与管理员可见（频道层）；工单 MUST 仅对收件箱坐席、被指派人与
-管理员可见（线程层）。两层可见性 MUST 由服务端统一判定，并同时作用于列表、详情、消息、
-`sync` 与 WebSocket 推送。可见性集合 MUST NOT 随工单量增长。
+收件箱与工单按普通频道语义**工作区可见**（无坐席名单/ACL）；修改与删除收件箱 MUST 限
+owner 或管理员。收件箱设置 MUST 通过 `PATCH /api/support/inboxes/{id}` 修改，
+`PATCH /api/channels/{id}` 对 `kind='support'` 携带 `settings` MUST 返回 400 `use_support_endpoint`。
 
-#### Scenario: 普通成员看不到客服频道
+#### Scenario: 工作区成员可见
 
-- **WHEN** 非坐席身份请求 `GET /api/channels`
-- **THEN** 结果不含任何 `support` 频道
+- **WHEN** 工作区成员请求 `GET /api/support/inboxes`
+- **THEN** 返回全部收件箱
 
-#### Scenario: 坐席可见
+#### Scenario: 非 owner 不能改收件箱
 
-- **WHEN** 身份被加入收件箱坐席后请求列表
-- **THEN** 该收件箱可见，其工单线程出现在 `GET /api/channels/{id}/threads`
+- **WHEN** 非 owner 且非管理员请求 `PATCH /api/support/inboxes/{id}`
+- **THEN** 返回 403
 
-#### Scenario: 移除坐席后不再补发
+#### Scenario: 通用频道接口不改设置
 
-- **WHEN** 坐席被移出收件箱后带旧 `since` 请求 `GET /api/channels/sync`
-- **THEN** 该收件箱及其工单的事件不再返回
-
-#### Scenario: 被指派人可见
-
-- **WHEN** 身份不是坐席但被设为某工单的 `assignee`
-- **THEN** 该身份可以读取该工单线程，但不能读取同收件箱的其他工单
+- **WHEN** 对 support 频道调用 `PATCH /api/channels/{id}` 且携带 `settings`
+- **THEN** 返回 400 `use_support_endpoint`
 
 ### Requirement: 统一发件路径
 
@@ -190,7 +197,7 @@ agent MUST 只能访问本工单上下文、本收件箱 FAQ 与白名单工具�
 
 ### Requirement: 统计与健康
 
-系统 SHALL 提供按收件箱的统计：工单数、未解决数、首响时长、解决时长与按渠道的来源分布。
+系统 SHALL 提供按收件箱的统计：工单总数、打开数、关闭数。
 每个连接器 SHALL 暴露 `status`、`last_inbound_at`、`last_outbound_at`、`last_error` 与
 `consecutive_failures`。
 

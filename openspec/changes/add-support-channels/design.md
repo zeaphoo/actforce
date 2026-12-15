@@ -1,5 +1,12 @@
 # Design
 
+> **口径已修订**：见 `docs/support-channels.md`、`0007_support`、`add-email-connector`。
+> 最终 schema：4 张表（`connectors` / `external_contacts` / `support_cases` / `outbox`，
+> 前三个通用/客服均为中性命名）+ 收件箱设置折进 `channels.settings` + `channel_messages.external_id`。
+> 没有 `support_inboxes` / `support_agents` / `support_external_refs` / `support_faq` /
+> `support_widget_sessions`，也没有 `SupportVisible` / `SupportThreadVisibility` 两个 seam。
+> 本文下方保留历史设计记录。
+
 ## Context
 
 `channels` 已经是一个可用的内部频道内核（`crates/actforce-core/src/channels/`）：

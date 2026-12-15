@@ -216,7 +216,7 @@ GET /api/channel-kinds
   `#[serde(deny_unknown_fields)]`（拼错字段要报错，而不是静默丢弃）；
 - 校验在写入时做，错误返回 `400 invalid_settings` 并指出字段；
 - 需要**唯一约束或索引**的设置项不进 JSON，仍放侧表：
-  - 客服 `public_key`（UNIQUE）、`support_agents`（join）；
+  - 客服收件箱设置（`public_key` 唯一性放在 `channels.settings` + 侧表/索引处理）；
   - 论坛标签如果要做筛选，后续可迁到 `channel_tags` 表（本变更只存 JSON）。
 - 为什么不是「每个类型一张侧表」：类型会持续增加，侧表 + join 会让列表查询越来越重；
   JSON + 强类型校验在单机 SQLite 上是更划算的折中。只有真正需要 SQL 能力（唯一、索引、join）

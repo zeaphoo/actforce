@@ -1,5 +1,10 @@
 # Proposal
 
+> **口径已修订**（见 `docs/support-channels.md` 与 `0007_support`）：最终只落地 4 张表
+> （`connectors` / `external_contacts` / `support_cases` / `outbox`）+ `channels.settings` +
+> `channel_messages.external_id`；无 `support_*` 前缀的 inbox/agents/refs/faq/widget 表，无坐席 ACL。
+> 下文保留了最初设计，实现以代码与 `docs/support-channels.md` 为准。
+
 ## Why
 
 ActForce 的产品叙事是「agent 直接触达客户，不经过人转述」，但当前 `channels` 只有内部团队

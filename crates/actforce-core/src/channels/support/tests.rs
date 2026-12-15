@@ -1,7 +1,5 @@
 //! Route-level tests for support inboxes and tickets.
 
-use std::sync::Arc;
-
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
@@ -9,7 +7,6 @@ use serde_json::{json, Value};
 use sqlx::sqlite::SqlitePoolOptions;
 use tower::ServiceExt;
 
-use crate::channels::support::visibility::{SupportThreadVisibility, SupportVisible};
 use crate::channels::{router, support, thread_router, ChannelsState};
 use crate::database::DbPool;
 
@@ -27,9 +24,7 @@ async fn migrated_pool() -> DbPool {
 }
 
 fn app(pool: DbPool) -> Router {
-    let state = ChannelsState::new(pool)
-        .with_channel_visibility(Arc::new(SupportVisible))
-        .with_thread_visibility(Arc::new(SupportThreadVisibility));
+    let state = ChannelsState::new(pool);
     Router::new()
         .nest("/api/channels", router())
         .nest("/api/threads", thread_router())
@@ -78,7 +73,9 @@ async fn create_inbox(app: &Router, identity: &str) -> String {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["auto_reply"], "faq_only");
+    assert_eq!(body["auto_reply"], "all");
+    assert_eq!(body["thread_silence_minutes"], 60480);
+    assert!(!body["public_key"].as_str().unwrap().is_empty());
     body["channel_id"].as_str().unwrap().to_string()
 }
 
@@ -92,12 +89,14 @@ async fn create_case(app: &Router, inbox: &str, identity: &str) -> String {
             "subject": "登录报 500",
             "contact_external_key": "email:foo@example.com",
             "contact_name": "张三",
+            "contact_email": "foo@example.com",
         })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "open");
     assert_eq!(body["contact_name"], "张三");
+    assert_eq!(body["contact_email"], "foo@example.com");
     body["thread_id"].as_str().unwrap().to_string()
 }
 
@@ -105,40 +104,79 @@ async fn create_case(app: &Router, inbox: &str, identity: &str) -> String {
 async fn inbox_and_case_lifecycle() {
     let pool = migrated_pool().await;
     let app = app(pool.clone());
-    let inbox = create_inbox(&app, "ui_agent").await;
+    let inbox = create_inbox(&app, "ui_owner").await;
 
-    // The creator becomes an agent; the inbox is a support channel.
+    // The inbox is a support channel with settings stored in channels.settings.
     let (_, channel) = call(
         &app,
         "GET",
         &format!("/api/channels/{inbox}"),
-        Some("ui_agent"),
+        Some("ui_owner"),
         None,
     )
     .await;
     assert_eq!(channel["kind"], "support");
+    assert_eq!(channel["settings"]["thread_silence_minutes"], 60480);
+    assert!(!channel["settings"]["public_key"].as_str().unwrap().is_empty());
 
-    // A non-agent cannot see the inbox at all.
-    let (status, _) = call(
+    // Settings are managed through the support endpoint, not the generic one.
+    let (status, body) = call(
         &app,
-        "GET",
-        &format!("/api/support/inboxes/{inbox}"),
-        Some("ui_other"),
-        None,
+        "PATCH",
+        &format!("/api/channels/{inbox}"),
+        Some("ui_owner"),
+        Some(json!({ "settings": { "auto_reply": "off" } })),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (_, list) = call(&app, "GET", "/api/support/inboxes", Some("ui_other"), None).await;
-    assert!(list.as_array().unwrap().is_empty());
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "use_support_endpoint");
 
-    let case_id = create_case(&app, &inbox, "ui_agent").await;
+    let (status, updated) = call(
+        &app,
+        "PATCH",
+        &format!("/api/support/inboxes/{inbox}"),
+        Some("ui_owner"),
+        Some(json!({ "thread_silence_minutes": 0, "auto_reply": "off" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["thread_silence_minutes"], 0);
+    assert_eq!(updated["auto_reply"], "off");
+
+    let (status, body) = call(
+        &app,
+        "PATCH",
+        &format!("/api/support/inboxes/{inbox}"),
+        Some("ui_owner"),
+        Some(json!({ "thread_silence_minutes": -1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_settings");
+
+    let case_id = create_case(&app, &inbox, "ui_owner").await;
+
+    // Same contact already has an open ticket in this inbox.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/support/inboxes/{inbox}/cases"),
+        Some("ui_owner"),
+        Some(json!({
+            "subject": "第二个问题",
+            "contact_external_key": "email:foo@example.com",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "open_case_exists");
 
     // Inbox timelines are threads-only: the generic channel endpoint refuses.
     let (status, body) = call(
         &app,
         "POST",
         &format!("/api/channels/{inbox}/messages"),
-        Some("ui_agent"),
+        Some("ui_owner"),
         Some(json!({ "content": "hi" })),
     )
     .await;
@@ -150,7 +188,7 @@ async fn inbox_and_case_lifecycle() {
         &app,
         "POST",
         &format!("/api/threads/{case_id}/messages"),
-        Some("ui_agent"),
+        Some("ui_owner"),
         Some(json!({ "content": "hi" })),
     )
     .await;
@@ -161,7 +199,7 @@ async fn inbox_and_case_lifecycle() {
         &app,
         "POST",
         &format!("/api/support/cases/{case_id}/messages"),
-        Some("ui_agent"),
+        Some("ui_owner"),
         Some(json!({ "content": "已经收到，正在排查" })),
     )
     .await;
@@ -172,7 +210,7 @@ async fn inbox_and_case_lifecycle() {
         &app,
         "POST",
         &format!("/api/support/cases/{case_id}/notes"),
-        Some("ui_agent"),
+        Some("ui_owner"),
         Some(json!({ "content": "内部备注：怀疑是缓存" })),
     )
     .await;
@@ -180,7 +218,7 @@ async fn inbox_and_case_lifecycle() {
     assert_eq!(note["sender_kind"], "system");
 
     // No connector is bound, so nothing is queued for delivery.
-    let outbox: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM support_outbox")
+    let outbox: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM outbox")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -190,7 +228,7 @@ async fn inbox_and_case_lifecycle() {
         &app,
         "GET",
         &format!("/api/support/cases/{case_id}/messages"),
-        Some("ui_agent"),
+        Some("ui_owner"),
         None,
     )
     .await;
@@ -201,29 +239,30 @@ async fn inbox_and_case_lifecycle() {
         &app,
         "GET",
         &format!("/api/channels/{inbox}/messages"),
-        Some("ui_agent"),
+        Some("ui_owner"),
         None,
     )
     .await;
     assert!(timeline.as_array().unwrap().is_empty());
 
-    let (status, updated) = call(
+    let (status, closed) = call(
         &app,
         "PATCH",
         &format!("/api/support/cases/{case_id}"),
-        Some("ui_agent"),
-        Some(json!({ "status": "resolved", "priority": "high" })),
+        Some("ui_owner"),
+        Some(json!({ "status": "closed" })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{updated}");
-    assert_eq!(updated["status"], "resolved");
-    assert!(!updated["resolved_at"].is_null());
+    assert_eq!(status, StatusCode::OK, "{closed}");
+    assert_eq!(closed["status"], "closed");
+    assert_eq!(closed["close_reason"], "manual");
+    assert!(!closed["closed_at"].is_null());
 
     let (_, list) = call(
         &app,
         "GET",
-        &format!("/api/support/inboxes/{inbox}/cases?status=resolved"),
-        Some("ui_agent"),
+        &format!("/api/support/inboxes/{inbox}/cases?status=closed"),
+        Some("ui_owner"),
         None,
     )
     .await;
@@ -233,70 +272,122 @@ async fn inbox_and_case_lifecycle() {
         &app,
         "GET",
         &format!("/api/support/inboxes/{inbox}/stats"),
-        Some("ui_agent"),
+        Some("ui_owner"),
         None,
     )
     .await;
     assert_eq!(stats["total"], 1);
-    assert_eq!(stats["resolved"], 1);
+    assert_eq!(stats["closed"], 1);
+    assert_eq!(stats["open"], 0);
+
+    // Reopen.
+    let (status, reopened) = call(
+        &app,
+        "PATCH",
+        &format!("/api/support/cases/{case_id}"),
+        Some("ui_owner"),
+        Some(json!({ "status": "open" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    assert_eq!(reopened["status"], "open");
+    assert!(reopened["closed_at"].is_null());
 }
 
 #[tokio::test]
-async fn assignee_sees_their_case_but_not_the_inbox() {
+async fn reply_enqueues_outbox_when_a_connector_is_bound() {
     let pool = migrated_pool().await;
-    let app = app(pool);
-    let inbox = create_inbox(&app, "ui_agent").await;
+    let app = app(pool.clone());
+    let inbox = create_inbox(&app, "ui_owner").await;
+
+    let now = crate::channels::store::now_iso();
+    sqlx::query(
+        r#"
+        INSERT INTO connectors
+            (id, channel_id, provider, account_key, display_name, config, secrets, status,
+             created_at, updated_at)
+        VALUES ('cn1', ?, 'email', 'email:support@example.com', '客服邮箱', '{}', '{}',
+                'pending', ?, ?)
+        "#,
+    )
+    .bind(&inbox)
+    .bind(&now)
+    .bind(&now)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let (status, case) = call(
         &app,
         "POST",
         &format!("/api/support/inboxes/{inbox}/cases"),
-        Some("ui_agent"),
-        Some(json!({ "subject": "退款", "assignee_identity_id": "ui_bob" })),
+        Some("ui_owner"),
+        Some(json!({
+            "subject": "带连接器的工单",
+            "contact_external_key": "email:bar@example.com",
+            "contact_email": "bar@example.com",
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{case}");
     let case_id = case["thread_id"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE support_cases SET connector_id = 'cn1' WHERE thread_id = ?")
+        .bind(&case_id)
+        .execute(&pool)
+        .await
+        .unwrap();
 
-    // The assignee can read and reply to the ticket...
-    let (status, _) = call(
-        &app,
-        "GET",
-        &format!("/api/support/cases/{case_id}"),
-        Some("ui_bob"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = call(
+    let (status, message) = call(
         &app,
         "POST",
         &format!("/api/support/cases/{case_id}/messages"),
-        Some("ui_bob"),
-        Some(json!({ "content": "我来处理" })),
+        Some("ui_owner"),
+        Some(json!({ "content": "已收到" })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{message}");
 
-    // ... but the inbox itself stays hidden (not an agent).
-    let (status, _) = call(
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT message_id, connector_id, state FROM outbox ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, message["id"].as_str().unwrap());
+    assert_eq!(rows[0].1, "cn1");
+    assert_eq!(rows[0].2, "pending");
+}
+
+#[tokio::test]
+async fn inbox_is_workspace_visible_but_managed_by_owner() {
+    let pool = migrated_pool().await;
+    let app = app(pool);
+    let inbox = create_inbox(&app, "ui_owner").await;
+
+    // Any workspace member can see the inbox and its tickets.
+    let (status, body) = call(
         &app,
         "GET",
         &format!("/api/support/inboxes/{inbox}"),
-        Some("ui_bob"),
+        Some("ui_other"),
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = call(
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, list) = call(&app, "GET", "/api/support/inboxes", Some("ui_other"), None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    // ... but only the owner or an admin can change it.
+    let (status, body) = call(
         &app,
-        "GET",
-        &format!("/api/support/inboxes/{inbox}/cases"),
-        Some("ui_bob"),
-        None,
+        "PATCH",
+        &format!("/api/support/inboxes/{inbox}"),
+        Some("ui_other"),
+        Some(json!({ "name": "改名" })),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
 #[tokio::test]
@@ -308,30 +399,12 @@ async fn generic_channel_api_cannot_create_a_support_inbox() {
         &app,
         "POST",
         "/api/channels",
-        Some("ui_agent"),
+        Some("ui_owner"),
         Some(json!({ "name": "inbox", "kind": "support" })),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["code"], "use_support_endpoint");
-}
-
-#[tokio::test]
-async fn non_agent_cannot_create_cases() {
-    let pool = migrated_pool().await;
-    let app = app(pool);
-    let inbox = create_inbox(&app, "ui_agent").await;
-
-    let (status, body) = call(
-        &app,
-        "POST",
-        &format!("/api/support/inboxes/{inbox}/cases"),
-        Some("ui_other"),
-        Some(json!({ "subject": "spam" })),
-    )
-    .await;
-    // Invisible inbox is reported as 404, never 403, so existence does not leak.
-    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
 
 #[tokio::test]
@@ -343,21 +416,36 @@ async fn support_migration_round_trips() {
         .unwrap();
 
     let tables: Vec<(String,)> = sqlx::query_as(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'support_%'",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN \
+         ('connectors', 'external_contacts', 'support_cases', 'outbox')",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
     assert!(tables.is_empty());
 
+    let columns: Vec<(String,)> = sqlx::query_as(
+        "SELECT name FROM pragma_table_info('channel_messages') WHERE name = 'external_id'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(columns.is_empty());
+
     sqlx::raw_sql(include_str!("../../../migrations/0007_support.up.sql"))
         .execute(&pool)
         .await
         .unwrap();
-    let inboxes: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM support_inboxes")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(inboxes.0, 0);
+    let connectors: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM connectors")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(connectors.0, 0);
+    let columns: Vec<(String,)> = sqlx::query_as(
+        "SELECT name FROM pragma_table_info('channel_messages') WHERE name = 'external_id'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(columns.len(), 1);
 }

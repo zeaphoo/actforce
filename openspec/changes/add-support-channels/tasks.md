@@ -1,5 +1,8 @@
 # Tasks
 
+> **口径已修订**：1.x/2.x 中部分已实现内容已按最终 schema 重做；
+> 以 `docs/support-channels.md` 与 `0007_support` 为准。
+
 > 范围：`support` 收件箱（频道）+ 工单（线程）+ 邮件与 Web Widget 两个双向连接器。
 > 前置：`add-channel-threads`（线程、能力矩阵、`channel_messages.thread_id`）。
 > 飞书与企业微信只做设计（§11 列出后续变更），本清单不包含其实现。

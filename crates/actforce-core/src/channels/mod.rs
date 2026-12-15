@@ -225,7 +225,8 @@ mod tests {
 
         let tables: Vec<(String,)> = sqlx::query_as(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND (name IN \
-             ('channels', 'channel_messages', 'channel_events', 'threads', 'thread_members', 'channel_reads') \
+             ('channels', 'channel_messages', 'channel_events', 'threads', 'thread_members', 'channel_reads', \
+              'connectors', 'external_contacts', 'support_cases', 'outbox') \
              OR name LIKE 'support_%')",
         )
         .fetch_all(&pool)

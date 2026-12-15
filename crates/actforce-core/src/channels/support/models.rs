@@ -1,8 +1,11 @@
-//! Wire models for support inboxes, tickets and agents.
+//! Wire models for support inboxes and tickets.
+//!
+//! An inbox is a `channels` row with `kind = 'support'`; its settings live in
+//! `channels.settings` (`kinds::SupportSettings`). A ticket is a `threads` row
+//! under the inbox with a 1:1 `support_cases` side row.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Inbox {
@@ -15,8 +18,7 @@ pub struct Inbox {
     pub greeting: Option<String>,
     pub offline_message: Option<String>,
     pub default_locale: String,
-    pub assignment: String,
-    pub faq_threshold: f64,
+    pub thread_silence_minutes: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -28,9 +30,8 @@ pub struct InboxCreateRequest {
     pub auto_reply: Option<String>,
     pub greeting: Option<String>,
     pub offline_message: Option<String>,
-    pub assignment: Option<String>,
-    pub faq_threshold: Option<f64>,
     pub default_locale: Option<String>,
+    pub thread_silence_minutes: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -41,80 +42,55 @@ pub struct InboxUpdateRequest {
     pub auto_reply: Option<String>,
     pub greeting: Option<String>,
     pub offline_message: Option<String>,
-    pub assignment: Option<String>,
-    pub faq_threshold: Option<f64>,
     pub default_locale: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Agent {
-    pub identity_id: String,
-    pub display_name: String,
-    pub role: String,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct AgentUpsertRequest {
-    pub role: Option<String>,
+    pub thread_silence_minutes: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Case {
     pub thread_id: String,
-    pub inbox_channel_id: String,
+    pub channel_id: String,
     pub connector_id: Option<String>,
     pub contact_id: String,
     pub contact_name: String,
+    pub contact_email: Option<String>,
     pub subject: Option<String>,
+    /// Derived: `open` when `closed_at` is null, otherwise `closed`.
     pub status: String,
-    pub priority: String,
-    pub assignee_identity_id: Option<String>,
-    pub tags: Value,
-    pub mode: String,
+    pub last_activity_at: DateTime<Utc>,
+    pub closed_at: Option<DateTime<Utc>>,
+    pub close_reason: Option<String>,
     pub message_count: i64,
     pub last_message_id: Option<String>,
     pub archived: bool,
     pub locked: bool,
-    pub first_response_at: Option<DateTime<Utc>>,
-    pub resolved_at: Option<DateTime<Utc>>,
-    pub closed_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CaseCreateRequest {
-    /// Stable provider-scoped identity (e.g. `email:foo@bar`). Defaults to a
-    /// random key for manually created tickets.
+    /// Stable provider-scoped identity (e.g. `email:foo@bar.com`). Defaults to
+    /// a random key for manually created tickets.
     pub contact_external_key: Option<String>,
     pub contact_name: Option<String>,
+    pub contact_email: Option<String>,
     pub subject: Option<String>,
-    pub priority: Option<String>,
-    pub assignee_identity_id: Option<String>,
-    pub tags: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CaseUpdateRequest {
     pub subject: Option<String>,
+    /// `open` reopens the ticket (clears `closed_at`), `closed` closes it.
     pub status: Option<String>,
-    pub priority: Option<String>,
-    pub assignee_identity_id: Option<String>,
-    pub tags: Option<Value>,
-    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CaseListQuery {
     pub status: Option<String>,
-    pub assignee: Option<String>,
     pub before: Option<String>,
     pub limit: Option<u32>,
 }
 
-pub const CASE_STATUSES: &[&str] = &["open", "pending", "resolved", "closed"];
-pub const CASE_PRIORITIES: &[&str] = &["low", "normal", "high", "urgent"];
-pub const CASE_MODES: &[&str] = &["ai", "draft", "human"];
-pub const AUTO_REPLY_POLICIES: &[&str] = &["off", "faq_only", "all"];
-pub const AGENT_ROLES: &[&str] = &["agent", "viewer"];
+pub const CASE_STATUSES: &[&str] = &["open", "closed"];
+pub const AUTO_REPLY_POLICIES: &[&str] = &["off", "all"];
