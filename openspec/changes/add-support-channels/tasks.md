@@ -44,6 +44,11 @@
 
 ## 5. Web Widget 连接器与公开端
 
+> **口径修正（见 `add-openfront-service`）**：公开入口（widget 资源、访客 API、webhook、SSE）
+> 由独立服务 **OpenFront** 承载（`/w.js`、`/w/{key}`、`/api/w/{key}/*`、`/i/{endpoint_id}`）。
+> 本节剩下的工作是**工作区侧的会话/消息/授权逻辑**，以及 `SUPPORT_LOCAL_PUBLIC=1`
+> （默认关）下的本机调试挂载；生产路径不挂公开路由，`entitlement_guard` 也不再需要公开白名单。
+
 - [ ] 5.1 `support/connectors/web_widget.rs`：`public_key` 生成与轮换、`allowed_origins`、`capabilities`（附件 true、线程 false）
 - [ ] 5.2 会话：`POST /api/support/widget/{key}/session` 创建/复用联系人、发放令牌（只存 `sha256`）、TTL 与续期、绑定 `(public_key, contact_id)`
 - [ ] 5.3 消息：`GET/POST /api/support/widget/{key}/messages`（`after` 游标、`client_msg_id` 幂等）、纯文本存取、字段最小化

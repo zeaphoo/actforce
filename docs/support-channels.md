@@ -69,7 +69,22 @@ GET    /api/support/inboxes/{id}/stats
 `support_outbox`（`pending`）；未绑定连接器的手工工单只落库，不投递。
 连接器与投递 worker 尚未实现（后续任务 4.x / 7.x）。
 
+## 对外入口归 OpenFront
+
+**所有公网入口不在 core，而在独立服务 `actforce-openfront`**（见 [openfront.md](openfront.md)）：
+
+| 入口 | 归属 |
+|---|---|
+| widget 资源 `w.js` / 访客页面 `/w/{public_key}` | OpenFront |
+| 访客 API `/api/w/{public_key}/*`（session / messages / SSE） | OpenFront（经 link 转发给 core） |
+| 外部 webhook `POST /i/{endpoint_id}`（声明式验签） | OpenFront（经 link 转发给 core） |
+| 收据箱/工单/坐席/FAQ/联系人/outbox | core（`/api/support/*`） |
+| 授权判定（`license_required` 等） | core 在业务响应里返回 |
+
+工作区主动拨 OpenFront（`OPENFRONT_URL` + 配对码 → `workspace_token`）；core 无公网路径。
+本地调试可开 `SUPPORT_LOCAL_PUBLIC=1`（默认关）把公开端点临时挂回 core，不用于生产。
+
 ## 尚未实现
 
-连接器（邮件 / Widget / 飞书 / 企微）、FAQ 检索、AI 应答与草稿、匿名 Widget、
-工单导出与 PII 删除、前端客服工作台。
+连接器（邮件 / 飞书 / 企微）、FAQ 检索、AI 应答与草稿、工单导出与 PII 删除、
+前端客服工作台；公网入口（widget / webhook / 实时）由 `add-openfront-service` 承接。

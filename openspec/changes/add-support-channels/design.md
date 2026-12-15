@@ -321,6 +321,14 @@ FAQ 不放 agent 的 knowledge store：knowledge 是给「会话内检索」用�
 
 ### 12. Web Widget
 
+> **口径修正（`add-openfront-service`）**：本节的公网路径（`/widget/*`、`/api/support/widget/*`）
+> 由独立服务 **OpenFront** 承载（`/w.js`、`/w/{public_key}`、`/api/w/{key}/*`、`/i/{endpoint_id}`），
+> 访客实时用 SSE 而不是 WS。本节描述的业务语义（会话令牌、`public_key` 能力、Origin/CSP、
+> 限流、附件签名、纯文本渲染）不变，只是执行位置从 core 改到 OpenFront；
+> core 侧只保留工作区侧接口与 `SUPPORT_LOCAL_PUBLIC=1`（默认关）的本机调试挂载。
+> widget 聊天界面运行在独立 vite 工程里（编译期内嵌），不再用 `include_str!` 单文件。
+> 完整设计见 `openspec/changes/add-openfront-service/design.md`。
+
 **形态**：`GET /widget/widget.js` 是一个 loader，注入 `<iframe src=".../widget/{public_key}">`；
 `GET /widget/{public_key}` 返回内嵌的单文件 HTML/JS（`include_str!`），不经过 vite 构建，
 因此不影响 `web/dist` 与打包脚本。
@@ -362,6 +370,9 @@ POST /api/support/widget/{public_key}/session   {visitor_id?, page_url?, locale?
   honeypot 字段；验证码留作后续独立变更。
 
 ### 13. 公开路径与 entitlement guard
+
+> **口径修正（`add-openfront-service`）**：公开路径整体搬到 OpenFront 后，core 不再有公开路由，
+> 本节的白名单豁免一并取消；授权判定回到业务响应（`license_required`）。下面保留原文供回顾。
 
 `entitlement_guard` 目前按路径前缀放行白名单（`app.rs:597`）。widget 是公网匿名入口，
 必须显式豁免，否则私有版本在未激活时会「网站客服直接 403」，而这恰好是激活前最需要能用的功能？
