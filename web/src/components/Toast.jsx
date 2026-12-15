@@ -109,14 +109,14 @@ export function ToastContainer() {
       {toasts.map((toastItem) => (
         <div
           key={toastItem.id}
-          className={`flex items-start gap-2 rounded-md border p-2.5 shadow-popover animate-in slide-in-from-right ${getStyles(toastItem.type)}`}
+          className={`flex items-start gap-2.5 rounded-lg border px-3.5 py-3 shadow-popover animate-in slide-in-from-right fade-in duration-200 ${getStyles(toastItem.type)}`}
         >
           <span className="mt-0.5 shrink-0">{getIcon(toastItem.type)}</span>
-          <div className="flex-1 text-[12px] leading-5">{toastItem.message}</div>
+          <div className="flex-1 text-[13px] leading-5">{toastItem.message}</div>
           <button
             type="button"
             onClick={() => removeToast(toastItem.id)}
-            className="shrink-0 rounded-sm p-0.5 text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+            className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
             aria-label="Close"
           >
             <X className="h-3.5 w-3.5" />

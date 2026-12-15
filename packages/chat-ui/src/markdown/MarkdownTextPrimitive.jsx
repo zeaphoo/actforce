@@ -2,7 +2,65 @@ import { useContext, useMemo, createContext } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter'
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism'
+
+// Token-driven theme so code blocks follow the host app's light/dark palette.
+const codeTheme = {
+  'code[class*="language-"]': {
+    color: 'hsl(var(--foreground, 30 8% 11%))',
+    background: 'none',
+    fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+    fontSize: '0.86em',
+    lineHeight: 1.65,
+    direction: 'ltr',
+    textAlign: 'left',
+    whiteSpace: 'pre',
+    wordSpacing: 'normal',
+    wordBreak: 'normal',
+    tabSize: 2,
+    hyphens: 'none',
+  },
+  'pre[class*="language-"]': {
+    color: 'hsl(var(--foreground, 30 8% 11%))',
+    background: 'transparent',
+    fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+    fontSize: '0.86em',
+    lineHeight: 1.65,
+    padding: '12px 14px',
+    margin: 0,
+    overflow: 'auto',
+    tabSize: 2,
+  },
+  comment: { color: 'hsl(var(--syntax-comment, 30 5% 48%))', fontStyle: 'italic' },
+  prolog: { color: 'hsl(var(--syntax-comment, 30 5% 48%))' },
+  doctype: { color: 'hsl(var(--syntax-comment, 30 5% 48%))' },
+  cdata: { color: 'hsl(var(--syntax-comment, 30 5% 48%))' },
+  punctuation: { color: 'hsl(var(--syntax-punctuation, 30 5% 50%))' },
+  namespace: { opacity: 0.8 },
+  property: { color: 'hsl(var(--syntax-builtin, 200 60% 36%))' },
+  tag: { color: 'hsl(var(--syntax-keyword, 12 55% 42%))' },
+  constant: { color: 'hsl(var(--syntax-number, 205 55% 38%))' },
+  symbol: { color: 'hsl(var(--syntax-number, 205 55% 38%))' },
+  deleted: { color: 'hsl(var(--destructive, 3 71% 41%))' },
+  boolean: { color: 'hsl(var(--syntax-number, 205 55% 38%))' },
+  number: { color: 'hsl(var(--syntax-number, 205 55% 38%))' },
+  selector: { color: 'hsl(var(--syntax-string, 152 45% 30%))' },
+  'attr-name': { color: 'hsl(var(--syntax-type, 35 70% 34%))' },
+  string: { color: 'hsl(var(--syntax-string, 152 45% 30%))' },
+  char: { color: 'hsl(var(--syntax-string, 152 45% 30%))' },
+  builtin: { color: 'hsl(var(--syntax-builtin, 200 60% 36%))' },
+  inserted: { color: 'hsl(var(--syntax-string, 152 45% 30%))' },
+  operator: { color: 'hsl(var(--syntax-punctuation, 30 5% 50%))' },
+  entity: { color: 'hsl(var(--syntax-builtin, 200 60% 36%))' },
+  url: { color: 'hsl(var(--syntax-builtin, 200 60% 36%))' },
+  atrule: { color: 'hsl(var(--syntax-keyword, 12 55% 42%))' },
+  'attr-value': { color: 'hsl(var(--syntax-string, 152 45% 30%))' },
+  keyword: { color: 'hsl(var(--syntax-keyword, 12 55% 42%))' },
+  function: { color: 'hsl(var(--syntax-function, 262 38% 46%))' },
+  'class-name': { color: 'hsl(var(--syntax-type, 35 70% 34%))' },
+  regex: { color: 'hsl(var(--syntax-string, 152 45% 30%))' },
+  important: { color: 'hsl(var(--destructive, 3 71% 41%))', fontWeight: 600 },
+  variable: { color: 'hsl(var(--syntax-builtin, 200 60% 36%))' },
+}
 import langBash from 'react-syntax-highlighter/dist/esm/languages/prism/bash'
 import langCss from 'react-syntax-highlighter/dist/esm/languages/prism/css'
 import langGo from 'react-syntax-highlighter/dist/esm/languages/prism/go'
@@ -111,7 +169,7 @@ export function MarkdownTextPrimitive({
       // This ensures <pre> is rendered at the correct DOM level, not inside <p>
       return (
         <SyntaxHighlighter
-          style={oneDark}
+          style={codeTheme}
           language={language}
           PreTag={({ children: preChildren, ...preProps }) => (
             <pre {...preProps}>{preChildren}</pre>

@@ -48,29 +48,29 @@ export function ConfirmDialog({
   const style = variantStyles[variant] || variantStyles.destructive
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-150">
       {/* 背景遮罩 */}
       <div 
-        className="absolute inset-0 bg-black/60"
+        className="absolute inset-0 bg-black/40"
         onClick={onClose}
       />
       
       {/* 对话框内容 */}
-      <div className="relative mx-4 w-full max-w-md rounded-lg border border-border bg-card p-4 shadow-dialog">
-        <div className="flex items-start gap-3">
-          <div className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${style.icon}`}>
+      <div className="relative w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-dialog animate-in fade-in zoom-in-95 duration-150">
+        <div className="flex items-start gap-3.5">
+          <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg ${style.icon}`}>
             <AlertTriangle className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="mb-1 text-[14px] font-semibold text-foreground">{heading}</h3>
-            <p className="text-[12px] leading-5 text-muted-foreground">{message}</p>
+            <h3 className="mb-1 text-[15px] font-semibold text-foreground">{heading}</h3>
+            <p className="text-[13px] leading-5 text-muted-foreground">{message}</p>
           </div>
         </div>
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="h-7 rounded-md px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+            className="h-8 rounded-md px-3 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
           >
             {cancelLabel}
           </button>
@@ -80,7 +80,7 @@ export function ConfirmDialog({
               onConfirm()
               onClose()
             }}
-            className={`h-7 rounded-md px-2.5 text-[12px] font-medium transition-colors ${style.button}`}
+            className={`h-8 rounded-md px-3 text-[13px] font-medium transition-colors ${style.button}`}
           >
             {confirmLabel}
           </button>

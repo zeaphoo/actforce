@@ -14,13 +14,13 @@ export default function PreferencesPage() {
   const { mode, setMode } = useTheme()
 
   return (
-    <div className="mx-auto w-full max-w-2xl p-6">
-      <h1 className="mb-1 text-base font-semibold">{t('settings.preferences')}</h1>
-      <p className="mb-5 text-xs text-muted-foreground">{t('settings.appearance')}</p>
+    <div className="mx-auto w-full max-w-2xl p-6 sm:p-8">
+      <h1 className="mb-1 text-xl font-semibold tracking-[-0.02em]">{t('settings.preferences')}</h1>
+      <p className="mb-6 text-[13px] text-muted-foreground">{t('settings.appearance')}</p>
 
-      <div className="space-y-6 rounded-lg border border-border bg-card p-4">
+      <div className="space-y-7 rounded-xl border border-border bg-card p-6">
         <section>
-          <h2 className="mb-3 text-[13px] font-semibold">{t('settings.theme')}</h2>
+          <h2 className="mb-3 text-[14px] font-semibold">{t('settings.theme')}</h2>
           <div className="grid gap-2 sm:grid-cols-3">
             {THEMES.map((item) => {
               const Icon = item.icon
@@ -31,17 +31,17 @@ export default function PreferencesPage() {
                   type="button"
                   onClick={() => setMode(item.value)}
                   className={cn(
-                    'flex h-16 flex-col items-start justify-between rounded-md border p-2 text-left transition-colors',
+                    'flex h-20 flex-col items-start justify-between rounded-lg border p-3 text-left transition-colors duration-150',
                     active
-                      ? 'border-primary bg-primary-soft text-foreground'
-                      : 'border-border bg-background text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+                      ? 'border-foreground/30 bg-surface-2 text-foreground'
+                      : 'border-border bg-background text-muted-foreground hover:border-border-strong hover:bg-surface-1 hover:text-foreground',
                   )}
                 >
                   <span className="flex w-full items-center justify-between">
                     <Icon className="h-4 w-4" />
                     {active ? <Check className="h-3.5 w-3.5 text-primary-text" /> : null}
                   </span>
-                  <span className="text-xs font-medium">{t(`theme.${item.value}`)}</span>
+                  <span className="text-[13px] font-medium">{t(`theme.${item.value}`)}</span>
                 </button>
               )
             })}
@@ -49,7 +49,7 @@ export default function PreferencesPage() {
         </section>
 
         <section className="border-t border-border pt-5">
-          <h2 className="mb-3 text-[13px] font-semibold">{t('settings.language')}</h2>
+          <h2 className="mb-3 text-[14px] font-semibold">{t('settings.language')}</h2>
           <div className="grid gap-2 sm:grid-cols-2">
             {[
               { value: 'en', label: 'English', hint: 'English (US)' },
@@ -62,16 +62,16 @@ export default function PreferencesPage() {
                   type="button"
                   onClick={() => setLang(item.value)}
                   className={cn(
-                    'flex items-center gap-3 rounded-md border p-2.5 text-left transition-colors',
+                    'flex items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150',
                     active
-                      ? 'border-primary bg-primary-soft'
-                      : 'border-border bg-background hover:bg-surface-2',
+                      ? 'border-foreground/30 bg-surface-2'
+                      : 'border-border bg-background hover:border-border-strong hover:bg-surface-1',
                   )}
                 >
                   <Languages className="h-4 w-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[13px] font-medium">{item.label}</span>
-                    <span className="block text-[11px] text-muted-foreground">{item.hint}</span>
+                    <span className="block text-[12px] text-muted-foreground">{item.hint}</span>
                   </span>
                   {active ? <Check className="h-3.5 w-3.5 shrink-0 text-primary-text" /> : null}
                 </button>

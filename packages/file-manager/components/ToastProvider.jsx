@@ -70,7 +70,7 @@ function ToastItem({ toast: t, onRemove }) {
   return (
     <div
       className={cn(
-        'flex items-center gap-3 rounded-lg px-4 py-3 shadow-lg min-w-[300px] max-w-[400px] transition-all duration-300',
+        'flex items-center gap-3 rounded-lg border border-border px-4 py-3 shadow-popover min-w-[300px] max-w-[400px] transition-all duration-200',
         bgMap[t.type] || 'bg-blue-500',
         exiting ? 'opacity-0 translate-x-full' : 'opacity-100'
       )}

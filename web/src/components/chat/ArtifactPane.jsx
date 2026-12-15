@@ -18,8 +18,8 @@ export function ArtifactPane({ onHide, width = 380 }) {
         style={{ '--pane-w': `${width}px` }}
         className="fixed inset-y-0 right-0 z-40 flex w-[min(420px,100%)] flex-col bg-background xl:static xl:z-auto xl:w-[var(--pane-w)]"
       >
-      <div className="flex h-pageheader shrink-0 items-center gap-2 px-3">
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-foreground/90">
+      <div className="flex h-pageheader shrink-0 items-center gap-2 px-4">
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90">
           {artifact?.name || t('chat.artifact.title')}
         </span>
         {artifact?.url ? (
@@ -29,7 +29,7 @@ export function ArtifactPane({ onHide, width = 380 }) {
               download={artifact.name}
               title={t('files.download')}
               aria-label={t('files.download')}
-              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+              className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
             >
               <Download className="h-4 w-4" />
             </a>
@@ -39,7 +39,7 @@ export function ArtifactPane({ onHide, width = 380 }) {
               rel="noopener noreferrer"
               title={t('files.openInNew')}
               aria-label={t('files.openInNew')}
-              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+              className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
             >
               <ExternalLink className="h-4 w-4" />
             </a>
@@ -50,7 +50,7 @@ export function ArtifactPane({ onHide, width = 380 }) {
           onClick={close}
           title={t('chat.artifact.close')}
           aria-label={t('chat.artifact.close')}
-          className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
         >
           <PanelRightClose className="h-4 w-4" />
         </button>

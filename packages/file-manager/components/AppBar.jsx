@@ -34,7 +34,7 @@ export function AppBar({
             <img src={logoUrl} alt="logo" className="h-8 w-auto" style={{ marginLeft: '4px' }} />
           )}
           {title && (
-            <span className="text-base font-semibold whitespace-nowrap">{title}</span>
+            <span className="whitespace-nowrap text-[15px] font-semibold">{title}</span>
           )}
         </div>
 

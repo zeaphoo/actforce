@@ -12,7 +12,10 @@ export default {
   theme: {
     extend: {
       colors: {
-        border: 'hsl(var(--border))',
+        border: {
+          DEFAULT: 'hsl(var(--border))',
+          strong: 'hsl(var(--border-strong))',
+        },
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
         background: 'hsl(var(--background))',
@@ -88,24 +91,27 @@ export default {
         },
       },
       borderRadius: {
-        lg: 'var(--radius)',
-        md: 'calc(var(--radius) - 2px)',
-        sm: 'calc(var(--radius) - 4px)',
+        DEFAULT: '4px',
+        sm: '4px',
+        md: '6px',
+        lg: '8px',
+        xl: '12px',
       },
       boxShadow: {
         popover: 'var(--shadow-popover)',
         dialog: 'var(--shadow-dialog)',
+        composer: 'var(--shadow-composer)',
       },
       fontFamily: {
         sans: ['var(--font-sans)'],
         mono: ['var(--font-mono)'],
       },
       height: {
-        topbar: '40px',
+        topbar: '48px',
         pageheader: '44px',
       },
       spacing: {
-        topbar: '40px',
+        topbar: '48px',
         pageheader: '44px',
       },
       zIndex: {

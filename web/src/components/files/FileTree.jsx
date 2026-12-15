@@ -114,11 +114,11 @@ export function FileTree({ currentPath = '/', onNavigate }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-pageheader shrink-0 items-center justify-between px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+      <div className="flex h-pageheader shrink-0 items-center justify-between px-4 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
         <span>{t('files.tree')}</span>
         {loading.size > 0 ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto pb-2">
+      <div className="min-h-0 flex-1 overflow-auto px-2 pb-3">
         {rows.map(({ path, depth, isRoot }) => {
           const dirs = children[path]
           const expandedNow = isExpanded(path)
@@ -127,18 +127,18 @@ export function FileTree({ currentPath = '/', onNavigate }) {
             <div
               key={path}
               className={cn(
-                'group flex h-7 items-center gap-1 rounded-sm pr-2 text-[13px]',
+                'group relative flex h-8 items-center gap-1 rounded-md pr-2 text-[13px] transition-colors',
                 selected && path === currentPath
-                  ? 'bg-primary-soft font-medium text-foreground'
-                  : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+                  ? 'bg-surface-2 font-medium text-foreground'
+                  : 'text-muted-foreground hover:bg-surface-2/70 hover:text-foreground',
               )}
-              style={{ paddingLeft: 4 + depth * 12 }}
+              style={{ paddingLeft: 4 + depth * 14 }}
             >
               <button
                 type="button"
                 onClick={() => toggle(path)}
                 aria-label={expandedNow ? t('files.collapseTree') : t('files.expandTree')}
-                className="grid h-5 w-5 place-items-center rounded-sm hover:bg-surface-2"
+                className="grid h-6 w-6 place-items-center rounded-md hover:bg-surface-2"
               >
                 {loading.has(path) ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -153,9 +153,9 @@ export function FileTree({ currentPath = '/', onNavigate }) {
                 title={isRoot ? t('files.home') : path}
               >
                 {expandedNow && dirs && dirs.length > 0 ? (
-                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
                 ) : (
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
                 )}
                 <span className="truncate">{isRoot ? t('files.home') : path.split('/').pop()}</span>
               </button>

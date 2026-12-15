@@ -50,13 +50,13 @@ function ThemeMenu() {
           type="button"
           title={t('common.theme')}
           aria-label={t('common.theme')}
-          className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+          className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-surface-2 hover:text-foreground"
         >
           <ActiveIcon className="h-4 w-4" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-40">
-        <DropdownMenuLabel className="px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+        <DropdownMenuLabel className="px-2.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
           {t('common.theme')}
         </DropdownMenuLabel>
         {options.map((option) => {
@@ -65,7 +65,7 @@ function ThemeMenu() {
             <DropdownMenuItem
               key={option.value}
               onSelect={() => setMode(option.value)}
-              className="h-8 cursor-pointer"
+              className="h-8 cursor-pointer text-[13px]"
             >
               <Icon className="h-4 w-4 text-muted-foreground" />
               <span className="flex-1">{option.label}</span>
@@ -91,7 +91,7 @@ function LanguageMenu() {
           type="button"
           title={t('common.language')}
           aria-label={t('common.language')}
-          className="flex h-8 items-center gap-1 rounded-md px-2 text-[12px] font-semibold text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+          className="flex h-8 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-surface-2 hover:text-foreground"
         >
           <span>{lang === 'zh' ? '中' : 'EN'}</span>
         </button>
@@ -101,7 +101,7 @@ function LanguageMenu() {
           <DropdownMenuItem
             key={option.value}
             onSelect={() => setLang(option.value)}
-            className="h-8 cursor-pointer"
+            className="h-8 cursor-pointer text-[13px]"
           >
             <span className="flex-1">{option.label}</span>
             {lang === option.value ? <Check className="h-3.5 w-3.5 text-primary-text" /> : null}
@@ -136,20 +136,20 @@ export function TopBar() {
 
   return (
     <>
-      <header className="flex h-topbar shrink-0 items-center gap-2 border-b border-border bg-card px-3">
-        <Link to="/chat" className="flex min-w-0 items-center gap-2 rounded-md pr-1">
+      <header className="flex h-topbar shrink-0 items-center gap-2 border-b border-border bg-card px-4">
+        <Link to="/chat" className="flex min-w-0 items-center gap-2 rounded-md pr-1.5">
           {!logoError ? (
             <img
               src={logoUrl}
               alt=""
-              className="h-5 w-5 shrink-0 rounded-sm object-contain"
+              className="h-6 w-6 shrink-0 object-contain"
               onError={() => setLogoError(true)}
             />
           ) : null}
-          <span className="hidden truncate text-[13px] font-semibold sm:inline">{productName}</span>
+          <span className="hidden truncate text-[14px] font-semibold tracking-[-0.01em] sm:inline">{productName}</span>
         </Link>
 
-        <nav className="flex h-full items-center gap-0.5" aria-label="Primary">
+        <nav className="flex h-full items-center gap-1" aria-label="Primary">
           {navItems.map((item) => {
             const Icon = item.icon
             return (
@@ -158,10 +158,10 @@ export function TopBar() {
                 to={item.path}
                 className={({ isActive }) =>
                   cn(
-                    'relative flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors',
+                    'relative flex h-full items-center gap-1.5 px-2.5 text-[13px] transition-colors duration-150',
                     isActive
-                      ? 'font-semibold text-foreground'
-                      : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+                      ? 'font-medium text-foreground'
+                      : 'text-muted-foreground hover:bg-surface-1 hover:text-foreground',
                   )
                 }
               >
@@ -170,7 +170,7 @@ export function TopBar() {
                     {Icon ? <Icon className="h-4 w-4" /> : null}
                     <span className="hidden sm:inline">{item.labelKey ? t(item.labelKey) : item.label}</span>
                     {isActive ? (
-                      <span className="absolute inset-x-2 -bottom-1 h-0.5 rounded bg-primary" />
+                      <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary" />
                     ) : null}
                   </>
                 )}
@@ -185,11 +185,11 @@ export function TopBar() {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="hidden h-7 items-center gap-2 rounded-md border border-border bg-surface-1 px-2 text-[12px] text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground md:flex"
+            className="hidden h-8 items-center gap-2 rounded-md border border-border bg-surface-1 px-2.5 text-[12px] text-muted-foreground transition-colors duration-150 hover:border-border-strong hover:bg-surface-2 hover:text-foreground md:flex"
           >
             <Search className="h-3.5 w-3.5" />
             <span>{t('nav.search')}</span>
-            <kbd className="rounded-sm border border-border bg-card px-1 py-0.5 text-[10px] text-muted-foreground">
+            <kbd className="rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-muted-foreground">
               ⌘K
             </kbd>
           </button>
@@ -198,7 +198,7 @@ export function TopBar() {
             onClick={() => setPaletteOpen(true)}
             title={t('nav.search')}
             aria-label={t('nav.search')}
-            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground md:hidden"
+            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground md:hidden"
           >
             <Search className="h-4 w-4" />
           </button>

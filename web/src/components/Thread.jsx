@@ -10,7 +10,7 @@ import {
   useExternalStoreRuntime,
   AssistantRuntimeProvider,
 } from '@actforce/chat-ui'
-import { Send, Bot, User, ArrowUp, Copy, Check, ChevronDown, Paperclip, X, Image, FileText, Sparkles, Code, FileQuestion, Lightbulb, Download, Eye, Loader2, PanelRight } from 'lucide-react'
+import { Send, Bot, User, ArrowUp, ArrowDown, ArrowUpLeft, Copy, Check, ChevronDown, Paperclip, X, Image, FileText, Sparkles, Code, FileQuestion, Lightbulb, Download, Eye, Loader2, PanelRight } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback, useMemo, createContext, useContext, Component, lazy, Suspense } from 'react'
 
 // Error boundary to catch useAuiState errors gracefully
@@ -39,6 +39,7 @@ import { getModelCatalog } from '../lib/llm'
 import { updateConversationModel } from '../lib/api'
 import { useAuth } from '../lib/AuthContext'
 import { useAppConfig } from '../lib/AppConfigContext'
+import { cn } from '../lib/utils'
 import FileIcon from './FileIcon'
 const ExcelPreview = lazy(() => import('./ExcelPreview'))
 const DocxPreview = lazy(() => import('./DocxPreview'))
@@ -54,6 +55,31 @@ function PreviewFallback() {
     </div>
   )
 }
+function BrandMark({ className, iconClassName }) {
+  const { ui } = useAppConfig()
+  const [failed, setFailed] = useState(false)
+  const logoUrl = ui?.logo_url || '/actforce-logo-a0.svg'
+  return (
+    <div
+      className={cn(
+        'grid shrink-0 place-items-center overflow-hidden rounded-lg border border-border bg-card',
+        className,
+      )}
+    >
+      {failed ? (
+        <Bot className={cn('text-muted-foreground', iconClassName)} />
+      ) : (
+        <img
+          src={logoUrl}
+          alt=""
+          className={cn('object-contain', iconClassName)}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </div>
+  )
+}
+
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -95,7 +121,7 @@ function formatCompletionTime(iso) {
 const QueueStatus = ({ position }) => {
   const { t } = useI18n()
   return (
-    <div className="mx-auto flex w-full max-w-[720px] items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-warning">
+    <div className="mx-auto flex w-full max-w-[780px] items-center gap-2 rounded-lg border border-warning/25 bg-warning/10 px-3.5 py-2 text-warning">
       <span className="flex items-center gap-1">
         <span className="af-typing-dot" />
         <span className="af-typing-dot" />
@@ -247,35 +273,24 @@ const MessageAttachments = ({ attachments }) => {
               >
                 {exporting ? (
                   <>
-                    <svg className="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     {t('files.exporting')}
                   </>
                 ) : (
                   <>
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m3 7H9a2 2 0 01-2-2V6a2 2 0 012-2h6a2 2 0 012 2v8a2 2 0 01-2 2h-1.5" />
-                    </svg>
+                    <Download className="h-3.5 w-3.5" />
                     {t('files.export')}
-                    <svg className="w-3 h-3 text-muted-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                    </svg>
+                    <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
                   </>
                 )}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-36">
                 <DropdownMenuItem onClick={() => handleExport('pdf')}>
-                  <svg className="w-3.5 h-3.5 mr-2 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                  </svg>
+                  <FileText className="h-4 w-4 text-destructive" />
                   PDF
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => handleExport('docx')}>
-                  <svg className="w-3.5 h-3.5 mr-2 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                  </svg>
+                  <FileText className="h-4 w-4 text-info" />
                   DOCX
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -284,7 +299,7 @@ const MessageAttachments = ({ attachments }) => {
         </div>
         {/* 内容区域 */}
         <div className="flex-1 min-h-0 overflow-auto p-4">
-          <div className="prose prose-sm max-w-none text-[14px] leading-[1.65] dark:prose-invert">
+          <div className="prose prose-sm max-w-none text-[14px] leading-[1.7]">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>
               {content}
             </ReactMarkdown>
@@ -425,16 +440,16 @@ const MessageAttachments = ({ attachments }) => {
           return (
             <div
               key={idx}
-              className="flex min-w-[150px] max-w-[300px] items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5 transition-colors hover:bg-surface-2"
+              className="flex min-w-[160px] max-w-[320px] items-center gap-2.5 rounded-lg border border-border bg-card px-2.5 py-2 transition-colors hover:border-border-strong hover:bg-surface-1"
             >
-              <div className="w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0 overflow-hidden">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-1">
                 <img src={iconPath} alt={getExt(file.name)} className="w-5 h-5 object-contain" />
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-medium text-foreground truncate leading-tight" title={file.name}>
                   {file.name}
                 </div>
-                <div className="text-[10px] text-muted-foreground mt-0.5">
+                <div className="mt-0.5 text-[11px] text-muted-foreground">
                   {formatFileSize(file.size)}
                 </div>
               </div>
@@ -442,16 +457,16 @@ const MessageAttachments = ({ attachments }) => {
                 {file.url && (
                   <button
                     onClick={() => handlePreview(file)}
-                    className="p-1 rounded hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
+                    className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                     title={t('chat.attachment.preview')}
                   >
-                    <Eye className="w-3 h-3" />
+                    <Eye className="h-3.5 w-3.5" />
                   </button>
                 )}
                 {file.url && (
                   <button
                     onClick={() => openArtifact({ name: file.name, url: file.url, mime: file.type })}
-                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+                    className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                     title={t('chat.artifact.title')}
                   >
                     <PanelRight className="w-3 h-3" />
@@ -461,7 +476,7 @@ const MessageAttachments = ({ attachments }) => {
                   <button
                     onClick={() => handleDownload(file)}
                     disabled={downloadingName === file.name}
-                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:opacity-50"
+                    className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:opacity-50"
                     title={downloadingName === file.name ? t('common.loading') : t('chat.attachment.download')}
                   >
                     {downloadingName === file.name ? (
@@ -479,8 +494,8 @@ const MessageAttachments = ({ attachments }) => {
 
       {/* 预览模态框 */}
       {previewModal.open && previewModal.file && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={closePreview}>
-          <div className={`flex h-[95vh] w-full flex-col overflow-hidden rounded-lg border border-border bg-background shadow-dialog ${isExcel(previewModal.file) ? 'max-w-[95vw] lg:max-w-[90vw]' : 'max-w-6xl'}`} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={closePreview}>
+          <div className={`flex h-[95vh] w-full flex-col overflow-hidden rounded-xl border border-border bg-background shadow-dialog ${isExcel(previewModal.file) ? 'max-w-[95vw] lg:max-w-[90vw]' : 'max-w-6xl'}`} onClick={(e) => e.stopPropagation()}>
             {/* 头部 */}
             <div className="flex h-12 flex-shrink-0 items-center justify-between border-b border-border px-3">
               <h3 className="truncate text-[13px] font-semibold">{previewModal.file.name}</h3>
@@ -629,10 +644,10 @@ const UserMessageWithFill = ({ onFillToInput, message }) => {
   const textContent = messageContent?.find(part => part.type === 'text')?.text || ''
 
   return (
-    <MessagePrimitive.Root className="group mx-auto flex w-full max-w-[720px] items-start justify-end gap-2 py-4">
-      <div className="max-w-[560px] space-y-1.5">
+    <MessagePrimitive.Root className="group mx-auto flex w-full max-w-[780px] items-start justify-end gap-3 px-1 py-5">
+      <div className="max-w-[600px] space-y-1.5">
         {/* 消息文本气泡 */}
-        <div className="rounded-md border border-border bg-surface-2 px-3 py-2 text-[14px] leading-6 text-foreground">
+        <div className="rounded-xl border border-border bg-surface-1 px-4 py-2.5 text-[14px] leading-6 text-foreground">
           {textContent && <MessagePrimitive.Content />}
         </div>
 
@@ -644,10 +659,10 @@ const UserMessageWithFill = ({ onFillToInput, message }) => {
         )}
 
         {/* 用户消息操作按钮 */}
-        <div className="flex items-center gap-1 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="flex items-center gap-1 justify-end opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
           <ActionBarPrimitive.Root className="flex items-center gap-1">
             {/* 复制按钮 */}
-            <ActionBarPrimitive.Copy className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground">
+            <ActionBarPrimitive.Copy className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-1 hover:text-foreground">
               {isCopied ? (
                 <Check className="h-3.5 w-3.5 text-success" />
               ) : (
@@ -659,18 +674,16 @@ const UserMessageWithFill = ({ onFillToInput, message }) => {
             {onFillToInput && (
               <button
                 onClick={() => onFillToInput(textContent)}
-                className="h-7 w-7 rounded-md hover:bg-muted transition-colors flex items-center justify-center text-muted-foreground hover:text-foreground"
+                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-1 hover:text-foreground"
                 title={t('chat.actions.fill')}
               >
-                <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
-                </svg>
+                <ArrowUpLeft className="h-3.5 w-3.5" />
               </button>
             )}
           </ActionBarPrimitive.Root>
         </div>
       </div>
-      <div className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border bg-card text-muted-foreground">
+      <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-border bg-surface-1 text-muted-foreground">
         <User className="h-3.5 w-3.5" />
       </div>
     </MessagePrimitive.Root>
@@ -719,14 +732,12 @@ const AssistantMessage = () => {
   const shouldShowStepStatuses = streamingMessageId && currentMessageId === streamingMessageId
 
   return (
-    <MessagePrimitive.Root className="group mx-auto flex w-full max-w-[720px] items-start gap-2.5 py-4">
-      <div className="grid h-6 w-6 shrink-0 place-items-center rounded-sm border border-primary/20 bg-primary-soft text-[9px] font-bold text-primary-text">
-        AI
-      </div>
-      <div className="min-w-0 flex-1 space-y-1.5">
+    <MessagePrimitive.Root className="group mx-auto flex w-full max-w-[780px] items-start gap-3 px-1 py-5">
+      <BrandMark className="h-7 w-7" iconClassName="h-5 w-5" />
+      <div className="min-w-0 flex-1 space-y-2 pt-0.5">
         {/* 步骤状态显示 + 实时耗时 - 仅在正在流式传输的消息中显示 */}
         {shouldShowStepStatuses && (
-          <div className="flex items-center gap-3 mb-3 flex-wrap">
+          <div className="mb-1 flex flex-wrap items-center gap-3">
             {stepStatuses && Object.keys(stepStatuses).length > 0 && (
               <div className="max-w-md">
                 <StepStatusContainer statuses={stepStatuses} />
@@ -735,7 +746,7 @@ const AssistantMessage = () => {
           </div>
         )}
 
-        <div className="prose prose-sm max-w-none text-[14px] leading-[1.65] dark:prose-invert">
+        <div className="prose prose-sm max-w-none text-[14px] leading-[1.7]">
           <MessagePrimitive.Content components={{ Text: MarkdownTextPrimitive }} />
           {/* 等待动画 - 当消息正在流式传输时显示 */}
           {isRunning && (
@@ -754,7 +765,7 @@ const AssistantMessage = () => {
 
         {/* 历史消息耗时与完成时间 */}
         {!isRunning && message.metadata?.custom?.elapsed_display && (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
+          <div className="mt-2 flex items-center gap-2 text-[12px] text-muted-foreground">
             <span>{message.metadata.custom.elapsed_display}</span>
             {message.metadata.custom.completed_at && (
               <span>· {formatCompletionTime(message.metadata.custom.completed_at)}</span>
@@ -767,7 +778,7 @@ const AssistantMessage = () => {
           <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
             <ActionBarPrimitive.Root className="flex items-center gap-1">
               {/* 复制按钮 */}
-              <ActionBarPrimitive.Copy className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground">
+              <ActionBarPrimitive.Copy className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-1 hover:text-foreground">
                 {isCopied ? (
                   <Check className="h-3.5 w-3.5 text-success" />
                 ) : (
@@ -787,14 +798,14 @@ const SuggestionCard = ({ icon, title, description, onClick }) => {
   return (
     <button
       onClick={onClick}
-      className="group flex items-start gap-2.5 rounded-md border border-border bg-card p-3 text-left transition-colors hover:bg-surface-2"
+      className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left transition-[border-color,background-color] duration-150 hover:border-border-strong hover:bg-surface-1"
     >
-      <div className="grid h-8 w-8 shrink-0 place-items-center rounded-sm bg-primary-soft text-primary-text">
+      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-surface-2 text-foreground">
         {icon}
       </div>
       <div className="min-w-0 flex-1">
         <h3 className="text-[13px] font-medium text-foreground">{title}</h3>
-        <p className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-muted-foreground">{description}</p>
+        <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-muted-foreground">{description}</p>
       </div>
     </button>
   )
@@ -804,11 +815,9 @@ const SuggestionCard = ({ icon, title, description, onClick }) => {
 const ThreadScrollToBottom = () => {
   return (
     <ThreadPrimitive.ScrollToBottom
-      className="absolute -top-11 left-1/2 grid h-8 w-8 -translate-x-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-popover transition-colors hover:bg-surface-2 hover:text-foreground"
+      className="absolute -top-12 left-1/2 grid h-9 w-9 -translate-x-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-popover transition-colors hover:bg-surface-2 hover:text-foreground"
     >
-      <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-      </svg>
+      <ArrowDown className="h-4 w-4" />
     </ThreadPrimitive.ScrollToBottom>
   )
 }
@@ -821,7 +830,7 @@ const AttachmentPreview = ({ attachment, onRemove, onPreview }) => {
     <div className="relative group">
       {isImage && attachment.previewUrl ? (
         <div
-          className="relative h-14 w-14 cursor-pointer overflow-hidden rounded-md border border-border transition-colors hover:border-primary"
+          className="relative h-16 w-16 cursor-pointer overflow-hidden rounded-lg border border-border transition-colors hover:border-border-strong"
           onClick={() => onPreview?.(attachment)}
         >
           <img
@@ -835,11 +844,11 @@ const AttachmentPreview = ({ attachment, onRemove, onPreview }) => {
         </div>
       ) : (
         <div
-          className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface-1 px-2 py-1.5 transition-colors hover:border-primary"
+          className="flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-1 px-2.5 py-2 transition-colors hover:border-border-strong"
           onClick={() => onPreview?.(attachment)}
         >
           <FileText className="w-4 h-4 text-muted-foreground" />
-          <span className="text-sm text-foreground max-w-32 truncate" title={attachment.file.name}>
+          <span className="max-w-40 truncate text-[13px] text-foreground" title={attachment.file.name}>
             {attachment.file.name}
           </span>
           <Eye className="w-3 h-3 text-muted-foreground ml-1" />
@@ -1017,7 +1026,7 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
     <>
     <ComposerPrimitive.Root
       ref={inputRef}
-      className="mx-auto w-full max-w-[720px] rounded-lg border border-border bg-card transition-colors focus-within:border-primary"
+      className="mx-auto w-full max-w-[780px] rounded-xl border border-border bg-card shadow-composer transition-[border-color,box-shadow] focus-within:border-primary/60"
     >
       {/* 附件预览区域 */}
       {attachments.length > 0 && (
@@ -1035,13 +1044,13 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
         </div>
       )}
 
-      <div className="flex items-end gap-1 px-2 pb-1.5 pt-2">
+      <div className="flex items-end gap-1.5 px-2.5 pb-2 pt-2.5">
         {/* 附件按钮 */}
         <button
           type="button"
           onClick={openFilePicker}
           disabled={disabled}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:opacity-50"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:opacity-50"
           title={t('chat.composer.attach')}
         >
           <Paperclip className="h-4 w-4" />
@@ -1050,11 +1059,11 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
         <ComposerPrimitive.Input
           rows={1}
           disabled={disabled}
-          className="min-h-7 flex-1 resize-none border-0 bg-transparent px-1 py-1 text-[14px] leading-5 text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-7 flex-1 resize-none border-0 bg-transparent px-1.5 py-1 text-[14px] leading-6 text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
           placeholder={t('chat.composer.placeholder')}
         />
         <ComposerPrimitive.Send
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-action text-action-foreground transition-colors hover:bg-action/90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground transition-colors duration-150 hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-muted-foreground/60"
           title={t('chat.composer.send')}
         >
           <ArrowUp className="h-4 w-4" />
@@ -1073,8 +1082,8 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
 
       {/* 预览模态框 */}
       {previewModal.open && previewModal.attachment && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={closePreview}>
-          <div className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-lg border border-border bg-background shadow-dialog ${isExcel(previewModal.attachment) ? 'max-w-[95vw] lg:max-w-[90vw]' : 'max-w-5xl'}`} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={closePreview}>
+          <div className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl border border-border bg-background shadow-dialog ${isExcel(previewModal.attachment) ? 'max-w-[95vw] lg:max-w-[90vw]' : 'max-w-5xl'}`} onClick={(e) => e.stopPropagation()}>
             {/* 头部 */}
             <div className="flex items-center justify-between p-4 border-b border-border">
               <h3 className="truncate text-[13px] font-semibold">{previewModal.attachment.name}</h3>
@@ -1179,7 +1188,7 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
       )}
     </ComposerPrimitive.Root>
     {modelPicker ? (
-      <div className="mx-auto mt-1 flex w-full max-w-[720px] px-1">
+      <div className="mx-auto mt-1.5 flex w-full max-w-[780px] px-1.5">
         {modelPicker}
       </div>
     ) : null}
@@ -1204,7 +1213,7 @@ function ModelPicker({ providers, value, effectiveName, fallback, disabled, onCh
             type="button"
             disabled={disabled || !hasModels}
             title={fallback ? t('chat.model.fallback') : t('chat.model.select')}
-            className="flex h-6 max-w-[190px] items-center gap-1 rounded-sm border border-transparent bg-transparent px-1.5 text-[11px] leading-none text-muted-foreground transition-colors hover:border-border hover:bg-surface-2 hover:text-foreground focus-visible:border-border focus-visible:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex h-7 max-w-[220px] items-center gap-1.5 rounded-md border border-transparent bg-transparent px-2 text-[12px] leading-none text-muted-foreground transition-colors hover:border-border hover:bg-surface-2 hover:text-foreground focus-visible:border-border focus-visible:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span className="truncate">{label}</span>
             <ChevronDown className="h-2.5 w-2.5 shrink-0" />
@@ -1212,18 +1221,18 @@ function ModelPicker({ providers, value, effectiveName, fallback, disabled, onCh
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-[320px] w-[260px] overflow-y-auto">
           {!hasModels ? (
-            <div className="px-2 py-2 text-[11px] text-muted-foreground">{t('chat.model.none')}</div>
+            <div className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('chat.model.none')}</div>
           ) : null}
           {(providers || []).map((provider) => (
             <div key={provider.id}>
-              <DropdownMenuLabel className="text-[10px] uppercase tracking-[0.06em] text-muted-foreground">
+              <DropdownMenuLabel className="text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
                 {provider.name}
               </DropdownMenuLabel>
               {(provider.models || []).map((model) => (
                 <DropdownMenuItem
                   key={model.id}
                   onSelect={() => onChange(model.id)}
-                  className="text-[12px]"
+                  className="text-[13px]"
                 >
                   <span className="min-w-0 flex-1 truncate">{model.name || model.model_id}</span>
                   {model.id === value ? <Check className="h-3.5 w-3.5" /> : null}
@@ -1391,12 +1400,12 @@ export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveMod
 
   const renderIcon = (iconName) => {
     const iconMap = {
-      Sparkles: <Sparkles className="w-5 h-5" />,
-      Code: <Code className="w-5 h-5" />,
-      FileQuestion: <FileQuestion className="w-5 h-5" />,
-      Lightbulb: <Lightbulb className="w-5 h-5" />,
+      Sparkles: <Sparkles className="h-4 w-4" />,
+      Code: <Code className="h-4 w-4" />,
+      FileQuestion: <FileQuestion className="h-4 w-4" />,
+      Lightbulb: <Lightbulb className="h-4 w-4" />,
     }
-    return iconMap[iconName] || <Sparkles className="w-5 h-5" />
+    return iconMap[iconName] || <Sparkles className="h-4 w-4" />
   }
 
   return (
@@ -1407,11 +1416,11 @@ export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveMod
     <StreamingMessageIdContext.Provider value={streamingMessageId}>
     <ThreadPrimitive.Root
       className="flex h-full flex-col bg-background"
-      style={{ '--thread-max-width': '720px' }}
+      style={{ '--thread-max-width': '780px' }}
     >
       <ThreadPrimitive.Viewport
         ref={viewportRef}
-        className="relative flex flex-1 flex-col overflow-y-auto px-4 pt-2"
+        className="relative flex flex-1 flex-col overflow-y-auto px-4 pt-4 sm:px-6"
       >
         {thread.isLoading && (
           <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-background">
@@ -1422,18 +1431,16 @@ export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveMod
 {!thread.isLoading && (
           <>
             <ThreadPrimitive.If empty>
-              <div className="flex h-full flex-col items-center justify-center gap-6 py-10 text-center">
-                <div className="grid h-11 w-11 place-items-center rounded-lg bg-primary-soft text-primary-text">
-                  <Bot className="h-5 w-5" />
-                </div>
-                <div className="space-y-1.5">
-                  <h2 className="text-[20px] font-semibold tracking-[-0.01em]">{productName}</h2>
-                  <p className="mx-auto max-w-md text-[13px] leading-5 text-muted-foreground">
+              <div className="flex h-full flex-col items-center justify-center gap-7 py-12 text-center">
+                <BrandMark className="h-14 w-14 rounded-xl" iconClassName="h-8 w-8" />
+                <div className="space-y-2">
+                  <h2 className="text-2xl font-semibold tracking-[-0.02em]">{productName}</h2>
+                  <p className="mx-auto max-w-lg text-[14px] leading-6 text-muted-foreground">
                     {t('chat.empty.subtitle')}
                   </p>
                 </div>
                 {quickPrompts.length > 0 && (
-                  <div className="mt-1 grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="mt-1 grid w-full max-w-2xl grid-cols-1 gap-3 sm:grid-cols-2">
                     {quickPrompts.map((prompt) => (
                       <SuggestionCard
                         key={prompt.id}
@@ -1456,11 +1463,11 @@ export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveMod
           </>
         )}
 
-        <div className="h-20 shrink-0" />
+        <div className="h-16 shrink-0" />
 
-        <div className="sticky bottom-0 mx-auto mt-auto flex w-full max-w-[720px] flex-col gap-2 overflow-visible bg-background pb-3 pt-2">
+        <div className="sticky bottom-0 mx-auto mt-auto flex w-full max-w-[780px] flex-col gap-2.5 overflow-visible bg-background pb-4 pt-3">
           {inferenceNotReady && (
-            <div className="mx-auto flex w-full items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning">
+            <div className="mx-auto flex w-full items-center gap-2 rounded-lg border border-warning/25 bg-warning/10 px-3.5 py-2.5 text-[13px] text-warning">
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
               <span>{t('chat.starting')}</span>
             </div>

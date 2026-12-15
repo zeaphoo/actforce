@@ -139,7 +139,7 @@ function Slider({ value, max = 100, step = 1, onChange, onCommit, className, ari
         className
       )}
     >
-      <div className="relative h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700 pointer-events-none">
+      <div className="relative h-1.5 w-full rounded-full bg-surface-2 pointer-events-none">
         <div
           className="absolute inset-y-0 left-0 rounded-full bg-blue-500 pointer-events-none"
           style={{ width: `${percent}%` }}
@@ -437,13 +437,13 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
   // ---------- 浮动播放条（参照形态：file / files / onClose） ----------
   if (floating) {
     return (
-      <div className="fixed bottom-0 left-0 right-0 z-50 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700 shadow-lg">
+      <div className="fixed bottom-0 left-0 right-0 z-50 bg-card border-t border-border shadow-lg">
         <audio ref={audioRef} src={fileUrl(currentFile)} preload="metadata" loop={false} />
 
         <div className="max-w-7xl mx-auto px-4 py-3">
           <div className="flex items-center gap-3 sm:gap-4">
             {/* 封面图 */}
-            <div className="shrink-0 w-12 h-12 sm:w-16 sm:h-16 rounded-md overflow-hidden bg-gray-100 dark:bg-gray-800 flex items-center justify-center">
+            <div className="shrink-0 w-12 h-12 sm:w-16 sm:h-16 rounded-md overflow-hidden bg-surface-2 flex items-center justify-center">
               {metadata.cover ? (
                 <img
                   src={metadata.cover}
@@ -459,7 +459,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
             <div className="flex-grow min-w-0 hidden sm:block">
               <div className="font-medium text-gray-800 dark:text-gray-200 truncate">{displayTitle}</div>
               {(displayArtist || displayAlbum) && (
-                <div className="text-sm text-gray-500 dark:text-gray-400 truncate">
+                <div className="text-sm text-muted-foreground truncate">
                   {displayArtist}
                   {displayAlbum && ` - ${displayAlbum}`}
                 </div>
@@ -487,7 +487,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
                 onClick={playPrevious}
                 disabled={playlist.length <= 1}
                 title={t('audioPrevious', { defaultValue: '上一首' })}
-                className="h-8 w-8 flex items-center justify-center rounded text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-30 disabled:hover:bg-transparent"
+                className="h-8 w-8 flex items-center justify-center rounded text-muted-foreground hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-30 disabled:hover:bg-transparent"
               >
                 <SkipBack className="h-4 w-4" />
               </button>
@@ -508,7 +508,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
                 onClick={playNext}
                 disabled={playlist.length <= 1}
                 title={t('audioNext', { defaultValue: '下一首' })}
-                className="h-8 w-8 flex items-center justify-center rounded text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-30 disabled:hover:bg-transparent"
+                className="h-8 w-8 flex items-center justify-center rounded text-muted-foreground hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-30 disabled:hover:bg-transparent"
               >
                 <SkipForward className="h-4 w-4" />
               </button>
@@ -529,7 +529,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
 
             {/* 进度条和时间（md+） */}
             <div className="flex-grow max-w-md hidden md:flex items-center gap-3">
-              <span className="text-xs text-gray-500 dark:text-gray-400 w-10 text-right shrink-0">
+              <span className="text-xs text-muted-foreground w-10 text-right shrink-0">
                 {formatAudioTime(currentTime)}
               </span>
               <Slider
@@ -540,7 +540,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
                 className="flex-grow"
                 ariaLabel={t('audioSeek', { defaultValue: '播放进度' })}
               />
-              <span className="text-xs text-gray-500 dark:text-gray-400 w-10 shrink-0">
+              <span className="text-xs text-muted-foreground w-10 shrink-0">
                 {formatAudioTime(duration)}
               </span>
             </div>
@@ -551,7 +551,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
                 type="button"
                 onClick={toggleMute}
                 title={isMuted || volume === 0 ? t('audioUnmute', { defaultValue: '取消静音' }) : t('audioMute', { defaultValue: '静音' })}
-                className="h-8 w-8 flex items-center justify-center rounded text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
+                className="h-8 w-8 flex items-center justify-center rounded text-muted-foreground hover:bg-gray-100 dark:hover:bg-gray-800"
               >
                 {isMuted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
@@ -580,7 +580,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
 
           {/* 移动端进度条（较大可点区域） */}
           <div className="flex md:hidden items-center gap-2 mt-2">
-            <span className="text-xs text-gray-500 dark:text-gray-400 w-10 text-right shrink-0">
+            <span className="text-xs text-muted-foreground w-10 text-right shrink-0">
               {formatAudioTime(currentTime)}
             </span>
             <Slider
@@ -591,7 +591,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
               className="flex-grow h-6"
               ariaLabel={t('audioSeek', { defaultValue: '播放进度' })}
             />
-            <span className="text-xs text-gray-500 dark:text-gray-400 w-10 shrink-0">
+            <span className="text-xs text-muted-foreground w-10 shrink-0">
               {formatAudioTime(duration)}
             </span>
           </div>
@@ -602,12 +602,12 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
 
   // ---------- 内联卡片形态（兼容原 actforce：src / filename / onReady / onError / minimal） ----------
   return (
-    <div className={cn('w-full bg-gray-50 dark:bg-gray-800 rounded-lg', minimal ? 'p-3' : 'p-4')}>
+    <div className={cn('w-full bg-surface-1 rounded-lg', minimal ? 'p-3' : 'p-4')}>
       <audio ref={audioRef} src={fileUrl(currentFile)} preload="metadata" loop={false} />
 
       {!minimal && (
         <div className="flex items-center gap-3 mb-3">
-          <div className="shrink-0 w-12 h-12 rounded-md overflow-hidden bg-gray-200 dark:bg-gray-700 flex items-center justify-center">
+          <div className="shrink-0 w-12 h-12 rounded-md overflow-hidden bg-surface-2 flex items-center justify-center">
             {metadata.cover ? (
               <img
                 src={metadata.cover}
@@ -621,7 +621,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium text-gray-800 dark:text-gray-200 truncate">{displayTitle}</p>
             {(displayArtist || displayAlbum) && (
-              <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+              <p className="text-xs text-muted-foreground truncate">
                 {displayArtist}
                 {displayAlbum && ` - ${displayAlbum}`}
               </p>
@@ -648,7 +648,7 @@ export function AudioPlayer({ file, files, onClose, src, filename, onReady, onEr
             onChange={handleSeek}
             ariaLabel={t('audioSeek', { defaultValue: '播放进度' })}
           />
-          <div className="flex justify-between mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <div className="flex justify-between mt-1 text-xs text-muted-foreground">
             <span>{formatAudioTime(currentTime)}</span>
             <span>{formatAudioTime(duration)}</span>
           </div>
@@ -703,14 +703,14 @@ export function AudioPlayerBar({ playlist, currentIndex, onPlay, onClose }) {
   if (!entry) return null;
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700 shadow-lg">
+    <div className="fixed bottom-0 left-0 right-0 z-40 bg-card border-t border-border shadow-lg">
       <div className="max-w-4xl mx-auto flex items-center gap-3 px-4 py-2">
         <button
           type="button"
           onClick={() => onPlay?.(currentIndex - 1)}
           disabled={currentIndex <= 0}
           title="上一首"
-          className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 disabled:hover:text-gray-500 dark:disabled:hover:text-gray-400"
+          className="p-1 text-muted-foreground hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 disabled:hover:text-gray-500 dark:disabled:hover:text-gray-400"
         >
           <ChevronLeft size={16} />
         </button>
@@ -719,7 +719,7 @@ export function AudioPlayerBar({ playlist, currentIndex, onPlay, onClose }) {
           onClick={() => onPlay?.(currentIndex + 1)}
           disabled={currentIndex >= playlist.length - 1}
           title="下一首"
-          className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 disabled:hover:text-gray-500 dark:disabled:hover:text-gray-400"
+          className="p-1 text-muted-foreground hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 disabled:hover:text-gray-500 dark:disabled:hover:text-gray-400"
         >
           <ChevronRight size={16} />
         </button>
@@ -730,7 +730,7 @@ export function AudioPlayerBar({ playlist, currentIndex, onPlay, onClose }) {
             minimal
           />
         </div>
-        <span className="text-xs text-gray-500 dark:text-gray-400 shrink-0 hidden sm:block max-w-[8rem] truncate">
+        <span className="text-xs text-muted-foreground shrink-0 hidden sm:block max-w-[8rem] truncate">
           {entry.name}
         </span>
         <button

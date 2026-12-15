@@ -372,12 +372,12 @@ export function ModelManagement({ onError, onSuccess }) {
       onClick={() => setSelection({ type: 'model', providerId: provider.id, modelId: model.id })}
       className={`flex h-7 w-full items-center gap-1.5 rounded-sm pl-7 pr-2 text-left text-[12px] transition-colors ${
         selection.type === 'model' && selection.modelId === model.id
-          ? 'bg-primary-soft font-medium text-foreground'
+          ? 'bg-surface-2 font-medium text-foreground'
           : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground'
       }`}
     >
       <span className="min-w-0 flex-1 truncate">{model.name || model.model_id}</span>
-      {model.reasoning ? <span className="rounded-sm bg-primary-soft px-1 text-[9px] text-primary-text">T</span> : null}
+      {model.reasoning ? <span className="rounded bg-surface-2 px-1 text-[10px] text-primary-text">T</span> : null}
       {model.is_default ? <Star className="h-3 w-3 fill-current text-primary-text" /> : null}
     </button>
   )
@@ -412,7 +412,7 @@ export function ModelManagement({ onError, onSuccess }) {
                 onClick={() => setSelection({ type: 'provider', providerId: provider.id })}
                 className={`flex h-8 w-full items-center gap-1.5 rounded-sm px-2 text-left text-[12px] transition-colors ${
                   selection.providerId === provider.id
-                    ? 'bg-primary-soft font-medium text-foreground'
+                    ? 'bg-surface-2 font-medium text-foreground'
                     : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground'
                 }`}
               >
@@ -636,7 +636,7 @@ export function ModelManagement({ onError, onSuccess }) {
                       key={preset.id}
                       type="button"
                       onClick={() => choosePreset(preset)}
-                      className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-2 text-left hover:border-primary hover:bg-surface-2"
+                      className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-2 text-left hover:border-border-strong hover:bg-surface-2"
                     >
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[12px] font-medium">{preset.name}</span>

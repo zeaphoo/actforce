@@ -47,38 +47,38 @@ export default function LoginPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-surface-1 px-4">
       <div className="w-full max-w-sm">
-        <div className="mb-6 flex items-center justify-center gap-2">
+        <div className="mb-7 flex items-center justify-center gap-2.5">
           {!logoError ? (
             <img
               src={logoUrl}
               alt=""
-              className="h-6 w-6 shrink-0 rounded-sm object-contain"
+              className="h-7 w-7 shrink-0 object-contain"
               onError={() => setLogoError(true)}
             />
           ) : null}
-          <span className="text-sm font-semibold">{productName}</span>
+          <span className="text-[15px] font-semibold tracking-[-0.01em]">{productName}</span>
         </div>
 
-        <div className="rounded-lg border border-border bg-card p-6">
-          <div className="mb-5 flex items-center gap-3">
-            <span className="grid h-9 w-9 place-items-center rounded-md bg-primary-soft text-primary-text">
+        <div className="rounded-xl border border-border bg-card p-7 shadow-composer">
+          <div className="mb-6 flex items-center gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-lg border border-border bg-surface-1 text-foreground">
               <LogIn className="h-4 w-4" />
             </span>
             <div className="min-w-0">
-              <h1 className="text-sm font-semibold">{t('auth.loginTitle')}</h1>
-              <p className="truncate text-xs text-muted-foreground">{t('auth.loginSubtitle')}</p>
+              <h1 className="text-lg font-semibold tracking-[-0.01em]">{t('auth.loginTitle')}</h1>
+              <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{t('auth.loginSubtitle')}</p>
             </div>
           </div>
 
-          <form onSubmit={submit} className="space-y-3">
+          <form onSubmit={submit} className="space-y-4">
             {error ? (
-              <div className="flex items-start gap-2 rounded-md bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
+              <div className="flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2.5 text-[12px] text-destructive">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>{error}</span>
               </div>
             ) : null}
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-foreground">{t('auth.loginId')}</span>
+              <span className="mb-1.5 block text-[12px] font-medium text-foreground">{t('auth.loginId')}</span>
               <Input
                 value={loginId}
                 onChange={(e) => setLoginId(e.target.value)}
@@ -89,7 +89,7 @@ export default function LoginPage() {
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-foreground">{t('auth.password')}</span>
+              <span className="mb-1.5 block text-[12px] font-medium text-foreground">{t('auth.password')}</span>
               <Input
                 type="password"
                 value={password}
@@ -105,7 +105,7 @@ export default function LoginPage() {
             </Button>
           </form>
 
-          <p className="mt-4 text-center text-[11px] leading-4 text-muted-foreground">
+          <p className="mt-5 text-center text-[12px] leading-5 text-muted-foreground">
             {t('auth.anonymousNote')}
           </p>
         </div>

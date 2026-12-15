@@ -162,7 +162,7 @@ export default function ChatPage() {
       ) : (
       <section className="flex min-h-0 min-w-0 flex-1 bg-background">
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-pageheader shrink-0 items-center gap-2 px-3">
+          <header className="flex h-pageheader shrink-0 items-center gap-2 px-4">
             <button
               type="button"
               onClick={() => {
@@ -171,18 +171,18 @@ export default function ChatPage() {
               }}
               title={collapsed ? t('chat.expand') : t('chat.collapse')}
               aria-label={collapsed ? t('chat.expand') : t('chat.collapse')}
-              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+              className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
             >
               {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeft className="h-4 w-4" />}
             </button>
 
             <div className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate text-[14px] font-semibold">{title}</span>
-              <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:flex">
+              <span className="truncate text-[14px] font-medium tracking-[-0.01em]">{title}</span>
+              <span className="hidden items-center gap-1.5 text-[12px] text-muted-foreground sm:flex">
                 <span
                   className={cn(
                     'h-1.5 w-1.5 rounded-full',
-                    isRunning ? 'bg-action' : 'bg-success',
+                    isRunning ? 'bg-primary' : 'bg-success',
                   )}
                 />
                 {isRunning ? t('chat.running') : t('chat.ready')}
@@ -197,7 +197,7 @@ export default function ChatPage() {
               title={t('chat.artifact.title')}
               aria-label={t('chat.artifact.title')}
               className={cn(
-                'grid h-7 w-7 place-items-center rounded-md transition-colors hover:bg-surface-2 hover:text-foreground',
+                'grid h-8 w-8 place-items-center rounded-md transition-colors hover:bg-surface-2 hover:text-foreground',
                 artifactVisible ? 'text-primary-text' : 'text-muted-foreground',
               )}
             >

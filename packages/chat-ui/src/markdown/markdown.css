@@ -1,31 +1,30 @@
 /*
- * Minimal GitHub-flavored highlight.js theme (light + dark auto).
- * Compatible with rehype-highlight / lowlight output.
- * Scope everything under .hljs so it only affects highlighted code blocks.
+ * Markdown / code styling for the chat surface.
+ * Colors come from the host app's CSS variables where available, with
+ * neutral fallbacks so the package still renders sensibly standalone.
  */
 
-.hljs {
-  display: block;
-  overflow-x: auto;
-  padding: 0.75em 1em;
-  background: #f6f8fa;
-  color: #24292f;
-  border-radius: 6px;
-  font-size: 0.9em;
-  line-height: 1.5;
-}
-
-/* Style the pre wrapper from SyntaxHighlighter */
-pre:has(.hljs),
-pre[class*="language-"] {
-  margin: 0.5em 0;
+.prose pre {
+  margin: 0.75em 0;
   padding: 0;
   background: transparent;
 }
 
+/* Legacy lowlight / highlight.js output. */
+.hljs {
+  display: block;
+  overflow-x: auto;
+  padding: 12px 14px;
+  background: hsl(var(--surface-1, 38 8% 96%));
+  color: hsl(var(--foreground, 30 8% 11%));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.86em;
+  line-height: 1.65;
+}
+
 .hljs-comment,
 .hljs-quote {
-  color: #6e7781;
+  color: hsl(var(--syntax-comment, 30 5% 48%));
   font-style: italic;
 }
 
@@ -35,7 +34,7 @@ pre[class*="language-"] {
 .hljs-type,
 .hljs-doctag,
 .hljs-formula {
-  color: #cf222e;
+  color: hsl(var(--syntax-keyword, 12 55% 42%));
 }
 
 .hljs-string,
@@ -43,7 +42,7 @@ pre[class*="language-"] {
 .hljs-addition,
 .hljs-attribute,
 .hljs-meta .hljs-string {
-  color: #0a3069;
+  color: hsl(var(--syntax-string, 152 45% 30%));
 }
 
 .hljs-number,
@@ -52,7 +51,7 @@ pre[class*="language-"] {
 .hljs-template-tag,
 .hljs-selector-attr,
 .hljs-selector-pseudo {
-  color: #0550ae;
+  color: hsl(var(--syntax-number, 205 55% 38%));
 }
 
 .hljs-title,
@@ -60,7 +59,7 @@ pre[class*="language-"] {
 .hljs-title.function_,
 .hljs-section,
 .hljs-name {
-  color: #8250df;
+  color: hsl(var(--syntax-function, 262 38% 46%));
   font-weight: 600;
 }
 
@@ -70,69 +69,21 @@ pre[class*="language-"] {
 .hljs-attr,
 .hljs-meta,
 .hljs-link {
-  color: #953800;
+  color: hsl(var(--syntax-builtin, 200 60% 36%));
 }
 
 .hljs-emphasis { font-style: italic; }
-.hljs-strong { font-weight: 700; }
-.hljs-deletion { color: #82071e; background: #ffebe9; }
-.hljs-addition { color: #116329; background: #dafbe1; }
+.hljs-strong { font-weight: 600; }
+.hljs-deletion { color: hsl(var(--destructive, 3 71% 41%)); }
+.hljs-addition { color: hsl(var(--success, 152 55% 34%)); }
 
-/* Dark mode */
-@media (prefers-color-scheme: dark) {
-  .hljs {
-    background: #161b22;
-    color: #e6edf3;
-  }
-  .hljs-comment,
-  .hljs-quote { color: #8b949e; }
-  .hljs-keyword,
-  .hljs-selector-tag,
-  .hljs-literal,
-  .hljs-type,
-  .hljs-doctag,
-  .hljs-formula { color: #ff7b72; }
-  .hljs-string,
-  .hljs-regexp,
-  .hljs-addition,
-  .hljs-attribute,
-  .hljs-meta .hljs-string { color: #a5d6ff; }
-  .hljs-number,
-  .hljs-variable,
-  .hljs-template-variable,
-  .hljs-template-tag,
-  .hljs-selector-attr,
-  .hljs-selector-pseudo { color: #79c0ff; }
-  .hljs-title,
-  .hljs-title.class_,
-  .hljs-title.function_,
-  .hljs-section,
-  .hljs-name { color: #d2a8ff; }
-  .hljs-built_in,
-  .hljs-symbol,
-  .hljs-bullet,
-  .hljs-attr,
-  .hljs-meta,
-  .hljs-link { color: #ffa657; }
-  .hljs-deletion { color: #ffdcd7; background: #67060c; }
-  .hljs-addition { color: #aff5b4; background: #033a16; }
+/* Prism output: the theme itself is injected by MarkdownTextPrimitive. */
+pre[class*="language-"] {
+  margin: 0.75em 0;
+  padding: 0;
+  background: transparent;
+  border: 1px solid hsl(var(--border, 32 7% 86%));
+  border-radius: var(--radius-md, 8px);
+  overflow: auto;
+  background: hsl(var(--surface-1, 38 8% 96%));
 }
-
-/* Dark via explicit class (e.g. Tailwind `dark`) */
-.dark .hljs,
-[data-theme='dark'] .hljs {
-  background: #161b22;
-  color: #e6edf3;
-}
-.dark .hljs-comment,
-[data-theme='dark'] .hljs-comment { color: #8b949e; }
-.dark .hljs-keyword,
-[data-theme='dark'] .hljs-keyword { color: #ff7b72; }
-.dark .hljs-string,
-[data-theme='dark'] .hljs-string { color: #a5d6ff; }
-.dark .hljs-number,
-[data-theme='dark'] .hljs-number { color: #79c0ff; }
-.dark .hljs-title,
-[data-theme='dark'] .hljs-title { color: #d2a8ff; }
-.dark .hljs-built_in,
-[data-theme='dark'] .hljs-built_in { color: #ffa657; }

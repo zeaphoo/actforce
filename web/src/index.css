@@ -1,36 +1,54 @@
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   :root {
-    --background: 30 100% 99.2%;
-    --surface-1: 30 37.5% 96.9%;
-    --surface-2: 25 33.3% 92.9%;
+    --background: 40 10% 98%;
+    --surface-1: 38 8% 96%;
+    --surface-2: 36 6% 92%;
     --card: 0 0% 100%;
-    --card-foreground: 21.8 18% 12%;
+    --card-foreground: 30 8% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 21.8 18% 12%;
-    --foreground: 21.8 18% 12%;
+    --popover-foreground: 30 8% 11%;
+    --foreground: 30 8% 11%;
 
+    /* Brand accent: used sparingly (send, active marker, focus, logo). */
     --primary: 12 55.1% 48%;
     --primary-foreground: 0 0% 100%;
     --primary-text: 11.3 57% 42%;
-    --primary-soft: 15.7 74.2% 93.9%;
+    --primary-soft: 15 45% 95%;
 
-    --action: 12 55.1% 48%;
-    --action-foreground: 0 0% 100%;
-    --action-text: 11.3 57% 42%;
-    --action-soft: 15.7 74.2% 93.9%;
+    /* Primary actions use ink, not the brand accent. */
+    --action: 30 8% 12%;
+    --action-foreground: 40 10% 98%;
+    --action-text: 30 8% 12%;
+    --action-soft: 36 6% 92%;
 
-    --secondary: 22 12% 32%;
-    --secondary-foreground: 0 0% 100%;
+    --secondary: 36 6% 92%;
+    --secondary-foreground: 30 8% 11%;
 
-    --muted: 25 33.3% 92.9%;
-    --muted-foreground: 21 9.9% 39.6%;
+    --muted: 36 6% 92%;
+    --muted-foreground: 30 5% 42%;
 
-    --accent: 25 33.3% 92.9%;
-    --accent-foreground: 21.8 18% 12%;
+    --accent: 36 6% 93%;
+    --accent-foreground: 30 8% 11%;
 
     --destructive: 3.2 71.3% 41%;
     --destructive-foreground: 0 0% 100%;
@@ -41,17 +59,18 @@
     --info: 200 75% 34%;
     --info-foreground: 0 0% 100%;
 
-    --border: 24.7 27% 87.6%;
-    --input: 24 20% 78%;
+    --border: 32 7% 86%;
+    --border-strong: 32 7% 76%;
+    --input: 32 7% 80%;
     --ring: 12 55.1% 48%;
 
-    --sidebar: 30 37.5% 96.9%;
-    --sidebar-foreground: 21.8 18% 12%;
+    --sidebar: 38 8% 96%;
+    --sidebar-foreground: 30 8% 11%;
     --sidebar-primary: 12 55.1% 48%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 25 33.3% 92.9%;
-    --sidebar-accent-foreground: 21.8 18% 12%;
-    --sidebar-border: 24.7 27% 87.6%;
+    --sidebar-accent: 36 6% 92%;
+    --sidebar-accent-foreground: 30 8% 11%;
+    --sidebar-border: 32 7% 86%;
     --sidebar-ring: 12 55.1% 48%;
 
     --chart-1: 12 55% 52%;
@@ -60,64 +79,82 @@
     --chart-4: 195 55% 42%;
     --chart-5: 22 8% 48%;
 
-    --font-sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-      "Noto Sans", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --font-sans: 'Inter', ui-sans-serif, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+      Arial, 'PingFang SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
+      'Liberation Mono', monospace;
 
-    --radius: 0.375rem;
-    --shadow-popover: 0 6px 20px hsl(20 25% 10% / 0.1);
-    --shadow-dialog: 0 16px 40px hsl(20 25% 10% / 0.16);
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius: 8px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --radius-full: 9999px;
+
+    --shadow-popover: 0 4px 12px -2px hsl(0 0% 0% / 0.1), 0 1px 2px hsl(0 0% 0% / 0.06);
+    --shadow-dialog: 0 24px 64px -16px hsl(0 0% 0% / 0.22), 0 4px 12px hsl(0 0% 0% / 0.08);
+    --shadow-composer: 0 1px 2px hsl(0 0% 0% / 0.04), 0 8px 24px -12px hsl(0 0% 0% / 0.12);
+
+    --syntax-comment: 30 5% 48%;
+    --syntax-keyword: 12 55% 42%;
+    --syntax-string: 152 45% 30%;
+    --syntax-number: 205 55% 38%;
+    --syntax-function: 262 38% 46%;
+    --syntax-type: 35 70% 34%;
+    --syntax-builtin: 200 60% 36%;
+    --syntax-punctuation: 30 5% 50%;
   }
 
   .dark {
-    --background: 17.1 17.9% 7.6%;
-    --surface-1: 24 17.9% 11%;
-    --surface-2: 23.1 18.3% 13.9%;
-    --card: 22.5 16% 9.8%;
-    --card-foreground: 25.7 31.8% 91.4%;
-    --popover: 22.5 16% 10.8%;
-    --popover-foreground: 25.7 31.8% 91.4%;
-    --foreground: 25.7 31.8% 91.4%;
+    --background: 30 4% 7%;
+    --surface-1: 30 3% 10%;
+    --surface-2: 30 3% 15%;
+    --card: 30 3% 12%;
+    --card-foreground: 30 10% 92%;
+    --popover: 30 3% 13%;
+    --popover-foreground: 30 10% 92%;
+    --foreground: 30 10% 92%;
 
     --primary: 12 55.1% 48%;
     --primary-foreground: 0 0% 100%;
     --primary-text: 16.3 65.6% 64.7%;
-    --primary-soft: 13.1 38.1% 16.5%;
+    --primary-soft: 15 25% 17%;
 
-    --action: 12 55.1% 48%;
-    --action-foreground: 0 0% 100%;
-    --action-text: 16.3 65.6% 64.7%;
-    --action-soft: 13.1 38.1% 16.5%;
+    --action: 30 10% 92%;
+    --action-foreground: 30 4% 7%;
+    --action-text: 30 10% 92%;
+    --action-soft: 30 3% 15%;
 
-    --secondary: 22 15% 78%;
-    --secondary-foreground: 17.1 17.9% 7.6%;
+    --secondary: 30 3% 16%;
+    --secondary-foreground: 30 10% 92%;
 
-    --muted: 23.1 18.3% 13.9%;
-    --muted-foreground: 21.8 12.9% 66.7%;
+    --muted: 30 3% 15%;
+    --muted-foreground: 30 5% 65%;
 
-    --accent: 23.1 18.3% 15.5%;
-    --accent-foreground: 25.7 31.8% 91.4%;
+    --accent: 30 3% 16%;
+    --accent-foreground: 30 10% 92%;
 
     --destructive: 4.9 83% 65.5%;
-    --destructive-foreground: 17.1 17.9% 7.6%;
+    --destructive-foreground: 30 4% 7%;
     --success: 152 50% 48%;
-    --success-foreground: 17.1 17.9% 7.6%;
+    --success-foreground: 30 4% 7%;
     --warning: 35 85% 58%;
-    --warning-foreground: 17.1 17.9% 7.6%;
+    --warning-foreground: 30 4% 7%;
     --info: 200 75% 62%;
-    --info-foreground: 17.1 17.9% 7.6%;
+    --info-foreground: 30 4% 7%;
 
-    --border: 22.5 16.7% 18.8%;
-    --input: 22 15% 28%;
+    --border: 30 3% 20%;
+    --border-strong: 30 3% 30%;
+    --input: 30 3% 28%;
     --ring: 16.3 65.6% 64.7%;
 
-    --sidebar: 24 17.9% 11%;
-    --sidebar-foreground: 25.7 31.8% 91.4%;
+    --sidebar: 30 3% 10%;
+    --sidebar-foreground: 30 10% 92%;
     --sidebar-primary: 12 55.1% 48%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 23.1 18.3% 13.9%;
-    --sidebar-accent-foreground: 25.7 31.8% 91.4%;
-    --sidebar-border: 22.5 16.7% 18.8%;
+    --sidebar-accent: 30 3% 15%;
+    --sidebar-accent-foreground: 30 10% 92%;
+    --sidebar-border: 30 3% 20%;
     --sidebar-ring: 16.3 65.6% 64.7%;
 
     --chart-1: 12 60% 62%;
@@ -126,8 +163,18 @@
     --chart-4: 195 55% 60%;
     --chart-5: 22 8% 62%;
 
-    --shadow-popover: 0 6px 20px hsl(0 0% 0% / 0.45);
-    --shadow-dialog: 0 16px 40px hsl(0 0% 0% / 0.55);
+    --shadow-popover: 0 8px 24px hsl(0 0% 0% / 0.5), 0 0 0 1px hsl(0 0% 100% / 0.04);
+    --shadow-dialog: 0 28px 72px -16px hsl(0 0% 0% / 0.65), 0 4px 16px hsl(0 0% 0% / 0.35);
+    --shadow-composer: 0 1px 2px hsl(0 0% 0% / 0.25), 0 12px 32px -16px hsl(0 0% 0% / 0.5);
+
+    --syntax-comment: 30 5% 55%;
+    --syntax-keyword: 12 65% 68%;
+    --syntax-string: 145 40% 62%;
+    --syntax-number: 205 65% 68%;
+    --syntax-function: 262 55% 74%;
+    --syntax-type: 35 75% 65%;
+    --syntax-builtin: 195 60% 65%;
+    --syntax-punctuation: 30 5% 58%;
   }
 
   * {
@@ -147,7 +194,8 @@
   body {
     @apply bg-background text-foreground;
     margin: 0;
-    font: 13px/1.35 var(--font-sans);
+    font: 14px/1.5 var(--font-sans);
+    font-optical-sizing: auto;
     text-rendering: auto;
   }
 
@@ -161,14 +209,14 @@
   }
 
   :focus-visible {
-    outline: none;
+    outline: 2px solid hsl(var(--ring) / 0.55);
+    outline-offset: 2px;
   }
 
-  /* Keyboard focus uses an inset cue instead of an extra outer border. */
-  button:focus-visible,
-  a:focus-visible,
-  [role="button"]:focus-visible {
-    box-shadow: inset 0 0 0 1px hsl(var(--ring) / 0.5);
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: none;
   }
 
   input,
@@ -188,7 +236,7 @@
   }
 
   ::selection {
-    background: hsl(var(--primary) / 0.18);
+    background: hsl(var(--primary) / 0.16);
   }
 
   kbd {
@@ -201,14 +249,15 @@
   button:focus,
   a:focus,
   [role="button"]:focus {
-    box-shadow: inset 0 0 0 1px hsl(var(--ring) / 0.5);
+    outline: 2px solid hsl(var(--ring) / 0.55);
+    outline-offset: 2px;
   }
 }
 
 @layer utilities {
   ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
   }
 
   ::-webkit-scrollbar-track {
@@ -216,17 +265,17 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: hsl(var(--muted-foreground) / 0.3);
-    border-radius: 3px;
+    background: hsl(var(--muted-foreground) / 0.25);
+    border-radius: 999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: hsl(var(--muted-foreground) / 0.5);
+    background: hsl(var(--muted-foreground) / 0.45);
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: hsl(var(--muted-foreground) / 0.3) transparent;
+    scrollbar-color: hsl(var(--muted-foreground) / 0.25) transparent;
   }
 
   .tabular-nums {
@@ -272,6 +321,38 @@
   animation-delay: 0.4s;
 }
 
+/* Markdown body: use app tokens instead of the typography plugin's gray palette. */
+.prose {
+  --tw-prose-body: hsl(var(--foreground));
+  --tw-prose-headings: hsl(var(--foreground));
+  --tw-prose-lead: hsl(var(--muted-foreground));
+  --tw-prose-links: hsl(var(--primary-text));
+  --tw-prose-bold: hsl(var(--foreground));
+  --tw-prose-counters: hsl(var(--muted-foreground));
+  --tw-prose-bullets: hsl(var(--muted-foreground));
+  --tw-prose-hr: hsl(var(--border));
+  --tw-prose-quotes: hsl(var(--foreground));
+  --tw-prose-quote-borders: hsl(var(--border));
+  --tw-prose-captions: hsl(var(--muted-foreground));
+  --tw-prose-code: hsl(var(--foreground));
+  --tw-prose-pre-code: hsl(var(--foreground));
+  --tw-prose-pre-bg: transparent;
+  --tw-prose-th-borders: hsl(var(--border));
+  --tw-prose-td-borders: hsl(var(--border));
+}
+
+.prose :where(h1, h2, h3, h4):not(:first-child) {
+  margin-top: 1.25em;
+}
+
+.prose :where(h1, h2, h3, h4) {
+  letter-spacing: -0.01em;
+}
+
+.prose :where(p, ul, ol, blockquote, pre, table):not(:first-child) {
+  margin-top: 0.9em;
+}
+
 /* Inline code: typography plugin adds backticks by default; use a token background instead. */
 .prose :not(pre) > code::before,
 .prose :not(pre) > code::after {
@@ -280,10 +361,11 @@
 
 .prose :not(pre) > code {
   background: hsl(var(--surface-2));
-  border: 1px solid hsl(var(--border));
+  border: 1px solid hsl(var(--border) / 0.8);
   border-radius: var(--radius-xs);
-  padding: 0.08em 0.3em;
-  font-size: 0.88em;
+  padding: 0.1em 0.35em;
+  font-family: var(--font-mono);
+  font-size: 0.86em;
   font-weight: 500;
 }
 
@@ -291,10 +373,24 @@
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-md);
   overflow: hidden;
+  background: hsl(var(--surface-1));
 }
 
 .prose a {
   color: hsl(var(--primary-text));
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
+}
+
+.prose blockquote {
+  border-left-width: 2px;
+  font-style: normal;
+}
+
+.prose table {
+  font-size: 0.9em;
+}
+
+.prose th {
+  font-weight: 600;
 }

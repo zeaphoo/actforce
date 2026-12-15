@@ -27,7 +27,7 @@ function Splash() {
   const { t } = useI18n()
   return (
     <div className="flex h-screen w-full items-center justify-center bg-background">
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
         {t('app.loading')}
       </div>
@@ -164,12 +164,12 @@ function AppFrame() {
   if (configError) {
     return (
       <div className="flex h-screen items-center justify-center bg-background p-6">
-        <div className="w-full max-w-md rounded-lg border border-border bg-card p-6 text-center">
+        <div className="w-full max-w-md rounded-xl border border-border bg-card p-7 text-center">
           <div className="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-full bg-warning/10 text-warning">
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <h1 className="text-sm font-semibold">{t('app.loadFailedTitle')}</h1>
-          <p className="mt-2 text-xs leading-5 text-muted-foreground">{t('app.loadFailedDesc')}</p>
+          <h1 className="text-lg font-semibold tracking-[-0.01em]">{t('app.loadFailedTitle')}</h1>
+          <p className="mt-2 text-[13px] leading-6 text-muted-foreground">{t('app.loadFailedDesc')}</p>
           <p className="mt-2 break-words font-mono text-[11px] text-destructive">{configError}</p>
           <Button className="mt-4" size="sm" onClick={() => window.location.reload()}>
             {t('app.reload')}

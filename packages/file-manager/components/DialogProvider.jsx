@@ -61,7 +61,7 @@ export function DialogProvider({ children }) {
       {isOpen && current && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50" onClick={handleCancel}>
           <div
-            className="bg-white dark:bg-gray-900 rounded-lg shadow-xl max-w-md w-full mx-4"
+            className="mx-4 w-full max-w-md rounded-xl border border-border bg-card shadow-dialog"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">

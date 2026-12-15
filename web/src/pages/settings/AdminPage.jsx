@@ -59,12 +59,12 @@ export default function AdminPage() {
 
   const { Component } = config
   return (
-    <div className="mx-auto w-full max-w-5xl p-6">
-      <div className="mb-4">
-        <h1 className="text-base font-semibold">{t(config.titleKey)}</h1>
-        <p className="mt-0.5 text-xs text-muted-foreground">{t(config.descKey)}</p>
+    <div className="mx-auto w-full max-w-5xl p-6 sm:p-8">
+      <div className="mb-6">
+        <h1 className="text-xl font-semibold tracking-[-0.02em]">{t(config.titleKey)}</h1>
+        <p className="mt-1 text-[13px] text-muted-foreground">{t(config.descKey)}</p>
       </div>
-      <div className="rounded-lg border border-border bg-card p-4">
+      <div className="rounded-xl border border-border bg-card p-5">
         <Component
           onError={(message) => toast.error(message)}
           onSuccess={(message) => toast.success(message)}

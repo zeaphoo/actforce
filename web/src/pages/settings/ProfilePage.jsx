@@ -10,8 +10,8 @@ import { UserAvatar } from '../../components/UserAvatar'
 
 function Section({ title, children }) {
   return (
-    <section className="border-t border-border pt-5 first:border-t-0 first:pt-0">
-      <h2 className="mb-3 text-[13px] font-semibold">{title}</h2>
+    <section className="border-t border-border pt-6 first:border-t-0 first:pt-0">
+      <h2 className="mb-3 text-[14px] font-semibold">{title}</h2>
       {children}
     </section>
   )
@@ -85,11 +85,11 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-2xl p-6">
-      <div className="mb-5 flex items-center gap-3">
+    <div className="mx-auto w-full max-w-2xl p-6 sm:p-8">
+      <div className="mb-6 flex items-center gap-3.5">
         <UserAvatar user={user} size="lg" />
         <div className="min-w-0">
-          <h1 className="truncate text-base font-semibold">{t('settings.profile')}</h1>
+          <h1 className="truncate text-xl font-semibold tracking-[-0.02em]">{t('settings.profile')}</h1>
           <p className="truncate text-xs text-muted-foreground">
             {user?.login_id || t('auth.guest')}
             {user?.role === 'admin' ? ` · ${t('auth.admin')}` : ''}
@@ -97,11 +97,11 @@ export default function ProfilePage() {
         </div>
       </div>
 
-      <div className="space-y-6 rounded-lg border border-border bg-card p-4">
+      <div className="space-y-7 rounded-xl border border-border bg-card p-6">
         <Section title={t('settings.profile')}>
           <form onSubmit={saveProfile} className="space-y-3">
             <label className="block">
-              <span className="mb-1 block text-[11px] font-medium text-muted-foreground">
+              <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">
                 {t('settings.displayName')}
               </span>
               <Input
@@ -112,7 +112,7 @@ export default function ProfilePage() {
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-[11px] font-medium text-muted-foreground">
+              <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">
                 {t('settings.email')}
               </span>
               <Input value={user?.email || ''} readOnly className="bg-surface-1 text-muted-foreground" />
@@ -129,7 +129,7 @@ export default function ProfilePage() {
         <Section title={t('settings.changePassword')}>
           <form onSubmit={savePassword} className="space-y-3">
             <label className="block">
-              <span className="mb-1 block text-[11px] font-medium text-muted-foreground">
+              <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">
                 {t('settings.currentPassword')}
               </span>
               <Input
@@ -141,7 +141,7 @@ export default function ProfilePage() {
             </label>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">
                   {t('settings.newPassword')}
                 </span>
                 <Input
@@ -152,7 +152,7 @@ export default function ProfilePage() {
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">
                   {t('settings.confirmPassword')}
                 </span>
                 <Input

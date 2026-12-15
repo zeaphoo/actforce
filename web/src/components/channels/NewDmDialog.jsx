@@ -87,7 +87,7 @@ export function NewDmDialog({ open, onClose, identities = [], onCreate }) {
                   onClick={() => toggle(entry.id)}
                   className={cn(
                     'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[13px]',
-                    active ? 'bg-primary-soft text-foreground' : 'hover:bg-surface-2',
+                    active ? 'bg-surface-2 text-foreground' : 'hover:bg-surface-2',
                   )}
                 >
                   <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-surface-2 text-[10px] font-semibold text-muted-foreground">

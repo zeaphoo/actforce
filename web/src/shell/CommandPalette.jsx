@@ -123,8 +123,8 @@ export function CommandPalette({ open, onOpenChange }) {
                 type="button"
                 onMouseEnter={() => setActive(index)}
                 onClick={() => run(action)}
-                className={`flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[13px] ${
-                  index === active ? 'bg-primary-soft text-foreground' : 'text-foreground/80 hover:bg-surface-2'
+                className={`flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] ${
+                  index === active ? 'bg-surface-2 text-foreground' : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground'
                 }`}
               >
                 <Icon className="h-4 w-4 text-muted-foreground" />
@@ -137,7 +137,7 @@ export function CommandPalette({ open, onOpenChange }) {
           })
         )}
       </div>
-      <div className="mt-2 flex items-center gap-3 border-t border-border pt-2 text-[11px] text-muted-foreground">
+      <div className="mt-2 flex items-center gap-4 border-t border-border pt-3 text-[11px] text-muted-foreground">
         <span>↑↓</span>
         <span>↵</span>
         <span>Esc</span>

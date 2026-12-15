@@ -32,7 +32,7 @@ function RunningDot({ threadId }) {
   const { t } = useI18n()
   const isRunning = useThreadIsRunning(threadId)
   if (!isRunning) return null
-  return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-action" title={t('chat.running')} />
+  return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title={t('chat.running')} />
 }
 
 function readCollapsed() {
@@ -45,11 +45,11 @@ function readCollapsed() {
 
 function SectionHeader({ id, label, count, collapsed, onToggle, onCreate, createLabel }) {
   return (
-    <div className="group/section flex h-7 items-center gap-1 px-2">
+    <div className="group/section flex h-8 items-center gap-1 px-2">
       <button
         type="button"
         onClick={onToggle}
-        className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground hover:text-foreground"
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground"
         aria-expanded={!collapsed}
       >
         {collapsed ? (
@@ -58,7 +58,7 @@ function SectionHeader({ id, label, count, collapsed, onToggle, onCreate, create
           <ChevronDown className="h-3 w-3 shrink-0" />
         )}
         <span className="truncate">{label}</span>
-        {count ? <span className="font-normal opacity-70">{count}</span> : null}
+        {count ? <span className="text-[11px] font-normal tabular-nums opacity-70">{count}</span> : null}
       </button>
       {onCreate ? (
         <button
@@ -66,7 +66,7 @@ function SectionHeader({ id, label, count, collapsed, onToggle, onCreate, create
           title={createLabel}
           aria-label={createLabel}
           onClick={onCreate}
-          className="grid h-5 w-5 shrink-0 place-items-center rounded-sm text-muted-foreground opacity-0 hover:bg-surface-2 hover:text-foreground group-hover/section:opacity-100"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-surface-2 hover:text-foreground group-hover/section:opacity-100"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
@@ -78,7 +78,7 @@ function SectionHeader({ id, label, count, collapsed, onToggle, onCreate, create
 function UnreadBadge({ count }) {
   if (!count) return null
   return (
-    <span className="ml-auto grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-action px-1 text-[10px] font-semibold leading-none text-action-foreground">
+    <span className="ml-auto grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded-full bg-primary px-1 text-[11px] font-semibold leading-none text-primary-foreground">
       {count > 99 ? '99+' : count}
     </span>
   )
@@ -97,12 +97,15 @@ function Row({ active, icon, label, trailing, onClick, children }) {
         }
       }}
       className={cn(
-        'group flex h-8 w-full items-center gap-1.5 rounded-sm px-2 text-left text-[13px] transition-colors',
+        'group relative flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] transition-colors duration-150',
         active
-          ? 'bg-primary-soft font-medium text-foreground'
-          : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+          ? 'bg-surface-2 font-medium text-foreground'
+          : 'text-muted-foreground hover:bg-surface-2/70 hover:text-foreground',
       )}
     >
+      {active ? (
+        <span className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-primary" />
+      ) : null}
       {icon}
       {children || <span className="min-w-0 flex-1 truncate">{label}</span>}
       {trailing}
@@ -238,7 +241,7 @@ export function ChatSidebar({
 
   if (collapsed) {
     return (
-      <aside className="flex w-12 shrink-0 flex-col items-center border-r border-border bg-surface-1 py-2">
+      <aside className="flex w-12 shrink-0 flex-col items-center border-r border-border bg-surface-1 py-2.5">
         <button
           type="button"
           onClick={onExpand}
@@ -269,14 +272,14 @@ export function ChatSidebar({
           mobileOpen ? 'max-[899px]:translate-x-0' : 'max-[899px]:-translate-x-full',
         )}
       >
-        <div className="flex flex-col gap-2 px-2.5 pb-2 pt-3">
+        <div className="flex flex-col gap-2 px-3 pb-2 pt-3">
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => onCreateConversation?.()}
-              className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-2"
+              className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3 text-[13px] font-medium text-foreground shadow-[0_1px_2px_hsl(0_0%_0%_/_0.04)] transition-colors duration-150 hover:border-border-strong hover:bg-surface-2"
             >
-              <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="truncate">{t('chat.new')}</span>
             </button>
             <DropdownMenu>
@@ -285,7 +288,7 @@ export function ChatSidebar({
                   type="button"
                   title={t('chat.newMenu')}
                   aria-label={t('chat.newMenu')}
-                  className="grid h-7 w-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+                  className="grid h-9 w-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                 >
                   <ChevronDown className="h-3.5 w-3.5" />
                 </button>
@@ -319,7 +322,7 @@ export function ChatSidebar({
               aria-label={t('chat.search')}
               aria-expanded={searchOpen}
               className={cn(
-                'grid h-7 w-7 shrink-0 place-items-center rounded-md transition-colors hover:bg-surface-2 hover:text-foreground',
+                'grid h-9 w-8 shrink-0 place-items-center rounded-md transition-colors hover:bg-surface-2 hover:text-foreground',
                 searchOpen ? 'bg-surface-2 text-foreground' : 'text-muted-foreground',
               )}
             >
@@ -330,13 +333,13 @@ export function ChatSidebar({
               onClick={onCloseMobile}
               title={t('common.close')}
               aria-label={t('common.close')}
-              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground min-[900px]:hidden"
+              className="grid h-9 w-9 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground min-[900px]:hidden"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
           {searchOpen ? (
-            <div className="flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2 transition-colors focus-within:border-primary">
+            <div className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-2.5 transition-[border-color,box-shadow] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/10">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               <input
                 ref={searchRef}
@@ -352,7 +355,7 @@ export function ChatSidebar({
                   if (!query.trim()) setSearchOpen(false)
                 }}
                 placeholder={t('chat.search')}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70"
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/70"
               />
               {query ? (
                 <button
@@ -364,7 +367,7 @@ export function ChatSidebar({
                   }}
                   title={t('chat.searchClear')}
                   aria-label={t('chat.searchClear')}
-                  className="grid h-5 w-5 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -373,7 +376,7 @@ export function ChatSidebar({
           ) : null}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto px-1.5 pb-2">
+        <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
           {/* Channels */}
           <SectionHeader
             id="channels"
@@ -403,12 +406,12 @@ export function ChatSidebar({
                 />
               ))
             ) : (
-              <p className="px-2 py-2 text-[12px] text-muted-foreground">{t('chat.empty.channels')}</p>
+              <p className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('chat.empty.channels')}</p>
             )
           ) : null}
 
           {/* AI conversations */}
-          <div className="mt-2">
+          <div className="mt-3">
             <SectionHeader
               id="ai"
               label={t('chat.sections.conversations')}
@@ -422,7 +425,7 @@ export function ChatSidebar({
               loadingAi ? (
                 <div className="space-y-1 px-1 py-1">
                   {[0, 1, 2].map((index) => (
-                    <div key={index} className="h-7 animate-pulse rounded-sm bg-surface-2" />
+                    <div key={index} className="h-9 animate-pulse rounded-md bg-surface-2" />
                   ))}
                 </div>
               ) : filteredAi.length ? (
@@ -440,7 +443,7 @@ export function ChatSidebar({
                             event.stopPropagation()
                             saveRename(thread)
                           }}
-                          className="grid h-5 w-5 place-items-center rounded-sm hover:bg-surface-2"
+                          className="grid h-6 w-6 place-items-center rounded-md hover:bg-surface-2"
                           aria-label={t('common.save')}
                         >
                           <Check className="h-3 w-3" />
@@ -452,7 +455,7 @@ export function ChatSidebar({
                             onClick={(event) => startRename(event, thread)}
                             title={t('common.rename')}
                             aria-label={t('common.rename')}
-                            className="grid h-5 w-5 place-items-center rounded-sm hover:bg-card"
+                            className="grid h-6 w-6 place-items-center rounded-md hover:bg-card"
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
@@ -464,7 +467,7 @@ export function ChatSidebar({
                             }}
                             title={t('common.delete')}
                             aria-label={t('common.delete')}
-                            className="grid h-5 w-5 place-items-center rounded-sm hover:bg-card hover:text-destructive"
+                            className="grid h-6 w-6 place-items-center rounded-md hover:bg-card hover:text-destructive"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -482,7 +485,7 @@ export function ChatSidebar({
                           if (event.key === 'Enter') saveRename(thread)
                           if (event.key === 'Escape') setEditingId(null)
                         }}
-                        className="h-5 min-w-0 flex-1 rounded-sm border border-border bg-background px-1 text-[12px] outline-none"
+                        className="h-6 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-[12px] outline-none focus:border-primary"
                       />
                     ) : (
                       <span className="min-w-0 flex-1 truncate">{titleOf(thread)}</span>
@@ -491,16 +494,16 @@ export function ChatSidebar({
                   </Row>
                 ))
               ) : (
-                <p className="px-2 py-2 text-[12px] text-muted-foreground">
+                <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
                   {q ? t('chat.searchEmpty') : t('chat.empty.conversations')}
                 </p>
               )
             ) : null}
           </div>
 
-          <div className="mt-2">
+          <div className="mt-3">
           {/* Direct messages */}
-          <div className="mt-2">
+          <div className="mt-3">
             <SectionHeader
               id="dms"
               label={t('chat.sections.dms')}
@@ -523,7 +526,7 @@ export function ChatSidebar({
                         channel.kind === 'group_dm' ? (
                           <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
                         ) : (
-                          <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-surface-2 text-[9px] font-semibold text-muted-foreground">
+                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-surface-2 text-[10px] font-semibold text-muted-foreground">
                             {(label || '?').slice(0, 1).toUpperCase()}
                           </span>
                         )
@@ -535,7 +538,7 @@ export function ChatSidebar({
                   )
                 })
               ) : (
-                <p className="px-2 py-2 text-[12px] text-muted-foreground">{t('chat.empty.dms')}</p>
+                <p className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('chat.empty.dms')}</p>
               )
             ) : null}
           </div>
@@ -543,7 +546,7 @@ export function ChatSidebar({
           </div>
         </div>
 
-        <div className="flex h-12 shrink-0 items-center gap-2 border-t border-border px-2">
+        <div className="flex h-14 shrink-0 items-center gap-2 border-t border-border px-3">
           <UserMenu />
           <span className="truncate text-[12px] text-muted-foreground">
             {user?.display_name || user?.login_id || t('auth.account')}
@@ -553,7 +556,7 @@ export function ChatSidebar({
             onClick={onExpand}
             title={t('chat.collapse')}
             aria-label={t('chat.collapse')}
-            className="ml-auto grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+            className="ml-auto grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
           >
             <ChevronRight className="h-4 w-4 rotate-180" />
           </button>

@@ -263,7 +263,7 @@ export default function FilesPage() {
       <div
         className={cn(
           'relative flex min-w-0 flex-1 flex-col',
-          dragging && 'bg-primary-soft/40',
+          dragging && 'bg-primary/5',
         )}
         onDragOver={(e) => {
           e.preventDefault()
@@ -276,7 +276,7 @@ export default function FilesPage() {
           uploadFiles(e.dataTransfer.files)
         }}
       >
-        <header className="flex h-pageheader shrink-0 items-center gap-2 px-3">
+        <header className="flex h-pageheader shrink-0 items-center gap-2 px-4">
           <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[12px] text-muted-foreground">
             {breadcrumbs.map((item, index) => {
               const isCurrent = index === breadcrumbs.length - 1
@@ -288,7 +288,7 @@ export default function FilesPage() {
                     onClick={() => navigateTo(item.path)}
                     disabled={isCurrent}
                     className={cn(
-                      'h-7 max-w-[220px] truncate rounded-sm px-1.5',
+                      'h-8 max-w-[220px] truncate rounded-md px-2',
                       isCurrent
                         ? 'font-medium text-foreground'
                         : 'hover:bg-surface-2 hover:text-foreground',
@@ -309,12 +309,12 @@ export default function FilesPage() {
             onClick={() => service.listDir(path)}
             title={t('files.refresh')}
             aria-label={t('files.refresh')}
-            className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
           >
             <RefreshCw className={cn('h-3.5 w-3.5', service.loading && 'animate-spin')} />
           </button>
 
-          <label className="hidden h-7 shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2 text-[12px] text-muted-foreground transition-colors hover:border-border focus-within:border-primary md:flex">
+          <label className="hidden h-8 shrink-0 items-center gap-2 rounded-md border border-border bg-surface-1 px-2.5 text-[12px] text-muted-foreground transition-[border-color,box-shadow] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/10 md:flex">
             <Search className="h-3.5 w-3.5" />
             <input
               value={query}
@@ -336,7 +336,7 @@ export default function FilesPage() {
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {t('files.new')}
@@ -368,7 +368,7 @@ export default function FilesPage() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border/70 bg-transparent px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-[13px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-2"
           >
             <Upload className="h-3.5 w-3.5" />
             {t('files.upload')}
@@ -377,7 +377,7 @@ export default function FilesPage() {
 
         <div className="relative min-h-0 flex-1 overflow-auto">
           {dragging ? (
-            <div className="pointer-events-none absolute inset-3 z-10 grid place-items-center rounded-md border border-dashed border-primary bg-primary-soft/80 text-xs font-medium text-primary-text">
+            <div className="pointer-events-none absolute inset-4 z-10 grid place-items-center rounded-xl border border-dashed border-primary/50 bg-primary/5 text-[13px] font-medium text-primary-text">
               {t('files.dropHint')}
             </div>
           ) : null}
@@ -385,19 +385,19 @@ export default function FilesPage() {
             <table className="w-full border-collapse text-[13px]">
               <thead>
                 <tr className="sticky top-0 z-[1] bg-background/85 backdrop-blur">
-                  <th className="h-[30px] px-2 text-left text-[11px] font-medium uppercase tracking-[0.02em] text-muted-foreground/80">
+                  <th className="h-9 px-3 text-left text-[11px] font-medium uppercase tracking-[0.04em] text-muted-foreground/80">
                     {t('files.name')}
                   </th>
-                  <th className="hidden h-[30px] w-[90px] px-2 text-right text-[11px] font-medium uppercase tracking-[0.02em] text-muted-foreground/80 sm:table-cell">
+                  <th className="hidden h-9 w-[90px] px-3 text-right text-[11px] font-medium uppercase tracking-[0.04em] text-muted-foreground/80 sm:table-cell">
                     {t('files.size')}
                   </th>
-                  <th className="hidden h-[30px] w-[120px] px-2 text-right text-[11px] font-medium uppercase tracking-[0.02em] text-muted-foreground/80 md:table-cell">
+                  <th className="hidden h-9 w-[120px] px-3 text-right text-[11px] font-medium uppercase tracking-[0.04em] text-muted-foreground/80 md:table-cell">
                     {t('files.modified')}
                   </th>
-                  <th className="hidden h-[30px] w-[90px] px-2 text-left text-[11px] font-medium uppercase tracking-[0.02em] text-muted-foreground/80 lg:table-cell">
+                  <th className="hidden h-9 w-[90px] px-3 text-left text-[11px] font-medium uppercase tracking-[0.04em] text-muted-foreground/80 lg:table-cell">
                     {t('files.type')}
                   </th>
-                  <th className="h-[30px] w-[110px] px-2 text-right text-[11px] font-semibold tracking-[0.02em] text-muted-foreground">
+                  <th className="h-9 w-[110px] px-3 text-right text-[11px] font-semibold tracking-[0.02em] text-muted-foreground">
                     {totalPages > 1 ? (
                       <span className="flex items-center justify-end gap-0.5 normal-case">
                         <button
@@ -449,23 +449,23 @@ export default function FilesPage() {
                       onClick={() => (entry.is_dir ? navigateTo(entryPath) : openPreview(entry))}
                       className={cn(
                         'group cursor-default hover:bg-surface-2',
-                        selected && 'bg-primary-soft',
+                        selected && 'bg-surface-2',
                       )}
                     >
-                      <td className="h-8 px-2">
+                      <td className="h-9 px-3">
                         <div className="flex min-w-0 items-center gap-2">
                           <ExtIcon entry={entry} />
                           <span className={cn('truncate', entry.is_dir && 'font-medium')}>{entry.name}</span>
                         </div>
                       </td>
-                      <td className="hidden h-8 px-2 text-right tabular-nums text-muted-foreground sm:table-cell">
+                      <td className="hidden h-9 px-3 text-right tabular-nums text-muted-foreground sm:table-cell">
                         {entry.is_dir ? '—' : formatSize(entry.size)}
                       </td>
-                      <td className="hidden h-8 px-2 text-right tabular-nums text-muted-foreground md:table-cell">
+                      <td className="hidden h-9 px-3 text-right tabular-nums text-muted-foreground md:table-cell">
                         {entry.modified ? formatDate(entry.modified) : '—'}
                       </td>
-                      <td className="hidden h-8 px-2 text-muted-foreground lg:table-cell">{typeLabel(entry, t)}</td>
-                      <td className="h-8 px-2">
+                      <td className="hidden h-9 px-3 text-muted-foreground lg:table-cell">{typeLabel(entry, t)}</td>
+                      <td className="h-9 px-3">
                         <div className={cn(
                           'flex items-center justify-end gap-0.5 transition-opacity',
                           selected
@@ -481,7 +481,7 @@ export default function FilesPage() {
                               }}
                               title={t('files.preview')}
                               aria-label={t('files.preview')}
-                              className="grid h-6 w-6 place-items-center rounded-sm text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                              className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                             >
                               <Eye className="h-3.5 w-3.5" />
                             </button>
@@ -494,7 +494,7 @@ export default function FilesPage() {
                             }}
                             title={t('files.download')}
                             aria-label={t('files.download')}
-                            className="grid h-6 w-6 place-items-center rounded-sm text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                           >
                             <Download className="h-3.5 w-3.5" />
                           </button>
@@ -506,7 +506,7 @@ export default function FilesPage() {
                             }}
                             title={t('files.rename')}
                             aria-label={t('files.rename')}
-                            className="grid h-6 w-6 place-items-center rounded-sm text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -518,7 +518,7 @@ export default function FilesPage() {
                             }}
                             title={t('files.delete')}
                             aria-label={t('files.delete')}
-                            className="grid h-6 w-6 place-items-center rounded-sm text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -531,7 +531,7 @@ export default function FilesPage() {
             </table>
 
             {!service.loading && !service.error && entries.length === 0 ? (
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 top-[30px] grid place-items-center">
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 top-9 grid place-items-center">
                 <div className="text-center">
                   <Folder className="mx-auto mb-2 h-7 w-7 text-muted-foreground/40" />
                   <div className="text-[13px] text-muted-foreground">{t('files.empty')}</div>
@@ -555,8 +555,8 @@ export default function FilesPage() {
             style={{ '--pane-w': `${previewSplit.width}px` }}
             className="fixed inset-y-0 right-0 z-40 flex w-[min(400px,100%)] flex-col bg-surface-1 min-[1200px]:static min-[1200px]:z-auto min-[1200px]:w-[var(--pane-w)]"
           >
-            <div className="flex h-pageheader shrink-0 items-center gap-2 px-3">
-              <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-foreground/90" title={previewEntry.name}>
+            <div className="flex h-pageheader shrink-0 items-center gap-2 px-4">
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90" title={previewEntry.name}>
                 {previewEntry.name}
               </span>
               <a
@@ -564,7 +564,7 @@ export default function FilesPage() {
                 download={previewEntry.name}
                 title={t('files.download')}
                 aria-label={t('files.download')}
-                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
               >
                 <Download className="h-4 w-4" />
               </a>
@@ -574,7 +574,7 @@ export default function FilesPage() {
                 rel="noopener noreferrer"
                 title={t('files.openInNew')}
                 aria-label={t('files.openInNew')}
-                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
               >
                 <ExternalLink className="h-4 w-4" />
               </a>
@@ -583,7 +583,7 @@ export default function FilesPage() {
                 onClick={closePreview}
                 title={t('common.close')}
                 aria-label={t('common.close')}
-                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
               >
                 <X className="h-4 w-4" />
               </button>

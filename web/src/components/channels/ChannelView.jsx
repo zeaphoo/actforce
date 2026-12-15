@@ -172,7 +172,7 @@ function ThreadCard({ thread, unread = 0, onOpen }) {
         {thread.is_private ? <Lock className="h-3.5 w-3.5 text-muted-foreground" /> : null}
         {thread.archived ? <Archive className="h-3.5 w-3.5 text-muted-foreground" /> : null}
         {unread ? (
-          <span className="ml-auto grid h-4 min-w-4 place-items-center rounded-full bg-action px-1 text-[10px] font-semibold leading-none text-action-foreground">
+          <span className="ml-auto grid h-[18px] min-w-[18px] place-items-center rounded-full bg-primary px-1 text-[11px] font-semibold leading-none text-primary-foreground">
             {unread > 99 ? '99+' : unread}
           </span>
         ) : (
@@ -209,7 +209,7 @@ function CaseCard({ entry, unread = 0, onOpen }) {
           {closed ? t('chat.support.statusClosed') : t('chat.support.statusOpen')}
         </span>
         {unread ? (
-          <span className="grid h-4 min-w-4 place-items-center rounded-full bg-action px-1 text-[10px] font-semibold leading-none text-action-foreground">
+          <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-primary px-1 text-[11px] font-semibold leading-none text-primary-foreground">
             {unread > 99 ? '99+' : unread}
           </span>
         ) : null}
@@ -446,18 +446,18 @@ export function ChannelView({
           threadId ? 'max-[899px]:hidden' : null,
         )}
       >
-        <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border px-3">
+        <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border px-4">
           <button
             type="button"
             onClick={onToggleSidebar}
             title={collapsed ? t('chat.expand') : t('chat.collapse')}
             aria-label={collapsed ? t('chat.expand') : t('chat.collapse')}
-            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground min-[900px]:hidden"
+            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground min-[900px]:hidden"
           >
             {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeft className="h-4 w-4" />}
           </button>
           <Hash className="h-4 w-4 text-muted-foreground" />
-          <span className="text-[13px] font-medium text-foreground">
+          <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
             {channel.name || channel.id}
           </span>
           {channel.topic ? (
@@ -571,7 +571,7 @@ export function ChannelView({
 
       {thread ? (
         <section className="flex w-96 shrink-0 flex-col border-l border-border bg-surface-1 max-[899px]:w-full">
-          <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border px-3">
+          <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border px-4">
             <Button
               variant="ghost"
               size="icon-sm"
