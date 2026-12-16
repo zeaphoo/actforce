@@ -8,6 +8,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Pool, Sqlite};
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
 use crate::database::{gen_prefix_random_id, DbPool};
 
@@ -192,8 +194,8 @@ pub struct SkillsState {
     pub db_pool: DbPool,
     /// User skills index database (disk, for FTS on user-edited skills)
     pub skills_db_pool: Pool<Sqlite>,
-    /// Builtin skills database (in-memory, recreated on startup)
-    pub builtin_skills_db_pool: Pool<Sqlite>,
+    /// Builtin skills loaded from embedded resources, kept in memory.
+    pub builtin_skills: Arc<RwLock<Vec<SkillRow>>>,
 }
 
 // ============== FTS Tokenization (using jieba) ==============
@@ -274,69 +276,44 @@ pub async fn init_skills_index_schema(pool: &Pool<Sqlite>) -> anyhow::Result<()>
     Ok(())
 }
 
-/// Initialize builtin skills into in-memory database
-pub async fn init_builtin_skills(
-    pool: &Pool<Sqlite>,
-    main_pool: &Pool<Sqlite>,
-) -> anyhow::Result<()> {
-    // Initialize schema first
-    init_skills_index_schema(pool).await?;
-    
-    // Load builtin skills from embedded .skill.json files (compiled into binary)
+/// Load builtin skills from embedded resources into memory.
+/// Only the enable/disable state is persisted (in the main DB's system settings).
+pub async fn load_builtin_skills(main_pool: &Pool<Sqlite>) -> anyhow::Result<Vec<SkillRow>> {
     let mut builtin_skills = crate::builtin_skills::get_builtin_skills();
-    
+
     // Merge system settings (apply saved enable states)
     builtin_skills = crate::builtin_skills::merge_builtin_skill_settings(main_pool, builtin_skills).await?;
-    
+
     if builtin_skills.is_empty() {
         tracing::info!("No builtin skills to load");
-        return Ok(());
+        return Ok(Vec::new());
     }
-    
-    tracing::info!("Loading {} builtin skills into memory database", builtin_skills.len());
-    
-    for skill in builtin_skills {
-        let id = skill.id.unwrap_or_else(|| gen_prefix_random_id("sk", 6));
-        let extra_json_str = skill.extra_json.map(|v| serde_json::to_string(&v).unwrap());
-        let now = chrono::Utc::now().to_rfc3339();
-        
-        // Insert into skills table
-        sqlx::query(
-            r#"
-            INSERT OR REPLACE INTO skills (id, name, description, is_enabled, content, program, extra_json, created_by, updated_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
-        )
-        .bind(&id)
-        .bind(&skill.name)
-        .bind(&skill.description)
-        .bind(skill.is_enabled)
-        .bind(&skill.content)
-        .bind(&skill.program)
-        .bind(&extra_json_str)
-        .bind(&skill.created_by)
-        .bind(&skill.updated_by)
-        .bind(&now)
-        .bind(&now)
-        .execute(pool)
-        .await?;
-        
-        // Insert into FTS index
-        let fts_name = tokenize_text(&skill.name);
-        let fts_description = skill.description.as_deref().map(tokenize_text).unwrap_or_default();
-        let fts_content = skill.content.as_deref().map(tokenize_text).unwrap_or_default();
-        
-        sqlx::query("INSERT INTO skills_fts (id, name, description, content) VALUES (?, ?, ?, ?)")
-            .bind(&id)
-            .bind(&fts_name)
-            .bind(&fts_description)
-            .bind(&fts_content)
-            .execute(pool)
-            .await?;
-    }
-    
+
+    tracing::info!("Loading {} builtin skills from embedded resources", builtin_skills.len());
+
+    let now = Utc::now();
+    let rows = builtin_skills
+        .into_iter()
+        .map(|skill| {
+            let id = skill.id.unwrap_or_else(|| gen_prefix_random_id("sk", 6));
+            SkillRow {
+                id,
+                name: skill.name,
+                description: skill.description,
+                is_enabled: skill.is_enabled,
+                content: skill.content,
+                program: skill.program,
+                extra_json: skill.extra_json.map(|v| serde_json::to_string(&v).unwrap()),
+                created_by: skill.created_by,
+                updated_by: skill.updated_by,
+                created_at: now,
+                updated_at: now,
+            }
+        })
+        .collect();
+
     tracing::info!("Builtin skills loaded successfully");
-    Ok(())
+    Ok(rows)
 }
 
 /// Upsert skill into index database
@@ -443,6 +420,46 @@ async fn search_skills_fts(
     Ok(rows)
 }
 
+/// Simple in-memory search over builtin skills (replaces the old SQLite FTS table).
+/// Returns (id, rank) pairs where lower rank means a better match.
+fn search_builtin_skills(skills: &[SkillRow], query: &str, limit: i32, offset: i32) -> Vec<(String, f64)> {
+    let tokens: Vec<String> = tokenize_text(query)
+        .split_whitespace()
+        .map(|s| s.to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return vec![];
+    }
+
+    let mut hits: Vec<(String, f64)> = skills
+        .iter()
+        .filter_map(|skill| {
+            let name = skill.name.to_lowercase();
+            let description = skill.description.as_deref().unwrap_or_default().to_lowercase();
+            let content = skill.content.as_deref().unwrap_or_default().to_lowercase();
+            let mut score = 0.34_f64;
+            for token in &tokens {
+                if name.contains(token) {
+                    score += 10.0;
+                }
+                if description.contains(token) {
+                    score += 4.0;
+                }
+                if content.contains(token) {
+                    score += 1.0;
+                }
+            }
+            (score > 0.34_f64).then(|| (skill.id.clone(), -score))
+        })
+        .collect();
+
+    hits.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let offset = offset.max(0) as usize;
+    let limit = limit.max(0) as usize;
+    hits.into_iter().skip(offset).take(limit).collect()
+}
+
 // ============== Handlers ==============
 
 async fn create_skill(
@@ -512,22 +529,25 @@ async fn list_skills(
 }
 
 /// List builtin skills without content (lightweight response)
-/// 与 agentlite api/skills.py 的 list_builtin_skills 一致：SELECT 不包含 content 列
+/// 与 agentlite api/skills.py 的 list_builtin_skills 一致：不返回 content
 async fn list_builtin_skills(
     State(state): State<SkillsState>,
 ) -> Result<Json<Vec<SkillResponse>>, (StatusCode, String)> {
-    let skills: Vec<SkillRow> = sqlx::query_as(
-        r#"
-        SELECT id, name, description, is_enabled, program, extra_json, created_by, updated_by, created_at, updated_at
-        FROM skills
-        ORDER BY name ASC
-        "#,
-    )
-    .fetch_all(&state.builtin_skills_db_pool)
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut skills = {
+        let guard = state.builtin_skills.read().await;
+        guard.clone()
+    };
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
 
-    Ok(Json(skills.into_iter().map(Into::into).collect()))
+    Ok(Json(
+        skills
+            .into_iter()
+            .map(|mut skill| {
+                skill.content = None;
+                SkillResponse::from(skill)
+            })
+            .collect(),
+    ))
 }
 
 /// Get single builtin skill detail (with content)
@@ -535,20 +555,9 @@ async fn get_builtin_skill(
     State(state): State<SkillsState>,
     Path(skill_id): Path<String>,
 ) -> Result<Json<SkillResponse>, (StatusCode, String)> {
-    let skill: Option<SkillRow> = sqlx::query_as(
-        r#"
-        SELECT id, name, description, is_enabled, content, program, extra_json, created_by, updated_by, created_at, updated_at
-        FROM skills
-        WHERE id = ?
-        "#,
-    )
-    .bind(&skill_id)
-    .fetch_optional(&state.builtin_skills_db_pool)
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    match skill {
-        Some(s) => Ok(Json(s.into())),
+    let guard = state.builtin_skills.read().await;
+    match guard.iter().find(|skill| skill.id == skill_id) {
+        Some(skill) => Ok(Json(skill.clone().into())),
         None => Err((StatusCode::NOT_FOUND, "builtin skill not found".to_string())),
     }
 }
@@ -564,44 +573,46 @@ async fn search_skills(
     }
     let limit = raw_limit.min(100);
     let offset = query.offset;
-    
-    // Search in both user skills and builtin skills FTS indexes
+
+    // Search in both user skills FTS index and in-memory builtin skills
     let user_fts_results = search_skills_fts(&state.skills_db_pool, &query.query, limit, offset)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    
-    let builtin_fts_results = search_skills_fts(&state.builtin_skills_db_pool, &query.query, limit, offset)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let builtin_snapshot = {
+        let guard = state.builtin_skills.read().await;
+        guard.clone()
+    };
+    let builtin_fts_results = search_builtin_skills(&builtin_snapshot, &query.query, limit, offset);
 
     // Merge results, user skills first, then builtin skills
     let mut all_results: Vec<(String, f64, bool)> = vec![]; // (id, rank, is_builtin)
-    
+
     for (id, rank) in user_fts_results {
         all_results.push((id, rank, false));
     }
     for (id, rank) in builtin_fts_results {
         all_results.push((id, rank, true));
     }
-    
+
     if all_results.is_empty() {
         return Ok(Json(vec![]));
     }
-    
-    // Sort by rank (lower is better in BM25)
+
+    // Sort by rank (lower is better)
     all_results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-    
+
     // Limit results
     all_results.truncate(limit as usize);
 
     let mut response: Vec<SkillSearchResponse> = vec![];
-    
+
     // Fetch user skills from main database
     let user_ids: Vec<&String> = all_results.iter()
         .filter(|(_, _, is_builtin)| !is_builtin)
         .map(|(id, _, _)| id)
         .collect();
-    
+
     let user_skills_by_id: std::collections::HashMap<String, SkillRow> = if !user_ids.is_empty() {
         let placeholders = user_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
         let sql = format!(
@@ -622,33 +633,12 @@ async fn search_skills(
     } else {
         std::collections::HashMap::new()
     };
-    
-    // Fetch builtin skills from builtin skills index database
-    let builtin_ids: Vec<&String> = all_results.iter()
-        .filter(|(_, _, is_builtin)| *is_builtin)
-        .map(|(id, _, _)| id)
+
+    // Builtin skills come from the in-memory snapshot.
+    let builtin_skills_by_id: std::collections::HashMap<String, SkillRow> = builtin_snapshot
+        .into_iter()
+        .map(|s| (s.id.clone(), s))
         .collect();
-    
-    let builtin_skills_by_id: std::collections::HashMap<String, SkillRow> = if !builtin_ids.is_empty() {
-        let placeholders = builtin_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql = format!(
-            "SELECT id, name, description, is_enabled, content, program, extra_json, created_by, updated_by, created_at, updated_at FROM skills WHERE id IN ({})",
-            placeholders
-        );
-        let mut query_builder = sqlx::query_as::<_, SkillRow>(&sql);
-        for id in &builtin_ids {
-            query_builder = query_builder.bind(*id);
-        }
-        query_builder
-            .fetch_all(&state.builtin_skills_db_pool)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .into_iter()
-            .map(|s| (s.id.clone(), s))
-            .collect()
-    } else {
-        std::collections::HashMap::new()
-    };
 
     // Build response maintaining sorted order
     for (id, rank, is_builtin) in &all_results {
@@ -657,7 +647,7 @@ async fn search_skills(
         } else {
             user_skills_by_id.get(id)
         };
-        
+
         if let Some(skill) = skill {
             response.push(SkillSearchResponse {
                 skill: skill.clone().into(),
@@ -767,103 +757,77 @@ async fn update_skill(
     Ok(Json(skill.into()))
 }
 
+fn skill_row_to_builtin(row: SkillRow) -> crate::builtin_skills::BuiltinSkill {
+    crate::builtin_skills::BuiltinSkill {
+        id: Some(row.id),
+        name: row.name,
+        description: row.description,
+        is_enabled: row.is_enabled,
+        content: row.content,
+        program: row.program,
+        extra_json: row.extra_json.and_then(|s| serde_json::from_str(&s).ok()),
+        generated_json: None,
+        created_by: row.created_by,
+        updated_by: row.updated_by,
+    }
+}
+
 async fn update_builtin_skill(
     State(state): State<SkillsState>,
     Path(skill_id): Path<String>,
     Json(payload): Json<SkillUpdate>,
 ) -> Result<Json<SkillResponse>, (StatusCode, String)> {
-    // 更新内置技能（同时保存到系统设置，重启后持久化）
-    let existing: Option<SkillRow> = sqlx::query_as(
-        "SELECT id, name, description, is_enabled, content, program, extra_json, created_by, updated_by, created_at, updated_at FROM skills WHERE id = ?"
-    )
-    .bind(&skill_id)
-    .fetch_optional(&state.builtin_skills_db_pool)
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let (updated, builtin_snapshot) = {
+        let mut skills = state.builtin_skills.write().await;
+        let Some(existing) = skills.iter_mut().find(|skill| skill.id == skill_id) else {
+            return Err((StatusCode::NOT_FOUND, "builtin skill not found".to_string()));
+        };
 
-    if existing.is_none() {
-        return Err((StatusCode::NOT_FOUND, "builtin skill not found".to_string()));
-    }
+        let mut changed = false;
 
-    // Build dynamic update query
-    // bind_values 用 Option<String>：字段显式传 null 时绑定 NULL，把字段清空；
-    // 字段未出现在请求里时（外层 None）不生成对应的 UPDATE 项，保持原值不动。
-    let mut updates = vec!["updated_at = CURRENT_TIMESTAMP"];
-    let mut bind_values: Vec<Option<String>> = vec![];
-
-    if let Some(name) = &payload.name {
-        updates.push("name = ?");
-        bind_values.push(name.clone());
-    }
-    if let Some(description) = &payload.description {
-        updates.push("description = ?");
-        bind_values.push(description.clone());
-    }
-    if let Some(is_enabled) = payload.is_enabled {
-        updates.push("is_enabled = ?");
-        bind_values.push(Some(if is_enabled { "1" } else { "0" }.to_string()));
-    }
-    if let Some(content) = &payload.content {
-        updates.push("content = ?");
-        bind_values.push(content.clone());
-    }
-    if let Some(program) = &payload.program {
-        updates.push("program = ?");
-        bind_values.push(program.clone());
-    }
-    if let Some(extra_json) = &payload.extra_json {
-        updates.push("extra_json = ?");
-        bind_values.push(extra_json.as_ref().map(|v| serde_json::to_string(v).unwrap()));
-    }
-    if let Some(updated_by) = &payload.updated_by {
-        updates.push("updated_by = ?");
-        bind_values.push(updated_by.clone());
-    }
-
-    if updates.len() > 1 {
-        let sql = format!("UPDATE skills SET {} WHERE id = ?", updates.join(", "));
-        let mut query = sqlx::query(&sql);
-        for value in &bind_values {
-            query = query.bind(value);
+        if let Some(name) = &payload.name {
+            existing.name = name.clone().unwrap_or_default();
+            changed = true;
         }
-        query = query.bind(&skill_id);
+        if let Some(description) = &payload.description {
+            existing.description = description.clone();
+            changed = true;
+        }
+        if let Some(is_enabled) = payload.is_enabled {
+            existing.is_enabled = is_enabled;
+            changed = true;
+        }
+        if let Some(content) = &payload.content {
+            existing.content = content.clone();
+            changed = true;
+        }
+        if let Some(program) = &payload.program {
+            existing.program = program.clone();
+            changed = true;
+        }
+        if let Some(extra_json) = &payload.extra_json {
+            existing.extra_json = extra_json.as_ref().map(|v| serde_json::to_string(v).unwrap());
+            changed = true;
+        }
+        if let Some(updated_by) = &payload.updated_by {
+            existing.updated_by = updated_by.clone();
+            changed = true;
+        }
+        if changed {
+            existing.updated_at = Utc::now();
+        }
 
-        query
-            .execute(&state.builtin_skills_db_pool)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    }
+        let updated = existing.clone();
+        let snapshot = if payload.is_enabled.is_some() {
+            Some(skills.iter().cloned().map(skill_row_to_builtin).collect::<Vec<_>>())
+        } else {
+            None
+        };
+        (updated, snapshot)
+    };
 
-    // 如果更新了is_enabled，保存到系统设置
-    if payload.is_enabled.is_some() {
-        // Fetch all builtin skills
-        let all_skills: Vec<SkillRow> = sqlx::query_as(
-            "SELECT id, name, description, is_enabled, content, program, extra_json, created_by, updated_by, created_at, updated_at FROM skills"
-        )
-        .fetch_all(&state.builtin_skills_db_pool)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        
-        // Convert to BuiltinSkill
-        let builtin_skills: Vec<crate::builtin_skills::BuiltinSkill> = all_skills
-            .into_iter()
-            .map(|row| crate::builtin_skills::BuiltinSkill {
-                id: Some(row.id),
-                name: row.name,
-                description: row.description,
-                is_enabled: row.is_enabled,
-                content: row.content,
-                program: row.program,
-                extra_json: row.extra_json.and_then(|s| serde_json::from_str(&s).ok()),
-                // generated_json is only present in the compiled-in skill.json files
-                // (the DB has no such column, matching agentlite's schema)
-                generated_json: None,
-                created_by: row.created_by,
-                updated_by: row.updated_by,
-            })
-            .collect();
-        
-        // Save to system settings
+    // 如果更新了 is_enabled，保存到系统设置（重启后持久化）
+    if let Some(builtin_skills) = builtin_snapshot {
         if let Err(e) = crate::builtin_skills::save_builtin_skills_enabled_state(
             &state.db_pool,
             &builtin_skills,
@@ -873,16 +837,7 @@ async fn update_builtin_skill(
         }
     }
 
-    // Fetch updated skill
-    let skill: SkillRow = sqlx::query_as(
-        "SELECT id, name, description, is_enabled, content, program, extra_json, created_by, updated_by, created_at, updated_at FROM skills WHERE id = ?"
-    )
-    .bind(&skill_id)
-    .fetch_one(&state.builtin_skills_db_pool)
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    Ok(Json(skill.into()))
+    Ok(Json(updated.into()))
 }
 
 async fn delete_skill_handler(
@@ -962,4 +917,101 @@ pub fn skills_router() -> Router<SkillsState> {
         // Search & rebuild
         .route("/search", get(search_skills))
         .route("/rebuild", post(rebuild_skills))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::{Path, Query, State};
+    use axum::Json;
+
+    async fn test_state() -> SkillsState {
+        let main_pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("main sqlite");
+        sqlx::query(
+            "CREATE TABLE system_settings (key TEXT PRIMARY KEY, value_json TEXT, created_at TEXT, updated_at TEXT)",
+        )
+        .execute(&main_pool)
+        .await
+        .expect("system_settings table");
+
+        let skills_db_pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("skills index sqlite");
+        init_skills_index_schema(&skills_db_pool)
+            .await
+            .expect("skills index schema");
+
+        let builtin_skills = load_builtin_skills(&main_pool)
+            .await
+            .expect("load builtin skills");
+
+        SkillsState {
+            db_pool: main_pool,
+            skills_db_pool,
+            builtin_skills: Arc::new(RwLock::new(builtin_skills)),
+        }
+    }
+
+    #[tokio::test]
+    async fn builtin_endpoints_work_without_sqlite_builtin_pool() {
+        let state = test_state().await;
+
+        let Json(listed) = list_builtin_skills(State(state.clone()))
+            .await
+            .expect("list builtin skills");
+        assert!(!listed.is_empty());
+        assert!(listed.iter().all(|skill| skill.content.is_none()));
+        let first_id = listed[0].id.clone();
+
+        let Json(detail) = get_builtin_skill(State(state.clone()), Path(first_id.clone()))
+            .await
+            .expect("get builtin skill");
+        assert_eq!(detail.id, first_id);
+        assert!(detail.content.is_some());
+
+        let Json(updated) = update_builtin_skill(
+            State(state.clone()),
+            Path(first_id.clone()),
+            Json(SkillUpdate {
+                name: None,
+                description: None,
+                is_enabled: Some(false),
+                content: None,
+                program: None,
+                extra_json: None,
+                updated_by: None,
+            }),
+        )
+        .await
+        .expect("update builtin skill");
+        assert!(!updated.is_enabled);
+
+        // Enable state is persisted to the main DB and applied on reload.
+        let reloaded = load_builtin_skills(&state.db_pool)
+            .await
+            .expect("reload builtin skills");
+        let reloaded_skill = reloaded
+            .iter()
+            .find(|skill| skill.id == first_id)
+            .expect("reloaded skill");
+        assert!(!reloaded_skill.is_enabled);
+
+        let Json(results) = search_skills(
+            State(state.clone()),
+            Query(SearchQuery {
+                query: "文档整理".to_string(),
+                limit: 20,
+                offset: 0,
+            }),
+        )
+        .await
+        .expect("search skills");
+        assert!(!results.is_empty());
+    }
 }

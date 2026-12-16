@@ -243,12 +243,6 @@ impl Config {
         format!("sqlite:{}", self.skills_db_path.display())
     }
     
-    /// Get builtin skills database URL (in-memory SQLite)
-    /// Uses shared cache mode so multiple connections can access the same in-memory db
-    pub fn builtin_skills_database_url(&self) -> String {
-        "sqlite:file:builtin_skills?mode=memory&cache=shared".to_string()
-    }
-    
     /// Get version info as a map
     pub fn version_info(&self) -> serde_json::Map<String, serde_json::Value> {
         let mut map = serde_json::Map::new();

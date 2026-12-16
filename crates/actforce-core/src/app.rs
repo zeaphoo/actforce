@@ -28,7 +28,7 @@ use crate::{
     inference::{inference_router, InferenceState},
     quick_prompts::QuickPromptsState,
     quickpi_runtime::QuickPiManager,
-    skills::{skills_router, SkillsState, init_skills_index_schema, init_builtin_skills},
+    skills::{skills_router, SkillsState, init_skills_index_schema, load_builtin_skills},
 };
 use agent_core::{ChatLoopManager, SkillDef};
 use agent_core::builtin_knowledge::create_builtin_knowledge_store;
@@ -217,15 +217,10 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     init_skills_index_schema(&skills_db_pool).await?;
     info!("User skills index database initialized");
     
-    // Initialize builtin skills database (in-memory, recreated on each startup)
-    let builtin_skills_db_url = CONFIG.builtin_skills_database_url();
-    info!("Initializing builtin skills database (in-memory): {}", builtin_skills_db_url);
-    let builtin_skills_db_pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(5)
-        .connect(&builtin_skills_db_url)
-        .await?;
-    init_builtin_skills(&builtin_skills_db_pool, &db_pool).await?;
-    info!("Builtin skills database initialized");
+    // Builtin skills are embedded in the binary; load them directly into memory
+    // (only the enable/disable state is read from system settings in the main DB).
+    let builtin_skills = load_builtin_skills(&db_pool).await?;
+    info!("Builtin skills loaded: {}", builtin_skills.len());
     
     let process_manager = Arc::new(ProcessManager::new());
     auto_start::maybe_start_inference_process(process_manager.clone()).await;
@@ -323,10 +318,10 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
 
     let inference_state = InferenceState { db_pool: db_pool.clone(), process_manager: process_manager.clone() };
     let file_ops_state = FileOpsState { db_pool: db_pool.clone() };
-    let skills_state = SkillsState { 
-        db_pool: db_pool.clone(), 
+    let skills_state = SkillsState {
+        db_pool: db_pool.clone(),
         skills_db_pool: skills_db_pool.clone(),
-        builtin_skills_db_pool: builtin_skills_db_pool.clone(),
+        builtin_skills: Arc::new(tokio::sync::RwLock::new(builtin_skills)),
     };
     
     let cors = CorsLayer::new()
