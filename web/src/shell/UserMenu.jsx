@@ -67,13 +67,13 @@ export function UserMenu() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild className="h-8 cursor-pointer">
-          <Link to="/settings/profile">
+          <Link to="/settings/profile" state={{ from: location.pathname + location.search }}>
             <UserIcon className="h-4 w-4 text-muted-foreground" />
             {t('auth.profile')}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild className="h-8 cursor-pointer">
-          <Link to="/settings/preferences">
+          <Link to="/settings/preferences" state={{ from: location.pathname + location.search }}>
             <Settings className="h-4 w-4 text-muted-foreground" />
             {t('common.settings')}
           </Link>

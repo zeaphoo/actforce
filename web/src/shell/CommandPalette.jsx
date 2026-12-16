@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  FileText, Folder, Languages, MessageSquareText, Monitor, Moon, Search,
+  FileText, Languages, MessageSquareText, Monitor, Moon, Search,
   Settings, Shield, Sun, User as UserIcon,
 } from 'lucide-react'
 import { Modal } from '../components/ui/modal'
@@ -32,7 +32,6 @@ export function CommandPalette({ open, onOpenChange }) {
   const actions = useMemo(() => {
     const list = [
       { id: 'chat', label: t('nav.chat'), icon: MessageSquareText, run: () => navigate('/chat') },
-      { id: 'files', label: t('nav.files'), icon: Folder, run: () => navigate('/files') },
       { id: 'profile', label: t('auth.profile'), icon: UserIcon, run: () => navigate('/settings/profile') },
       { id: 'preferences', label: t('settings.preferences'), icon: Settings, run: () => navigate('/settings/preferences') },
       { id: 'theme-light', label: `${t('theme.light')} · ${t('common.theme')}`, icon: Sun, run: () => setMode('light') },

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
-import { Check, MessageSquareText, Moon, Search, Sun, Folder, Monitor } from 'lucide-react'
+import { Check, MessageSquareText, Moon, Search, Sun, Monitor } from 'lucide-react'
 import { useAppConfig } from '../lib/AppConfigContext'
 import { useI18n } from '../lib/i18n'
 import { useTheme } from '../lib/theme'
@@ -18,7 +18,6 @@ import {
 
 const BUILTIN_NAV = [
   { id: 'chat', path: '/chat', labelKey: 'nav.chat', icon: MessageSquareText, order: 10 },
-  { id: 'files', path: '/files', labelKey: 'nav.files', icon: Folder, order: 20 },
 ]
 
 function useNavItems() {

@@ -1,4 +1,4 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useRef } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AlertTriangle, Loader2 } from 'lucide-react'
 import { TopBar } from './shell/TopBar'
@@ -139,6 +139,15 @@ function AuthedShell() {
     )
   }
 
+  const isSettings = location.pathname === '/settings' || location.pathname.startsWith('/settings/')
+  const backgroundRef = useRef(
+    isSettings
+      ? { pathname: '/chat', search: '', hash: '', state: null, key: 'settings-fallback' }
+      : location,
+  )
+  if (!isSettings) backgroundRef.current = location
+  const backgroundLocation = isSettings ? backgroundRef.current : location
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background">
       <TopBar />
@@ -156,8 +165,8 @@ function AuthedShell() {
             switching conversations rebuilt the chat page (sidebar refetch,
             skeleton flash, scroll reset) even though only :threadId changed.
           */}
-          <ErrorBoundary key={location.pathname.split('/')[1] || 'root'}>
-            <Routes>
+          <ErrorBoundary key={backgroundLocation.pathname.split('/')[1] || 'root'}>
+            <Routes location={backgroundLocation}>
               <Route path="/" element={<Navigate to="/chat" replace />} />
               <Route path="/chat" element={<ChatPage />} />
               <Route path="/chat/ai/:threadId" element={<ChatPage />} />
@@ -168,28 +177,6 @@ function AuthedShell() {
               <Route path="/channels/:channelId/t/:threadId" element={<LegacyChannelRedirect />} />
               <Route path="/files" element={<FilesPage />} />
               <Route path="/files/*" element={<FilesPage />} />
-              <Route path="/settings" element={<SettingsLayout />}>
-                <Route index element={<Navigate to="profile" replace />} />
-                <Route path="profile" element={<ProfilePage />} />
-                <Route path="preferences" element={<PreferencesPage />} />
-                <Route path="admin" element={<Navigate to="users" replace />} />
-                <Route
-                  path="admin/:section"
-                  element={
-                    <RequireAdmin>
-                      <AdminPage />
-                    </RequireAdmin>
-                  }
-                />
-                <Route
-                  path="admin/ext/:id"
-                  element={
-                    <RequireAdmin>
-                      <ExtensionPage />
-                    </RequireAdmin>
-                  }
-                />
-              </Route>
               {extraRoutes.map((route) => {
                 const Component = route.component
                 return (
@@ -204,6 +191,36 @@ function AuthedShell() {
             </Routes>
           </ErrorBoundary>
         </Suspense>
+        {isSettings ? (
+          <Suspense fallback={<Splash />}>
+            <ErrorBoundary key="settings">
+              <Routes>
+                <Route path="/settings" element={<SettingsLayout />}>
+                  <Route index element={<Navigate to="profile" replace />} />
+                  <Route path="profile" element={<ProfilePage />} />
+                  <Route path="preferences" element={<PreferencesPage />} />
+                  <Route path="admin" element={<Navigate to="users" replace />} />
+                  <Route
+                    path="admin/:section"
+                    element={
+                      <RequireAdmin>
+                        <AdminPage />
+                      </RequireAdmin>
+                    }
+                  />
+                  <Route
+                    path="admin/ext/:id"
+                    element={
+                      <RequireAdmin>
+                        <ExtensionPage />
+                      </RequireAdmin>
+                    }
+                  />
+                </Route>
+              </Routes>
+            </ErrorBoundary>
+          </Suspense>
+        ) : null}
       </main>
     </div>
   )
