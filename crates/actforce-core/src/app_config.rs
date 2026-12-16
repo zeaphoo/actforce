@@ -1,4 +1,4 @@
-use axum::{extract::State, http::StatusCode, response::Json as AxumJson, routing::{get, post, put}, Json, Router};
+use axum::{extract::State, http::{HeaderMap, StatusCode}, response::Json as AxumJson, routing::{get, post, put}, Json, Router};
 use serde::{Deserialize, Serialize};
 use sqlx::{SqlitePool, Row};
 use std::collections::HashMap;
@@ -47,9 +47,6 @@ pub struct AppConfig {
     /// 发布日期
     pub release_date: String,
     
-    /// 是否允许匿名使用
-    pub allow_anonymous: bool,
-    
     /// UI 配置
     pub ui: HashMap<String, serde_json::Value>,
 }
@@ -62,22 +59,6 @@ fn get_bool_env(key: &str, default: bool) -> bool {
 
 fn get_string_env(key: &str, default: &str) -> String {
     env::var(key).unwrap_or_else(|_| default.to_string())
-}
-
-/// 从数据库获取系统设置值（用于 app config）
-async fn get_setting_value(pool: &SqlitePool, key: &str, default: bool) -> bool {
-    let result = sqlx::query("SELECT value_json FROM system_settings WHERE key = ?")
-        .bind(key)
-        .fetch_optional(pool)
-        .await;
-
-    match result {
-        Ok(Some(row)) => {
-            let value_json: String = row.get("value_json");
-            serde_json::from_str(&value_json).unwrap_or(default)
-        }
-        _ => default,
-    }
 }
 
 // --- System Settings API ---
@@ -150,7 +131,6 @@ async fn set_setting_value_json(pool: &SqlitePool, key: &str, value: &serde_json
 
 /// Settings keys exposed to the frontend admin UI
 const EXPOSED_SETTINGS: &[&str] = &[
-    "allow_anonymous",
     "conversation_history_retention_days",
     "max_concurrent_sessions",
     "global_llm_requests",
@@ -159,7 +139,9 @@ const EXPOSED_SETTINGS: &[&str] = &[
 /// GET /api/config/settings - Get system settings exposed to admin UI
 async fn get_system_settings(
     State(state): State<AppConfigState>,
-) -> AxumJson<SystemSettingsListResponse> {
+    headers: HeaderMap,
+) -> Result<AxumJson<SystemSettingsListResponse>, (StatusCode, AxumJson<serde_json::Value>)> {
+    crate::auth::require_admin_claims(&headers)?;
     let result = sqlx::query("SELECT key, value_json, updated_at, updated_by FROM system_settings")
         .fetch_all(&state.db_pool)
         .await;
@@ -184,14 +166,16 @@ async fn get_system_settings(
         }
     }
 
-    AxumJson(SystemSettingsListResponse { settings })
+    Ok(AxumJson(SystemSettingsListResponse { settings }))
 }
 
 /// GET /api/config/settings/{key} - Get a single system setting
 async fn get_system_setting(
     State(state): State<AppConfigState>,
+    headers: HeaderMap,
     axum::extract::Path(key): axum::extract::Path<String>,
 ) -> Result<AxumJson<SystemSettingResponse>, (StatusCode, AxumJson<serde_json::Value>)> {
+    crate::auth::require_admin_claims(&headers)?;
     match get_setting_value_json(&state.db_pool, &key).await {
         Some((value, updated_at)) => Ok(AxumJson(SystemSettingResponse {
             key,
@@ -208,9 +192,11 @@ async fn get_system_setting(
 /// PUT /api/config/settings/{key} - Update a system setting
 async fn update_system_setting(
     State(state): State<AppConfigState>,
+    headers: HeaderMap,
     axum::extract::Path(key): axum::extract::Path<String>,
     AxumJson(request): AxumJson<UpdateSystemSettingRequest>,
 ) -> Result<AxumJson<SystemSettingResponse>, (StatusCode, AxumJson<serde_json::Value>)> {
+    crate::auth::require_admin_claims(&headers)?;
     let updated_at = set_setting_value_json(&state.db_pool, &key, &request.value)
         .await
         .map_err(|e| (
@@ -230,8 +216,10 @@ async fn update_system_setting(
 /// POST /api/config/settings/batch - Batch update system settings
 async fn batch_update_system_settings(
     State(state): State<AppConfigState>,
+    headers: HeaderMap,
     AxumJson(settings): AxumJson<HashMap<String, serde_json::Value>>,
-) -> AxumJson<serde_json::Value> {
+) -> Result<AxumJson<serde_json::Value>, (StatusCode, AxumJson<serde_json::Value>)> {
+    crate::auth::require_admin_claims(&headers)?;
     let mut updated = Vec::new();
     for (key, value) in &settings {
         if let Ok(updated_at) = set_setting_value_json(&state.db_pool, key, value).await {
@@ -247,12 +235,11 @@ async fn batch_update_system_settings(
         apply_runtime_setting(&state.loop_manager, key, value).await;
     }
 
-    AxumJson(serde_json::json!({ "success": true, "updated": updated }))
+    Ok(AxumJson(serde_json::json!({ "success": true, "updated": updated })))
 }
 
 /// GET /api/config/app - 获取应用公开配置（无需认证）
 async fn get_app_config(
-    State(state): State<AppConfigState>,
 ) -> Json<AppConfig> {
     let mut ui = HashMap::new();
     ui.insert("theme".to_string(), serde_json::json!(get_string_env("UI_THEME", "light")));
@@ -262,16 +249,10 @@ async fn get_app_config(
     ui.insert("footer_text".to_string(), serde_json::json!(get_string_env("UI_FOOTER_TEXT", "")));
     ui.insert("show_version".to_string(), serde_json::json!(get_bool_env("UI_SHOW_VERSION", true)));
 
-    // 从数据库读取 allow_anonymous 配置
-    let allow_anonymous = get_setting_value(&state.db_pool, "allow_anonymous", true).await;
-
     Json(AppConfig {
         product_name: get_string_env("APP_PRODUCT_NAME", "元力场"),
         version: VERSION.to_string(),
         release_date: "2025-04-03".to_string(),
-        
-        allow_anonymous,
-        
         ui,
     })
 }

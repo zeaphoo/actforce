@@ -1,17 +1,17 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import {
-  initIdentity,
   login as apiLogin,
+  desktopLogin as apiDesktopLogin,
   logout as apiLogout,
   getCurrentUser,
   getStoredIdentity,
   getStoredUser,
   getStoredToken,
-  isLoggedIn as checkIsLoggedIn,
   getAuthHeaders,
   clearAuthStorage,
   handleApiResponse,
 } from './auth'
+import { clearDesktopToken, readStoredDesktopToken } from './desktopLogin'
 
 const AuthContext = createContext(null)
 
@@ -21,46 +21,68 @@ export function AuthProvider({ children }) {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState(null)
   const [showSessionExpired, setShowSessionExpired] = useState(false)
-  const [loginRequired, setLoginRequired] = useState(false)
 
-  // 处理 401 未授权错误
-  const handleUnauthorized = useCallback(() => {
-    // 清除认证信息
-    clearAuthStorage()
-    setUser(null)
-    // 显示会话过期提示
-    setShowSessionExpired(true)
-    // 3秒后自动隐藏提示
-    setTimeout(() => setShowSessionExpired(false), 3000)
+  const applySession = useCallback((result) => {
+    if (result?.user) {
+      setUser(result.user)
+    }
+    if (result?.identity_id) {
+      setIdentityId(result.identity_id)
+    }
   }, [])
 
-  // Initialize identity on mount
+  // 桌面模式：会话失效时用 sessionStorage 中的桌面令牌重新换取 admin 会话。
+  const tryDesktopRecovery = useCallback(async () => {
+    const desktopToken = readStoredDesktopToken()
+    if (!desktopToken) return false
+    try {
+      const result = await apiDesktopLogin(desktopToken)
+      applySession(result)
+      setShowSessionExpired(false)
+      return true
+    } catch {
+      return false
+    }
+  }, [applySession])
+
+  const handleUnauthorized = useCallback(async () => {
+    if (await tryDesktopRecovery()) {
+      return
+    }
+    clearAuthStorage()
+    setUser(null)
+    setIdentityId(null)
+    setShowSessionExpired(true)
+    setTimeout(() => setShowSessionExpired(false), 3000)
+  }, [tryDesktopRecovery])
+
+  // Restore session on mount. There is no anonymous mode: no valid session
+  // means the router sends the user to /login.
   useEffect(() => {
     const init = async () => {
       try {
         setIsLoading(true)
         setError(null)
-        
-        // Initialize or restore identity
-        const result = await initIdentity()
-        setIdentityId(result.identity_id)
-        
-        // If we have a token, try to get current user
+
         if (getStoredToken()) {
           try {
-            const userResult = await getCurrentUser()
-            if (userResult?.user) {
-              setUser(userResult.user)
-            } else {
-              // Token expired or invalid
-              handleUnauthorized()
+            const result = await getCurrentUser()
+            if (result?.user) {
+              applySession(result)
+              return
             }
           } catch (e) {
-            // Token might be expired
             console.warn('Failed to restore user session:', e)
-            handleUnauthorized()
           }
         }
+
+        if (await tryDesktopRecovery()) {
+          return
+        }
+
+        clearAuthStorage()
+        setUser(null)
+        setIdentityId(null)
       } catch (e) {
         console.error('Failed to initialize auth:', e)
         setError(e.message)
@@ -68,22 +90,17 @@ export function AuthProvider({ children }) {
         setIsLoading(false)
       }
     }
-    
+
     init()
-  }, [handleUnauthorized])
+  }, [applySession, tryDesktopRecovery])
 
   const login = useCallback(async (loginId, password) => {
     try {
       setIsLoading(true)
       setError(null)
-      setLoginRequired(false)
-      
+
       const result = await apiLogin(loginId, password)
-      setUser(result.user)
-      if (result.identity_id) {
-        setIdentityId(result.identity_id)
-      }
-      
+      applySession(result)
       return result
     } catch (e) {
       setError(e.message)
@@ -91,26 +108,25 @@ export function AuthProvider({ children }) {
     } finally {
       setIsLoading(false)
     }
-  }, [])
+  }, [applySession])
+
+  const desktopLogin = useCallback(async (token) => {
+    const result = await apiDesktopLogin(token)
+    applySession(result)
+    return result
+  }, [applySession])
 
   const logout = useCallback(async () => {
     try {
       setIsLoading(true)
       await apiLogout()
-      setUser(null)
-      // 重新初始化身份：匿名允许 → 新 identity；匿名禁止 → 弹出登录
-      try {
-        const result = await initIdentity()
-        setIdentityId(result.identity_id)
-      } catch {
-        // 匿名被禁用，清除 identity 并触发登录对话框
-        localStorage.removeItem('actforce-identity')
-        setIdentityId(null)
-        setLoginRequired(true)
-      }
     } catch (e) {
       console.error('Logout error:', e)
     } finally {
+      clearDesktopToken()
+      clearAuthStorage()
+      setUser(null)
+      setIdentityId(null)
       setIsLoading(false)
     }
   }, [])
@@ -119,28 +135,27 @@ export function AuthProvider({ children }) {
     try {
       const result = await getCurrentUser()
       if (result?.user) {
-        setUser(result.user)
+        applySession(result)
       } else {
-        handleUnauthorized()
+        await handleUnauthorized()
       }
       return result
     } catch (e) {
       console.error('Failed to refresh user:', e)
-      handleUnauthorized()
+      await handleUnauthorized()
       return null
     }
-  }, [handleUnauthorized])
+  }, [applySession, handleUnauthorized])
 
   const value = {
     user,
     identityId,
     isLoading,
     error,
-    isLoggedIn: checkIsLoggedIn(),
+    isLoggedIn: !!user && !!getStoredToken(),
     showSessionExpired,
-    loginRequired,
-    clearLoginRequired: () => setLoginRequired(false),
     login,
+    desktopLogin,
     logout,
     refreshUser,
     handleUnauthorized,

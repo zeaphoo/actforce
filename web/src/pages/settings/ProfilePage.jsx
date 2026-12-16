@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react'
 import { useAuth } from '../../lib/AuthContext'
 import { useI18n } from '../../lib/i18n'
 import { getAuthHeaders, md5 } from '../../lib/auth'
+import { readStoredDesktopToken } from '../../lib/desktopLogin'
 import { toast } from '../../components/Toast'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -20,6 +21,8 @@ function Section({ title, children }) {
 export default function ProfilePage() {
   const { t } = useI18n()
   const { user, refreshUser } = useAuth()
+  const desktopToken = user?.role === 'admin' ? readStoredDesktopToken() : ''
+  const canBypassCurrentPassword = Boolean(desktopToken)
   const [displayName, setDisplayName] = useState(user?.display_name || '')
   const [savingProfile, setSavingProfile] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
@@ -65,8 +68,9 @@ export default function ProfilePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({
-          current_password: md5(currentPassword),
+          current_password: currentPassword ? md5(currentPassword) : null,
           new_password: md5(newPassword),
+          desktop_token: canBypassCurrentPassword ? desktopToken : undefined,
         }),
       })
       if (!response.ok) {
@@ -131,6 +135,7 @@ export default function ProfilePage() {
             <label className="block">
               <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">
                 {t('settings.currentPassword')}
+                {canBypassCurrentPassword ? ` (${t('common.optional')})` : ''}
               </span>
               <Input
                 type="password"
@@ -168,7 +173,7 @@ export default function ProfilePage() {
                 type="submit"
                 size="sm"
                 variant="secondary"
-                disabled={savingPassword || !currentPassword || !newPassword}
+                disabled={savingPassword || !newPassword || (!currentPassword && !canBypassCurrentPassword)}
               >
                 {savingPassword ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                 {savingPassword ? t('settings.saving') : t('settings.changePassword')}

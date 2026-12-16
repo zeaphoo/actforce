@@ -3,8 +3,9 @@
 //! GTK 只允许主线程创建/操作窗口，因此所有涉及窗口的公开入口都把动作投递到主线程
 //! （`dispatch`）；内部以 `*_now` 结尾的方法只在主线程调用。
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -96,6 +97,8 @@ struct Inner {
     restarts: u32,
     started_at: Instant,
     addr: Option<String>,
+    /// 桌面自动登录地址（来自子进程 stdout 的 `actforce: desktop-login url=...`）。
+    desktop_login_url: Option<String>,
 }
 
 pub struct Supervisor {
@@ -128,6 +131,7 @@ impl Supervisor {
                 restarts: 0,
                 started_at: Instant::now(),
                 addr: None,
+                desktop_login_url: None,
             }),
         })
     }
@@ -289,6 +293,7 @@ impl Supervisor {
                     let mut inner = self.lock();
                     inner.owned = false;
                     inner.child = None;
+                    inner.desktop_login_url = None;
                     inner.generation += 1;
                     inner.restarts = 0;
                     inner.started_at = Instant::now();
@@ -305,13 +310,14 @@ impl Supervisor {
         }
 
         let spawned = self.spawn_child();
-        let child = match spawned {
+        let mut child = match spawned {
             Ok(value) => value,
             Err((kind, message)) => {
                 self.fail_now(app, kind, message);
                 return;
             }
         };
+        let stdout = child.stdout.take();
 
         let generation = {
             let mut inner = self.lock();
@@ -323,10 +329,14 @@ impl Supervisor {
             inner.child = Some(child);
             inner.owned = true;
             inner.addr = Some(addr.clone());
+            inner.desktop_login_url = None;
             inner.started_at = Instant::now();
             inner.generation
         };
 
+        if let Some(stdout) = stdout {
+            self.read_child_stdout(app.clone(), stdout, generation);
+        }
         self.update_ui(app);
         self.monitor(app.clone(), generation, addr);
     }
@@ -340,12 +350,17 @@ impl Supervisor {
         let target = if let Some(url) = self.config.dev_url.clone() {
             url
         } else {
-            let (state, addr) = {
+            let (state, addr, desktop_login_url) = {
                 let inner = self.lock();
-                (inner.state, inner.addr.clone())
+                (
+                    inner.state,
+                    inner.addr.clone(),
+                    inner.desktop_login_url.clone(),
+                )
             };
             match (state, addr) {
-                (State::Running, Some(addr)) => format!("http://{addr}/"),
+                (State::Running, Some(addr)) => desktop_login_url
+                    .unwrap_or_else(|| format!("http://{addr}/")),
                 _ => {
                     window::ensure_splash(app, self);
                     self.update_ui(app);
@@ -355,6 +370,59 @@ impl Supervisor {
         };
 
         window::open_main(app, self, &target);
+    }
+
+    /// 读取子进程 stdout：把普通日志行写入日志文件，同时捕获桌面登录地址
+    /// （该行含令牌，绝不能写日志）。
+    fn read_child_stdout(self: &Arc<Self>, app: AppHandle, stdout: ChildStdout, generation: u64) {
+        let supervisor = Arc::clone(self);
+        let log_path = self.config.log_path();
+        std::thread::spawn(move || {
+            let mut log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log_path)
+                .ok();
+            let reader = BufReader::new(stdout);
+            for line in reader.lines() {
+                let Ok(line) = line else { break };
+                if let Some(rest) = line.strip_prefix("actforce: desktop-login ") {
+                    if let Some(url) = rest.trim().strip_prefix("url=") {
+                        let url = url.trim().to_string();
+                        let applied = {
+                            let mut inner = supervisor.lock();
+                            if inner.generation == generation {
+                                inner.desktop_login_url = Some(url.clone());
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if applied {
+                            let target = url.clone();
+                            let sup = Arc::clone(&supervisor);
+                            let handle = app.clone();
+                            sup.dispatch(&handle, move |supervisor, app| {
+                                if let Some(window) = app.get_webview_window(MAIN) {
+                                    if let Ok(parsed) = target.parse::<tauri::Url>() {
+                                        let _ = window.navigate(parsed);
+                                    }
+                                } else if supervisor.running() {
+                                    supervisor.open_console_now(app);
+                                }
+                            });
+                        }
+                    }
+                    continue;
+                }
+                if let Some(log) = log.as_mut() {
+                    let _ = writeln!(log, "{line}");
+                }
+            }
+            if let Some(log) = log.as_mut() {
+                let _ = log.flush();
+            }
+        });
     }
 
     fn spawn_child(&self) -> Result<Child, (FailureKind, String)> {
@@ -387,8 +455,9 @@ impl Supervisor {
             .env("ACTFORCE_HOST", "127.0.0.1")
             .env("ACTFORCE_PORT", self.config.port.to_string())
             .env("ACTFORCE_DATA_ROOT", &self.config.server_data_root)
+            .env("ACTFORCE_DESKTOP_MODE", "1")
             .stdin(Stdio::null())
-            .stdout(Stdio::from(log))
+            .stdout(Stdio::piped())
             .stderr(Stdio::from(log_err));
 
         if let Some(web_dir) = &self.config.web_dir {
@@ -493,7 +562,7 @@ impl Supervisor {
             return;
         }
         self.dispatch(app, move |supervisor, app| {
-            {
+            let has_desktop_login = {
                 let mut inner = supervisor.lock();
                 if inner.generation != generation || !inner.owned {
                     return;
@@ -503,26 +572,12 @@ impl Supervisor {
                 inner.detail = None;
                 inner.failure = None;
                 inner.addr = Some(addr);
-            }
+                inner.desktop_login_url.is_some()
+            };
+            let _ = has_desktop_login;
             supervisor.update_ui(app);
             supervisor.open_console_now(app);
-            supervisor.show_first_run_credentials(app);
         });
-    }
-
-    /// 首次启动把 admin 初始密码显示一次：桌面场景里用户看不到服务端 stdout。
-    fn show_first_run_credentials(self: &Arc<Self>, app: &AppHandle) {
-        let flag = self.config.data_root.join("credentials-shown");
-        if flag.exists() {
-            return;
-        }
-        let Ok(text) = self.read_credentials() else {
-            return;
-        };
-        if std::fs::write(&flag, b"1").is_err() {
-            return;
-        }
-        window::show_notice(app, self.lang, self.lang.credentials_notice_title(), &text);
     }
 
     fn on_child_exit(self: &Arc<Self>, app: &AppHandle, generation: u64) {
@@ -541,6 +596,7 @@ impl Supervisor {
                 .and_then(|child| child.try_wait().ok().flatten());
             inner.child = None;
             inner.addr = None;
+            inner.desktop_login_url = None;
             inner.owned = false;
             CHILD_PID.store(0, Ordering::SeqCst);
             let exit_detail = match status {
@@ -611,6 +667,7 @@ impl Supervisor {
             inner.failure = Some(kind);
             inner.detail = Some(with_log_tail(&self.config.log_path(), self.lang, detail));
             inner.addr = None;
+            inner.desktop_login_url = None;
             inner.generation
         };
         // 先把 splash 立起来再拆控制台：中间不留“零窗口”时刻，否则 Tauri 会
@@ -651,6 +708,7 @@ impl Supervisor {
             }
             inner.generation += 1;
             inner.addr = None;
+            inner.desktop_login_url = None;
             CHILD_PID.store(0, Ordering::SeqCst);
             #[cfg(windows)]
             if let Some(job) = inner.job.take() {

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Loader2, Check, ToggleLeft, ToggleRight } from 'lucide-react'
+import { Loader2, Check } from 'lucide-react'
 import { getAuthHeaders } from '../lib/auth'
 import { NumberInput } from './ui/number-input'
 import { useLegacyT } from '../lib/legacy'
@@ -11,7 +11,6 @@ export function SystemSettings({ onError, onSuccess }) {
   const lt = useLegacyT()
   const [systemSettings, setSystemSettings] = useState({})
   const [settingsForm, setSettingsForm] = useState({
-    allow_anonymous: true,
     conversation_history_retention_days: 30,
     max_concurrent_sessions: 5,
     global_llm_requests: 24,
@@ -30,10 +29,8 @@ export function SystemSettings({ onError, onSuccess }) {
         const data = await response.json()
         setSystemSettings(data.settings || {})
 
-        // 更新表单数据（确保布尔值类型正确）
-        const getBool = (val, def) => typeof val === 'boolean' ? val : (val === 'true' ? true : val === 'false' ? false : def)
+        // 更新表单数据
         setSettingsForm({
-          allow_anonymous: getBool(data.settings?.allow_anonymous?.value, true),
           conversation_history_retention_days: data.settings?.conversation_history_retention_days?.value ?? 30,
           max_concurrent_sessions: data.settings?.max_concurrent_sessions?.value ?? 5,
           global_llm_requests: data.settings?.global_llm_requests?.value ?? 24,
@@ -69,13 +66,6 @@ export function SystemSettings({ onError, onSuccess }) {
     }
   }
 
-  const handleSettingToggle = (key) => {
-    setSettingsForm({
-      ...settingsForm,
-      [key]: !settingsForm[key],
-    })
-  }
-
   const handleSettingChange = (key, value) => {
     setSettingsForm({
       ...settingsForm,
@@ -89,29 +79,6 @@ export function SystemSettings({ onError, onSuccess }) {
 
   return (
     <div className="space-y-4">
-      {/* 访问控制 */}
-      <div className="p-4 rounded-md border border-border">
-        <h3 className="font-medium text-foreground mb-4">{lt('访问控制')}</h3>
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium text-foreground">{lt('允许匿名访问')}</p>
-              <p className="text-sm text-muted-foreground mt-1">{lt('未登录用户也可以使用系统功能')}</p>
-            </div>
-            <button
-              onClick={() => handleSettingToggle('allow_anonymous')}
-              className="text-2xl"
-            >
-              {settingsForm.allow_anonymous ? (
-                <ToggleRight className="h-8 w-8 text-success" />
-              ) : (
-                <ToggleLeft className="h-8 w-8 text-muted-foreground" />
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-
       {/* 数据保留 */}
       <div className="p-4 rounded-md border border-border">
         <h3 className="font-medium text-foreground mb-4">{lt('数据保留')}</h3>

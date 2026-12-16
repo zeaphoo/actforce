@@ -1,6 +1,8 @@
 use axum::{
     extract::{State, Json, Path},
-    http::{header::HeaderMap, StatusCode},
+    http::{header::{HeaderMap, HeaderValue, SET_COOKIE, COOKIE}, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Router,
 };
@@ -8,12 +10,12 @@ use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use hmac::{Hmac, Mac};
 use once_cell::sync::Lazy;
+use std::sync::RwLock;
 
 use crate::database::DbPool;
-use sqlx::Row;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -37,12 +39,55 @@ static JWT_ACCESS_TOKEN_EXPIRE_HOURS: Lazy<i64> = Lazy::new(|| {
         .unwrap_or(24)
 });
 
-// ============== Models ==============
+static JWT_REFRESH_TOKEN_EXPIRE_DAYS: Lazy<i64> = Lazy::new(|| {
+    std::env::var("JWT_REFRESH_TOKEN_EXPIRE_DAYS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30)
+});
 
-#[derive(Debug, Clone, Serialize)]
-pub struct IdentityInitResponse {
-    pub identity_id: String,
+/// 桌面模式进程级自动登录令牌的 SHA-256（内存，不落盘/不落日志）。
+static DESKTOP_LOGIN_HASH: Lazy<RwLock<Option<String>>> = Lazy::new(|| RwLock::new(None));
+
+pub fn is_desktop_mode() -> bool {
+    std::env::var("ACTFORCE_DESKTOP_MODE")
+        .map(|v| matches!(v.to_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
 }
+
+fn random_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    BASE64.encode(bytes)
+}
+
+fn hash_desktop_token(token: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(token.trim().as_bytes());
+    BASE64.encode(hasher.finalize())
+}
+
+/// 初始化本次进程的桌面自动登录令牌。非 desktop 模式不生成。
+pub fn init_desktop_login_token() -> Option<String> {
+    if !is_desktop_mode() {
+        return None;
+    }
+    let token = random_token();
+    let hash = hash_desktop_token(&token);
+    *DESKTOP_LOGIN_HASH.write().unwrap_or_else(|p| p.into_inner()) = Some(hash);
+    Some(token)
+}
+
+fn desktop_token_matches(token: &str) -> bool {
+    let expected = DESKTOP_LOGIN_HASH
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    matches!(expected, Some(hash) if hash == hash_desktop_token(token))
+}
+
+// ============== Models ==============
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct LoginRequest {
@@ -53,10 +98,16 @@ pub struct LoginRequest {
 #[derive(Debug, Clone, Serialize)]
 pub struct LoginResponse {
     pub access_token: String,
+    pub refresh_token: String,
     pub token_type: String,
     pub expires_in: i64,
     pub user: UserInfo,
     pub identity_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DesktopLoginRequest {
+    pub token: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,6 +127,7 @@ pub struct RefreshTokenRequest {
 #[derive(Debug, Clone, Serialize)]
 pub struct RefreshTokenResponse {
     pub access_token: String,
+    pub refresh_token: String,
     pub token_type: String,
     pub expires_in: i64,
 }
@@ -94,8 +146,11 @@ pub struct UpdateProfileRequest {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChangePasswordRequest {
-    pub current_password: String,
+    #[serde(default)]
+    pub current_password: Option<String>,
     pub new_password: String,
+    #[serde(default)]
+    pub desktop_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,22 +226,28 @@ pub struct JwtClaims {
     pub token_type: String, // "access" or "refresh"
 }
 
-fn create_access_token(user_id: &str, role: &str, identity_id: &str) -> (String, i64) {
+fn create_token(user_id: &str, role: &str, identity_id: &str, token_type: &str, expires_in: i64) -> String {
     let now = Utc::now();
-    let expires_in = *JWT_ACCESS_TOKEN_EXPIRE_HOURS * 3600;
     let exp = now + Duration::seconds(expires_in);
-    
     let claims = JwtClaims {
         sub: user_id.to_string(),
         role: role.to_string(),
         identity_id: identity_id.to_string(),
         exp: exp.timestamp(),
         iat: now.timestamp(),
-        token_type: "access".to_string(),
+        token_type: token_type.to_string(),
     };
-    
-    let token = encode_jwt(&claims);
-    (token, expires_in)
+    encode_jwt(&claims)
+}
+
+fn create_access_token(user_id: &str, role: &str, identity_id: &str) -> (String, i64) {
+    let expires_in = *JWT_ACCESS_TOKEN_EXPIRE_HOURS * 3600;
+    (create_token(user_id, role, identity_id, "access", expires_in), expires_in)
+}
+
+fn create_refresh_token(user_id: &str, role: &str, identity_id: &str) -> String {
+    let expires_in = *JWT_REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600;
+    create_token(user_id, role, identity_id, "refresh", expires_in)
 }
 
 fn encode_jwt(claims: &JwtClaims) -> String {
@@ -276,20 +337,6 @@ pub(crate) fn hash_password(password_md5: &str) -> (String, String, i32) {
 
 // ============== Helpers ==============
 
-async fn get_setting_bool(pool: &sqlx::SqlitePool, key: &str, default: bool) -> bool {
-    let result = sqlx::query("SELECT value_json FROM system_settings WHERE key = ?")
-        .bind(key)
-        .fetch_optional(pool)
-        .await;
-    match result {
-        Ok(Some(row)) => {
-            let value_json: String = row.get("value_json");
-            serde_json::from_str(&value_json).unwrap_or(default)
-        }
-        _ => default,
-    }
-}
-
 fn extract_identity_id(headers: &HeaderMap) -> Option<String> {
     headers
         .get("X-Identity-Id")
@@ -305,55 +352,156 @@ pub fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-// ============== Handlers ==============
+/// Token from `Authorization: Bearer ...` or the same-origin session cookie.
+/// The cookie lets WebSockets and `window.open` downloads authenticate without
+/// putting the token in the URL.
+pub fn extract_token_from_headers(headers: &HeaderMap) -> Option<String> {
+    if let Some(token) = extract_bearer_token(headers) {
+        return Some(token);
+    }
+    let cookie = headers.get(COOKIE)?.to_str().ok()?;
+    for part in cookie.split(';') {
+        let part = part.trim();
+        if let Some(value) = part.strip_prefix("actforce_token=") {
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
 
-async fn init_identity(
-    State(state): State<AuthState>,
-) -> Result<Json<IdentityInitResponse>, (StatusCode, Json<Value>)> {
-    // Check allow_anonymous setting
-    let allow_anonymous = get_setting_bool(&state.db_pool, "allow_anonymous", true).await;
-    if !allow_anonymous {
-        return Err((StatusCode::FORBIDDEN, Json(json!({"detail": "匿名使用已被禁用，请先登录"}))));
+fn set_session_cookie(headers: &mut HeaderMap, token: &str, max_age: i64) {
+    let value = format!(
+        "actforce_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+    );
+    if let Ok(header) = HeaderValue::from_str(&value) {
+        headers.append(SET_COOKIE, header);
+    }
+}
+
+fn clear_session_cookie(headers: &mut HeaderMap) {
+    headers.append(
+        SET_COOKIE,
+        HeaderValue::from_static("actforce_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"),
+    );
+}
+
+pub fn require_admin_claims(
+    headers: &HeaderMap,
+) -> Result<JwtClaims, (StatusCode, Json<Value>)> {
+    let token = extract_token_from_headers(headers)
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not authenticated"}))))?;
+    let claims = decode_jwt(&token)
+        .filter(|claims| claims.token_type == "access")
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Invalid token"}))))?;
+    if claims.role != "admin" {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({"detail": "Admin access required"})),
+        ));
+    }
+    Ok(claims)
+}
+
+/// Router middleware for admin-only route groups.
+pub async fn admin_middleware(request: axum::extract::Request, next: Next) -> Response {
+    match require_admin_claims(request.headers()) {
+        Ok(_) => next.run(request).await,
+        Err((status, body)) => (status, body).into_response(),
+    }
+}
+
+async fn ensure_identity_for_user(
+    pool: &DbPool,
+    user_id: &str,
+    existing_identity: Option<String>,
+) -> Result<String, (StatusCode, Json<Value>)> {
+    if let Some(id) = existing_identity {
+        let existing: Option<UserIdentityRow> = sqlx::query_as(
+            "SELECT id, user_id FROM user_identities WHERE id = ?",
+        )
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| {
+            tracing::error!("Database error: {}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Database error"})))
+        })?;
+
+        if let Some(row) = existing {
+            match row.user_id.as_deref() {
+                None => {
+                    sqlx::query("UPDATE user_identities SET user_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+                        .bind(user_id)
+                        .bind(&id)
+                        .execute(pool)
+                        .await
+                        .map_err(|e| {
+                            tracing::error!("Failed to link identity: {}", e);
+                            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to link identity"})))
+                        })?;
+                    tracing::info!("Linked identity {} to user {}", id, user_id);
+                    return Ok(id);
+                }
+                Some(uid) if uid == user_id => return Ok(id),
+                _ => {}
+            }
+        }
     }
 
     let identity_id = crate::database::gen_prefix_random_id("ui", 16);
     sqlx::query(
-        r#"
-        INSERT INTO user_identities (id, created_at, updated_at)
-        VALUES (?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-        "#,
+        "INSERT INTO user_identities (id, user_id, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
     )
     .bind(&identity_id)
-    .execute(&state.db_pool)
+    .bind(user_id)
+    .execute(pool)
     .await
     .map_err(|e| {
         tracing::error!("Failed to create identity: {}", e);
         (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to create identity"})))
     })?;
-    
-    // Get the created identity to return its id
-    let identity: UserIdentityRow = sqlx::query_as(
-        "SELECT id, user_id FROM user_identities WHERE id = ?",
+    tracing::info!("Created new identity {} for user {}", identity_id, user_id);
+    Ok(identity_id)
+}
+
+fn user_info(user: &UserRow) -> UserInfo {
+    UserInfo {
+        id: user.id.clone(),
+        login_id: user.login_id.clone(),
+        role: user.role.clone(),
+        display_name: user.display_name.clone(),
+        is_active: user.is_active,
+    }
+}
+
+fn login_response(
+    user: &UserRow,
+    identity_id: String,
+) -> (HeaderMap, Json<LoginResponse>) {
+    let (access_token, expires_in) = create_access_token(&user.id, &user.role, &identity_id);
+    let refresh_token = create_refresh_token(&user.id, &user.role, &identity_id);
+    let mut headers = HeaderMap::new();
+    set_session_cookie(&mut headers, &access_token, expires_in);
+    (
+        headers,
+        Json(LoginResponse {
+            access_token,
+            refresh_token,
+            token_type: "bearer".to_string(),
+            expires_in,
+            user: user_info(user),
+            identity_id,
+        }),
     )
-    .bind(&identity_id)
-    .fetch_one(&state.db_pool)
-    .await
-    .map_err(|e| {
-        tracing::error!("Failed to get created identity: {}", e);
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to get created identity"})))
-    })?;
-    
-    tracing::info!("Created new identity: {}", identity.id);
-    
-    Ok(Json(IdentityInitResponse { identity_id: identity.id }))
 }
 
 async fn login(
     State(state): State<AuthState>,
     headers: HeaderMap,
     Json(request): Json<LoginRequest>,
-) -> Result<Json<LoginResponse>, (StatusCode, Json<Value>)> {
-    // Find user
+) -> Result<(HeaderMap, Json<LoginResponse>), (StatusCode, Json<Value>)> {
     let user: UserRow = sqlx::query_as(
         r#"
         SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active
@@ -371,8 +519,7 @@ async fn login(
     .ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "用户名或密码错误"})))
     })?;
-    
-    // Verify password
+
     let password_hash = user.password_hash.as_ref().ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "用户名或密码错误"})))
     })?;
@@ -380,185 +527,93 @@ async fn login(
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "用户名或密码错误"})))
     })?;
     let iterations = user.password_hash_iterations.unwrap_or(200_000);
-    
+
     if !verify_password(&request.password_md5, password_hash, password_salt, iterations) {
         return Err((StatusCode::UNAUTHORIZED, Json(json!({"detail": "用户名或密码错误"}))));
     }
 
-    // Check if account is frozen
     if !user.is_active {
         return Err((StatusCode::FORBIDDEN, Json(json!({"detail": "账号已被冻结，请联系管理员"}))));
     }
-    
-    // Handle identity with anti-hijacking
-    let identity_id = if let Some(id) = extract_identity_id(&headers) {
-        // Check if identity exists
-        let existing: Option<UserIdentityRow> = sqlx::query_as(
-            "SELECT id, user_id FROM user_identities WHERE id = ?",
-        )
-        .bind(&id)
-        .fetch_optional(&state.db_pool)
-        .await
-        .map_err(|e| {
-            tracing::error!("Database error: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Database error"})))
-        })?;
 
-        if let Some(row) = existing {
-            match row.user_id.as_deref() {
-                None => {
-                    // Identity not claimed → link to current user
-                    sqlx::query("UPDATE user_identities SET user_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
-                        .bind(&user.id)
-                        .bind(&id)
-                        .execute(&state.db_pool)
-                        .await
-                        .map_err(|e| {
-                            tracing::error!("Failed to link identity: {}", e);
-                            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to link identity"})))
-                        })?;
-                    tracing::info!("Linked identity {} to user {}", id, user.id);
-                    id
-                }
-                Some(uid) if uid == user.id => {
-                    // Already linked to current user → no-op
-                    tracing::info!("Identity {} already linked to user {}", id, user.id);
-                    id
-                }
-                _ => {
-                    // Identity claimed by another user → don't hijack, create new
-                    tracing::info!("Identity {} already claimed, creating new identity for user {}", id, user.id);
-                    let identity_id = crate::database::gen_prefix_random_id("ui", 16);
-                    sqlx::query(
-                        "INSERT INTO user_identities (id, user_id, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-                    )
-                    .bind(&identity_id)
-                    .bind(&user.id)
-                    .execute(&state.db_pool)
-                    .await
-                    .map_err(|e| {
-                        tracing::error!("Failed to create identity: {}", e);
-                        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to create identity"})))
-                    })?;
+    let identity_id = ensure_identity_for_user(
+        &state.db_pool,
+        &user.id,
+        extract_identity_id(&headers),
+    )
+    .await?;
 
-                    // Get the created identity
-                    let identity: UserIdentityRow = sqlx::query_as(
-                        "SELECT id, user_id FROM user_identities WHERE id = ?",
-                    )
-                    .bind(&identity_id)
-                    .fetch_one(&state.db_pool)
-                    .await
-                    .map_err(|e| {
-                        tracing::error!("Failed to get created identity: {}", e);
-                        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to get created identity"})))
-                    })?;
-                    identity.id
-                }
-            }
-        } else {
-            // Identity doesn't exist → create new
-            let identity_id = crate::database::gen_prefix_random_id("ui", 16);
-            sqlx::query(
-                "INSERT INTO user_identities (id, user_id, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-            )
-            .bind(&identity_id)
-            .bind(&user.id)
-            .execute(&state.db_pool)
-            .await
-            .map_err(|e| {
-                tracing::error!("Failed to create identity: {}", e);
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to create identity"})))
-            })?;
-
-            let identity: UserIdentityRow = sqlx::query_as(
-                "SELECT id, user_id FROM user_identities WHERE id = ?",
-            )
-            .bind(&identity_id)
-            .fetch_one(&state.db_pool)
-            .await
-            .map_err(|e| {
-                tracing::error!("Failed to get created identity: {}", e);
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to get created identity"})))
-            })?;
-
-            tracing::info!("Created new identity {} for user {}", identity.id, user.id);
-            identity.id
-        }
-    } else {
-        // No identity provided, create new
-        let identity_id = crate::database::gen_prefix_random_id("ui", 16);
-        sqlx::query(
-            "INSERT INTO user_identities (id, user_id, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        )
-        .bind(&identity_id)
-        .bind(&user.id)
-        .execute(&state.db_pool)
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to create identity: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to create identity"})))
-        })?;
-        
-        // Get the created identity
-        let identity: UserIdentityRow = sqlx::query_as(
-            "SELECT id, user_id FROM user_identities WHERE id = ?",
-        )
-        .bind(&identity_id)
-        .fetch_one(&state.db_pool)
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to get created identity: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to get created identity"})))
-        })?;
-        
-        tracing::info!("Created new identity {} for user {}", identity.id, user.id);
-        identity.id
-    };
-    
-    // Generate token
-    let (access_token, expires_in) = create_access_token(&user.id, &user.role, &identity_id);
-    
     tracing::info!("User {} logged in successfully", request.login_id);
-    
-    Ok(Json(LoginResponse {
-        access_token,
-        token_type: "bearer".to_string(),
-        expires_in,
-        user: UserInfo {
-            id: user.id,
-            login_id: user.login_id,
-            role: user.role,
-            display_name: user.display_name,
-            is_active: user.is_active,
-        },
-        identity_id,
-    }))
+    Ok(login_response(&user, identity_id))
+}
+
+/// 桌面自动登录：用桌面壳交付的进程级令牌换取 admin 会话。
+/// 令牌只经 stdout 交给壳，仅桌面模式生成，进程内可复用、重启轮换。
+async fn desktop_login(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+    Json(request): Json<DesktopLoginRequest>,
+) -> Result<(HeaderMap, Json<LoginResponse>), (StatusCode, Json<Value>)> {
+    if !is_desktop_mode() || !desktop_token_matches(&request.token) {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"detail": "桌面自动登录不可用"})),
+        ));
+    }
+
+    let user: UserRow = sqlx::query_as(
+        "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE login_id = 'admin' LIMIT 1",
+    )
+    .fetch_optional(&state.db_pool)
+    .await
+    .map_err(|e| {
+        tracing::error!("Database error: {}", e);
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Database error"})))
+    })?
+    .ok_or_else(|| {
+        (StatusCode::UNAUTHORIZED, Json(json!({"detail": "管理员账号不存在"})))
+    })?;
+
+    if !user.is_active {
+        return Err((StatusCode::FORBIDDEN, Json(json!({"detail": "管理员账号已被停用"}))));
+    }
+
+    let identity_id = ensure_identity_for_user(
+        &state.db_pool,
+        &user.id,
+        extract_identity_id(&headers),
+    )
+    .await?;
+
+    tracing::info!("Desktop auto-login issued admin session");
+    Ok(login_response(&user, identity_id))
 }
 
 async fn logout(
     headers: HeaderMap,
-) -> Json<Value> {
-    if let Some(token) = extract_bearer_token(&headers) {
+) -> (HeaderMap, Json<Value>) {
+    if let Some(token) = extract_token_from_headers(&headers) {
         if let Some(claims) = decode_jwt(&token) {
             tracing::info!("User {} logged out", claims.sub);
         }
     }
-    Json(json!({"message": "Logged out successfully"}))
+    let mut out = HeaderMap::new();
+    clear_session_cookie(&mut out);
+    (out, Json(json!({"message": "Logged out successfully"})))
 }
 
 async fn refresh_token(
     State(state): State<AuthState>,
     Json(request): Json<RefreshTokenRequest>,
-) -> Result<Json<RefreshTokenResponse>, (StatusCode, Json<Value>)> {
+) -> Result<(HeaderMap, Json<RefreshTokenResponse>), (StatusCode, Json<Value>)> {
     let claims = decode_jwt(&request.refresh_token).ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Invalid or expired refresh token"})))
     })?;
-    
+
     if claims.token_type != "refresh" {
         return Err((StatusCode::UNAUTHORIZED, Json(json!({"detail": "Invalid token type"}))));
     }
-    
-    // Get user
+
     let user: UserRow = sqlx::query_as(
         "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
     )
@@ -572,38 +627,54 @@ async fn refresh_token(
     .ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "User not found"})))
     })?;
-    
-    // Find identity
-    let identity: Option<UserIdentityRow> = sqlx::query_as(
-        "SELECT id, user_id FROM user_identities WHERE user_id = ? LIMIT 1",
-    )
-    .bind(&user.id)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(|e| {
-        tracing::error!("Database error: {}", e);
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Database error"})))
-    })?;
-    
-    let identity_id = identity.map(|i| i.id).unwrap_or_default();
-    
+
+    if !user.is_active {
+        return Err((StatusCode::FORBIDDEN, Json(json!({"detail": "账号已被冻结"}))));
+    }
+
+    let identity_id = if !claims.identity_id.is_empty() {
+        claims.identity_id.clone()
+    } else {
+        let identity: Option<UserIdentityRow> = sqlx::query_as(
+            "SELECT id, user_id FROM user_identities WHERE user_id = ? LIMIT 1",
+        )
+        .bind(&user.id)
+        .fetch_optional(&state.db_pool)
+        .await
+        .map_err(|e| {
+            tracing::error!("Database error: {}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Database error"})))
+        })?;
+        identity.map(|i| i.id).unwrap_or_default()
+    };
+
     let (access_token, expires_in) = create_access_token(&user.id, &user.role, &identity_id);
-    
-    Ok(Json(RefreshTokenResponse {
-        access_token,
-        token_type: "bearer".to_string(),
-        expires_in,
-    }))
+    let refresh_token = create_refresh_token(&user.id, &user.role, &identity_id);
+    let mut headers = HeaderMap::new();
+    set_session_cookie(&mut headers, &access_token, expires_in);
+
+    Ok((
+        headers,
+        Json(RefreshTokenResponse {
+            access_token,
+            refresh_token,
+            token_type: "bearer".to_string(),
+            expires_in,
+        }),
+    ))
 }
 
 async fn get_me(
     State(state): State<AuthState>,
     headers: HeaderMap,
 ) -> Json<CurrentUserResponse> {
-    let identity_id = extract_identity_id(&headers).unwrap_or_default();
-    
-    let (user, is_authenticated) = if let Some(token) = extract_bearer_token(&headers) {
-        if let Some(claims) = decode_jwt(&token) {
+    let mut identity_id = extract_identity_id(&headers).unwrap_or_default();
+
+    let (user, is_authenticated) = if let Some(token) = extract_token_from_headers(&headers) {
+        if let Some(claims) = decode_jwt(&token).filter(|claims| claims.token_type == "access") {
+            if identity_id.is_empty() {
+                identity_id = claims.identity_id.clone();
+            }
             let user: Option<UserRow> = sqlx::query_as(
                 "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
             )
@@ -612,15 +683,9 @@ async fn get_me(
             .await
             .ok()
             .flatten();
-            
-            if let Some(u) = user {
-                (Some(UserInfo {
-                    id: u.id,
-                    login_id: u.login_id,
-                    role: u.role,
-                    display_name: u.display_name,
-                    is_active: u.is_active,
-                }), true)
+
+            if let Some(u) = user.filter(|u| u.is_active) {
+                (Some(user_info(&u)), true)
             } else {
                 (None, false)
             }
@@ -630,7 +695,7 @@ async fn get_me(
     } else {
         (None, false)
     };
-    
+
     Json(CurrentUserResponse {
         user,
         identity_id,
@@ -643,7 +708,7 @@ async fn update_profile(
     headers: HeaderMap,
     Json(request): Json<UpdateProfileRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let token = extract_bearer_token(&headers).ok_or_else(|| {
+    let token = extract_token_from_headers(&headers).ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not authenticated"})))
     })?;
     
@@ -694,15 +759,16 @@ async fn change_password(
     headers: HeaderMap,
     Json(request): Json<ChangePasswordRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let token = extract_bearer_token(&headers).ok_or_else(|| {
+    let token = extract_token_from_headers(&headers).ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not authenticated"})))
     })?;
-    
-    let claims = decode_jwt(&token).ok_or_else(|| {
-        (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Invalid token"})))
-    })?;
-    
-    // Get user
+
+    let claims = decode_jwt(&token)
+        .filter(|claims| claims.token_type == "access")
+        .ok_or_else(|| {
+            (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Invalid token"})))
+        })?;
+
     let user: UserRow = sqlx::query_as(
         "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
     )
@@ -713,24 +779,34 @@ async fn change_password(
         tracing::error!("Database error: {}", e);
         (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Database error"})))
     })?;
-    
-    // Verify current password
-    let password_hash = user.password_hash.as_ref().ok_or_else(|| {
-        (StatusCode::BAD_REQUEST, Json(json!({"detail": "User has no password"})))
-    })?;
-    let password_salt = user.password_salt.as_ref().ok_or_else(|| {
-        (StatusCode::BAD_REQUEST, Json(json!({"detail": "User has no password"})))
-    })?;
-    let iterations = user.password_hash_iterations.unwrap_or(200_000);
-    
-    if !verify_password(&request.current_password, password_hash, password_salt, iterations) {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"detail": "当前密码不正确"}))));
+
+    // 桌面自动登录会话可以用进程级桌面令牌免当前口令（仅 admin）。
+    let desktop_authorized = user.role == "admin"
+        && request
+            .desktop_token
+            .as_deref()
+            .map(|token| is_desktop_mode() && desktop_token_matches(token))
+            .unwrap_or(false);
+
+    if !desktop_authorized {
+        let current = request.current_password.as_deref().unwrap_or("");
+        if current.is_empty() {
+            return Err((StatusCode::BAD_REQUEST, Json(json!({"detail": "请输入当前密码"}))));
+        }
+        let password_hash = user.password_hash.as_ref().ok_or_else(|| {
+            (StatusCode::BAD_REQUEST, Json(json!({"detail": "User has no password"})))
+        })?;
+        let password_salt = user.password_salt.as_ref().ok_or_else(|| {
+            (StatusCode::BAD_REQUEST, Json(json!({"detail": "User has no password"})))
+        })?;
+        let iterations = user.password_hash_iterations.unwrap_or(200_000);
+        if !verify_password(current, password_hash, password_salt, iterations) {
+            return Err((StatusCode::BAD_REQUEST, Json(json!({"detail": "当前密码不正确"}))));
+        }
     }
-    
-    // Hash new password
+
     let (new_hash, new_salt, new_iterations) = hash_password(&request.new_password);
-    
-    // Update password
+
     sqlx::query("UPDATE users SET password_hash = ?, password_salt = ?, password_hash_iterations = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
         .bind(&new_hash)
         .bind(&new_salt)
@@ -742,9 +818,9 @@ async fn change_password(
             tracing::error!("Failed to update password: {}", e);
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to update password"})))
         })?;
-    
-    tracing::info!("User {} changed password", claims.sub);
-    
+
+    tracing::info!("User {} changed password (desktop_token={})", claims.sub, desktop_authorized);
+
     Ok(Json(json!({"message": "Password changed successfully"})))
 }
 
@@ -752,7 +828,7 @@ async fn list_users(
     State(state): State<AuthState>,
     headers: HeaderMap,
 ) -> Result<Json<UsersListResponse>, (StatusCode, Json<Value>)> {
-    let token = extract_bearer_token(&headers).ok_or_else(|| {
+    let token = extract_token_from_headers(&headers).ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not authenticated"})))
     })?;
     
@@ -791,7 +867,7 @@ async fn create_user(
     headers: HeaderMap,
     Json(request): Json<CreateUserRequest>,
 ) -> Result<Json<UserInfoAdmin>, (StatusCode, Json<Value>)> {
-    let token = extract_bearer_token(&headers).ok_or_else(|| {
+    let token = extract_token_from_headers(&headers).ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not authenticated"})))
     })?;
     
@@ -868,7 +944,7 @@ async fn update_user(
     Path(user_id): Path<String>,
     Json(request): Json<UpdateUserRequest>,
 ) -> Result<Json<UserInfoAdmin>, (StatusCode, Json<Value>)> {
-    let token = extract_bearer_token(&headers).ok_or_else(|| {
+    let token = extract_token_from_headers(&headers).ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not authenticated"})))
     })?;
     
@@ -933,7 +1009,7 @@ async fn reset_user_password(
     Path(user_id): Path<String>,
     Json(request): Json<ResetPasswordRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let token = extract_bearer_token(&headers).ok_or_else(|| {
+    let token = extract_token_from_headers(&headers).ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not authenticated"})))
     })?;
     
@@ -983,7 +1059,7 @@ async fn delete_user(
     headers: HeaderMap,
     Path(user_id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let token = extract_bearer_token(&headers).ok_or_else(|| {
+    let token = extract_token_from_headers(&headers).ok_or_else(|| {
         (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not authenticated"})))
     })?;
     
@@ -1043,10 +1119,11 @@ pub async fn extract_user_from_token(
     headers: &HeaderMap,
     db_pool: &DbPool,
 ) -> Result<ExtractedUser, String> {
-    let token = extract_bearer_token(headers)
+    let token = extract_token_from_headers(headers)
         .ok_or_else(|| "No authorization token".to_string())?;
-    
+
     let claims = decode_jwt(&token)
+        .filter(|claims| claims.token_type == "access")
         .ok_or_else(|| "Invalid or expired token".to_string())?;
     
     let user: UserRow = sqlx::query_as(
@@ -1068,8 +1145,8 @@ pub async fn extract_user_from_token(
 
 pub fn auth_router() -> Router<AuthState> {
     Router::new()
-        .route("/identity/init", get(init_identity))
         .route("/login", post(login))
+        .route("/desktop", post(desktop_login))
         .route("/logout", post(logout))
         .route("/refresh", post(refresh_token))
         .route("/me", get(get_me))

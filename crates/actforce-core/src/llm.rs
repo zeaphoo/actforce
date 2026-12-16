@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::auth::{decode_jwt, extract_bearer_token, JwtClaims};
+use crate::auth::{decode_jwt, extract_token_from_headers, JwtClaims};
 use crate::config::CONFIG;
 use crate::database::{gen_prefix_random_id, DbPool};
 
@@ -42,9 +42,11 @@ fn internal_error(error: impl std::fmt::Display) -> (StatusCode, Json<Value>) {
 }
 
 fn require_user(headers: &HeaderMap) -> ApiResult<JwtClaims> {
-    let token = extract_bearer_token(headers)
+    let token = extract_token_from_headers(headers)
         .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "Not authenticated"))?;
-    decode_jwt(&token).ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "Invalid token"))
+    decode_jwt(&token)
+        .filter(|claims| claims.token_type == "access")
+        .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "Invalid token"))
 }
 
 fn require_admin(headers: &HeaderMap) -> ApiResult<JwtClaims> {

@@ -104,10 +104,6 @@ export default function LoginPage() {
               {submitting ? t('auth.signingIn') : t('auth.signIn')}
             </Button>
           </form>
-
-          <p className="mt-5 text-center text-[12px] leading-5 text-muted-foreground">
-            {t('auth.anonymousNote')}
-          </p>
         </div>
       </div>
     </div>

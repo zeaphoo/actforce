@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     Json, Router,
 };
 use serde::Deserialize;
@@ -76,7 +76,9 @@ async fn get_public_quick_prompts(
 async fn get_quick_prompts(
     Query(query): Query<GetQuickPromptsQuery>,
     State(state): State<QuickPromptsState>,
+    headers: HeaderMap,
 ) -> Result<Json<QuickPromptListResponse>, (StatusCode, Json<serde_json::Value>)> {
+    crate::auth::require_admin_claims(&headers)?;
     let query_str = if query.include_disabled {
         "SELECT * FROM quick_prompts ORDER BY sort_order, created_at"
     } else {
@@ -103,8 +105,10 @@ async fn get_quick_prompts(
 /// Create a new quick prompt (admin only)
 async fn create_quick_prompt(
     State(state): State<QuickPromptsState>,
+    headers: HeaderMap,
     Json(req): Json<QuickPromptCreate>,
 ) -> Result<Json<QuickPromptResponse>, (StatusCode, Json<serde_json::Value>)> {
+    crate::auth::require_admin_claims(&headers)?;
     // 与 agentlite models.py 一致：id = "qp" + 8 位随机数字（避免同毫秒时间戳撞主键）
     let id = gen_prefix_random_id("qp", 8);
     let now = chrono::Utc::now();
@@ -142,8 +146,10 @@ async fn create_quick_prompt(
 async fn update_quick_prompt(
     Path(id): Path<String>,
     State(state): State<QuickPromptsState>,
+    headers: HeaderMap,
     Json(req): Json<QuickPromptUpdate>,
 ) -> Result<Json<QuickPromptResponse>, (StatusCode, Json<serde_json::Value>)> {
+    crate::auth::require_admin_claims(&headers)?;
     let _now = chrono::Utc::now();
 
     // Check if prompt exists
@@ -327,7 +333,9 @@ async fn update_quick_prompt(
 async fn delete_quick_prompt(
     Path(id): Path<String>,
     State(state): State<QuickPromptsState>,
+    headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    crate::auth::require_admin_claims(&headers)?;
     let result = sqlx::query("DELETE FROM quick_prompts WHERE id = ?")
         .bind(&id)
         .execute(&state.db_pool)

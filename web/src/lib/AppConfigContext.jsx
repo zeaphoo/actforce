@@ -9,7 +9,6 @@ const DEFAULT_CONFIG = {
   product_name: 'ActForce',
   version: '0.0.0',
   release_date: '',
-  allow_anonymous: true,
   ui: {
     theme: 'light',
     logo_url: '',
@@ -73,7 +72,6 @@ export function AppConfigProvider({ children }) {
     productName: config?.product_name || DEFAULT_CONFIG.product_name,
     version: config?.version || DEFAULT_CONFIG.version,
     releaseDate: config?.release_date || DEFAULT_CONFIG.release_date,
-    allowAnonymous: config?.allow_anonymous ?? DEFAULT_CONFIG.allow_anonymous,
     ui: config?.ui || DEFAULT_CONFIG.ui,
   }
 

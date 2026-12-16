@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { LogIn, LogOut, Settings, Shield, User as UserIcon } from 'lucide-react'
+import { LogIn, LogOut, Settings, User as UserIcon } from 'lucide-react'
 import { useAuth } from '../lib/AuthContext'
 import { useI18n } from '../lib/i18n'
 import {
@@ -78,14 +78,6 @@ export function UserMenu() {
             {t('common.settings')}
           </Link>
         </DropdownMenuItem>
-        {isAdmin ? (
-          <DropdownMenuItem asChild className="h-8 cursor-pointer">
-            <Link to="/settings/admin/users">
-              <Shield className="h-4 w-4 text-muted-foreground" />
-              {t('auth.admin')}
-            </Link>
-          </DropdownMenuItem>
-        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           className="h-8 cursor-pointer text-destructive focus:text-destructive"

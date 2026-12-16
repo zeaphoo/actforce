@@ -19,7 +19,7 @@ use crate::{
 };
 
 use crate::{
-    auth::{auth_router, AuthState},
+    auth::{auth_router, AuthState, decode_jwt, extract_token_from_headers, init_desktop_login_token},
     chat::{chat_router, ChatState},
     config::{CONFIG, VERSION},
     database::{init_db, DbPool},
@@ -232,6 +232,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     info!("File monitoring started");
     
     let auth_state = AuthState { db_pool: db_pool.clone() };
+    let desktop_login_token = init_desktop_login_token();
 
     // Read concurrency limits from system_settings (agentlite defaults: 5 / 20)
     let max_concurrent = read_setting_i64(&db_pool, "max_concurrent_sessions")
@@ -403,7 +404,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
-            .nest("/api/skills", skills_router().with_state(skills_state))
+            .nest("/api/skills", skills_router().with_state(skills_state).route_layer(axum::middleware::from_fn(crate::auth::admin_middleware)))
             .nest("/api/aupage", crate::aupage::aupage_router())
             .nest("/api/markdown", crate::markdown_export::markdown_router())
             // axum 0.8: root nesting is unsupported; use fallback_service for SPA static files
@@ -463,7 +464,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
-            .nest("/api/skills", skills_router().with_state(skills_state))
+            .nest("/api/skills", skills_router().with_state(skills_state).route_layer(axum::middleware::from_fn(crate::auth::admin_middleware)))
             .nest("/api/aupage", crate::aupage::aupage_router())
             .nest("/api/markdown", crate::markdown_export::markdown_router())
     };
@@ -476,6 +477,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             app_state.entitlements.clone(),
             entitlement_guard,
         ))
+        .layer(axum::middleware::from_fn(auth_guard))
         .layer(cors)
         .layer(axum::middleware::from_fn(log_requests_middleware));
     
@@ -510,6 +512,14 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                 info!("Server with HTTP/2 (TLS) listening on https://{}", local_addr);
             } else {
                 info!("Server listening on http://{} (HTTP/1.1, set ACTFORCE_SSL_CERTFILE/ACTFORCE_SSL_KEYFILE for HTTP/2)", local_addr);
+            }
+            if let Some(token) = desktop_login_token {
+                // 桌面自动登录地址只经 stdout 交付给桌面壳，不写入日志。
+                let url = format!("http://127.0.0.1:{}/desktop#{}", local_addr.port(), token);
+                use std::io::Write;
+                let mut out = std::io::stdout();
+                let _ = writeln!(out, "actforce: desktop-login url={url}");
+                let _ = out.flush();
             }
         }
     });
@@ -622,6 +632,63 @@ async fn entitlements_handler(
     axum::Json(state.entitlements.current().await)
 }
 
+/// Authentication gate: every API route requires a valid access token except
+/// the explicit public allowlist used by login, license activation, and the
+/// desktop shell heartbeat.
+async fn auth_guard(request: Request<Body>, next: Next) -> Response {
+    let path = request.uri().path().to_string();
+    let is_public = path == "/health"
+        || path == "/api/entitlements"
+        || path == "/api/config/app"
+        || path == "/api/desktop/alive"
+        || path == "/api/desktop/running"
+        || matches!(
+            path.as_str(),
+            "/api/auth/login"
+                | "/api/auth/desktop"
+                | "/api/auth/refresh"
+                | "/api/auth/logout"
+                | "/api/auth/me"
+        )
+        || path.starts_with("/api/super/license")
+        || !path.starts_with("/api/");
+
+    if is_public {
+        return next.run(request).await;
+    }
+
+    let mut token = extract_token_from_headers(request.headers());
+    if token.is_none() {
+        if let Some(query) = request.uri().query() {
+            for pair in query.split('&') {
+                if let Some(value) = pair.strip_prefix("access_token=") {
+                    token = Some(
+                        percent_encoding::percent_decode_str(value)
+                            .decode_utf8_lossy()
+                            .to_string(),
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
+    let authenticated = token
+        .and_then(|token| decode_jwt(&token))
+        .map(|claims| claims.token_type == "access")
+        .unwrap_or(false);
+
+    if authenticated {
+        next.run(request).await
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({ "detail": "Not authenticated" })),
+        )
+            .into_response()
+    }
+}
+
 /// Global authorization gate.
 ///
 /// Community builds are never blocked. Private builds block business APIs
@@ -646,8 +713,8 @@ async fn entitlement_guard(
         || matches!(
             path.as_str(),
             "/api/auth/login"
+                | "/api/auth/desktop"
                 | "/api/auth/refresh"
-                | "/api/auth/identity/init"
                 | "/api/auth/logout"
                 | "/api/auth/me"
         )

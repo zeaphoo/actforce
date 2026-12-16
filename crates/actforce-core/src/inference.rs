@@ -1,6 +1,6 @@
 use axum::{
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::Json as AxumJson,
     routing::{get, post},
     Router,
@@ -37,8 +37,10 @@ pub fn inference_router() -> Router<InferenceState> {
 /// Start inference process handler
 async fn start_inference(
     State(state): State<InferenceState>,
+    headers: HeaderMap,
     axum::Json(request): axum::Json<InferenceProcessStartRequest>,
 ) -> Result<AxumJson<InferenceMessageResponse>, StatusCode> {
+    crate::auth::require_admin_claims(&headers).map_err(|(status, _)| status)?;
     let pm = &state.process_manager;
     
     if pm.is_running().await {
@@ -61,7 +63,9 @@ async fn start_inference(
 /// Stop inference process handler
 async fn stop_inference(
     State(state): State<InferenceState>,
+    headers: HeaderMap,
 ) -> Result<AxumJson<InferenceMessageResponse>, StatusCode> {
+    crate::auth::require_admin_claims(&headers).map_err(|(status, _)| status)?;
     let pm = &state.process_manager;
     
     if !pm.is_running().await {
@@ -80,7 +84,9 @@ async fn stop_inference(
 /// Restart inference process handler
 async fn restart_inference(
     State(state): State<InferenceState>,
+    headers: HeaderMap,
 ) -> Result<AxumJson<InferenceMessageResponse>, StatusCode> {
+    crate::auth::require_admin_claims(&headers).map_err(|(status, _)| status)?;
     let pm = &state.process_manager;
     
     if !pm.is_running().await {

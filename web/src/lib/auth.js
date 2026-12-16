@@ -62,52 +62,13 @@ export function setStoredUser(user) {
 }
 
 export function clearAuthStorage() {
+  localStorage.removeItem(IDENTITY_KEY)
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(REFRESH_TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
-  // Note: Keep identity for anonymous usage
 }
 
 // ============== Auth API ==============
-
-/**
- * Initialize or get existing identity
- * Called on app startup
- */
-export async function initIdentity() {
-  const existingIdentity = getStoredIdentity()
-  
-  // 先验证已有 identity 是否仍然有效
-  if (existingIdentity) {
-    try {
-      const response = await fetch(`${AUTH_API_URL}/identity/init`)
-      if (response.ok) {
-        return { identity_id: existingIdentity }
-      }
-      // 403 表示匿名被禁用，清除缓存并拒绝
-      if (response.status === 403) {
-        localStorage.removeItem(IDENTITY_KEY)
-        throw new Error('匿名使用已被禁用')
-      }
-    } catch (e) {
-      if (e.message === '匿名使用已被禁用') throw e
-      // 网络错误，用缓存的
-      return { identity_id: existingIdentity }
-    }
-  }
-  
-  // 请求新的 identity
-  const response = await fetch(`${AUTH_API_URL}/identity/init`)
-  
-  if (!response.ok) {
-    throw new Error('Failed to initialize identity')
-  }
-  
-  const data = await response.json()
-  setStoredIdentity(data.identity_id)
-  
-  return data
-}
 
 /**
  * Login with username and password
@@ -149,6 +110,38 @@ export async function login(loginId, password) {
     setStoredIdentity(data.identity_id)
   }
   
+  return data
+}
+
+/**
+ * Desktop auto-login: exchange the shell-delivered process token for an admin
+ * session without asking for a password.
+ */
+export async function desktopLogin(token) {
+  const identityId = getStoredIdentity()
+  const response = await fetch(`${AUTH_API_URL}/desktop`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(identityId && { 'X-Identity-Id': identityId }),
+    },
+    body: JSON.stringify({ token }),
+  })
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}))
+    const err = new Error(error.detail || 'Desktop login failed')
+    err.status = response.status
+    throw err
+  }
+
+  const data = await response.json()
+  setStoredToken(data.access_token)
+  setStoredRefreshToken(data.refresh_token)
+  setStoredUser(data.user)
+  if (data.identity_id) {
+    setStoredIdentity(data.identity_id)
+  }
   return data
 }
 
@@ -204,6 +197,7 @@ export async function refreshToken() {
   
   const data = await response.json()
   setStoredToken(data.access_token)
+  if (data.refresh_token) setStoredRefreshToken(data.refresh_token)
   
   return data
 }
@@ -211,7 +205,7 @@ export async function refreshToken() {
 /**
  * Get current user info
  */
-export async function getCurrentUser() {
+export async function getCurrentUser(retried = false) {
   const token = getStoredToken()
   const identityId = getStoredIdentity()
   
@@ -227,11 +221,10 @@ export async function getCurrentUser() {
   })
   
   if (!response.ok) {
-    if (response.status === 401) {
-      // Try to refresh token
+    if (response.status === 401 && !retried) {
       try {
         await refreshToken()
-        return getCurrentUser()
+        return getCurrentUser(true)
       } catch {
         clearAuthStorage()
         return null
@@ -241,7 +234,22 @@ export async function getCurrentUser() {
   }
   
   const data = await response.json()
+  if (!data.user) {
+    if (!retried && getStoredRefreshToken()) {
+      try {
+        await refreshToken()
+        return getCurrentUser(true)
+      } catch {
+        clearAuthStorage()
+        return null
+      }
+    }
+    return data
+  }
   setStoredUser(data.user)
+  if (data.identity_id) {
+    setStoredIdentity(data.identity_id)
+  }
   
   return data
 }

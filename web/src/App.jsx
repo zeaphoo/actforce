@@ -1,8 +1,9 @@
 import { Suspense, lazy } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, Loader2, LogIn } from 'lucide-react'
+import { AlertTriangle, Loader2 } from 'lucide-react'
 import { TopBar } from './shell/TopBar'
 import LoginPage from './pages/LoginPage'
+import DesktopLoginPage from './pages/DesktopLoginPage'
 import ChatPage from './pages/ChatPage'
 import FilesPage from './pages/FilesPage'
 import SettingsLayout from './pages/settings/SettingsLayout'
@@ -35,76 +36,16 @@ function Splash() {
   )
 }
 
-function RequireAccess({ children }) {
-  const { t } = useI18n()
-  const navigate = useNavigate()
+function RequireAuth({ children }) {
+  const { isLoading, isLoggedIn } = useAuth()
   const location = useLocation()
-  const { isBlocked, entitlements } = useEntitlements()
-  const { identityId, isLoggedIn } = useAuth()
-  const { accessFallback } = useExtensions()
-
-  if (isBlocked()) {
-    if (accessFallback) return accessFallback
-    return (
-      <StatePage
-        icon="shield"
-        title={t('app.blockedTitle')}
-        description={entitlements?.messages?.join(' · ') || t('app.blockedDesc')}
-        action={
-          <Button size="sm" onClick={() => window.location.reload()}>
-            {t('app.reload')}
-          </Button>
-        }
-      />
-    )
-  }
-
-  if (!identityId && !isLoggedIn) {
-    return (
-      <StatePage
-        icon="lock"
-        title={t('app.loginRequiredTitle')}
-        description={t('app.loginRequiredDesc')}
-        action={
-          <Button
-            size="sm"
-            onClick={() =>
-              navigate('/login', { state: { from: location.pathname + location.search } })
-            }
-          >
-            <LogIn className="h-4 w-4" />
-            {t('auth.signIn')}
-          </Button>
-        }
-      />
-    )
-  }
-
-  return children
-}
-
-function RequireLogin({ children }) {
-  const { t } = useI18n()
-  const navigate = useNavigate()
-  const location = useLocation()
-  const { isLoggedIn } = useAuth()
+  if (isLoading) return <Splash />
   if (!isLoggedIn) {
     return (
-      <StatePage
-        icon="lock"
-        title={t('settings.anonymousTitle')}
-        description={t('settings.anonymousDesc')}
-        action={
-          <Button
-            size="sm"
-            onClick={() =>
-              navigate('/login', { state: { from: location.pathname + location.search } })
-            }
-          >
-            <LogIn className="h-4 w-4" />
-            {t('auth.signIn')}
-          </Button>
-        }
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: location.pathname + location.search }}
       />
     )
   }
@@ -151,15 +92,130 @@ function NotFound() {
   )
 }
 
+function PublicRoutes() {
+  const location = useLocation()
+  if (location.pathname === '/desktop') {
+    return (
+      <Routes>
+        <Route path="/desktop" element={<DesktopLoginPage />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    )
+  }
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="*" element={<Navigate to="/login" replace />} />
+    </Routes>
+  )
+}
+
+function AuthedShell() {
+  const { t } = useI18n()
+  const location = useLocation()
+  const { showSessionExpired } = useAuth()
+  const { isLoading: entitlementsLoading, isBlocked, entitlements } = useEntitlements()
+  const { accessFallback, banners, routes: extraRoutes = [] } = useExtensions()
+
+  if (entitlementsLoading) return <Splash />
+
+  if (isBlocked()) {
+    return (
+      <div className="flex h-screen flex-col overflow-hidden bg-background">
+        <TopBar />
+        {accessFallback || (
+          <StatePage
+            icon="shield"
+            title={t('app.blockedTitle')}
+            description={entitlements?.messages?.join(' · ') || t('app.blockedDesc')}
+            action={
+              <Button size="sm" onClick={() => window.location.reload()}>
+                {t('app.reload')}
+              </Button>
+            }
+          />
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-background">
+      <TopBar />
+      {banners}
+      {showSessionExpired ? (
+        <div className="flex items-center justify-center border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-[12px] text-warning">
+          {t('app.sessionExpired')}
+        </div>
+      ) : null}
+      <main className="min-h-0 flex-1 overflow-hidden">
+        <Suspense fallback={<Splash />}>
+          {/*
+            Reset the error boundary per top-level section, not per URL. Keying it
+            by `pathname` remounted the whole route on every navigation, so
+            switching conversations rebuilt the chat page (sidebar refetch,
+            skeleton flash, scroll reset) even though only :threadId changed.
+          */}
+          <ErrorBoundary key={location.pathname.split('/')[1] || 'root'}>
+            <Routes>
+              <Route path="/" element={<Navigate to="/chat" replace />} />
+              <Route path="/chat" element={<ChatPage />} />
+              <Route path="/chat/ai/:threadId" element={<ChatPage />} />
+              <Route path="/chat/ch/:channelId" element={<ChatPage />} />
+              <Route path="/chat/ch/:channelId/t/:channelThreadId" element={<ChatPage />} />
+              <Route path="/channels" element={<Navigate to="/chat" replace />} />
+              <Route path="/channels/:channelId" element={<LegacyChannelRedirect />} />
+              <Route path="/channels/:channelId/t/:threadId" element={<LegacyChannelRedirect />} />
+              <Route path="/files" element={<FilesPage />} />
+              <Route path="/files/*" element={<FilesPage />} />
+              <Route path="/settings" element={<SettingsLayout />}>
+                <Route index element={<Navigate to="profile" replace />} />
+                <Route path="profile" element={<ProfilePage />} />
+                <Route path="preferences" element={<PreferencesPage />} />
+                <Route path="admin" element={<Navigate to="users" replace />} />
+                <Route
+                  path="admin/:section"
+                  element={
+                    <RequireAdmin>
+                      <AdminPage />
+                    </RequireAdmin>
+                  }
+                />
+                <Route
+                  path="admin/ext/:id"
+                  element={
+                    <RequireAdmin>
+                      <ExtensionPage />
+                    </RequireAdmin>
+                  }
+                />
+              </Route>
+              {extraRoutes.map((route) => {
+                const Component = route.component
+                return (
+                  <Route
+                    key={route.path}
+                    path={route.path}
+                    element={route.element || (Component ? <Component /> : null)}
+                  />
+                )
+              })}
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </ErrorBoundary>
+        </Suspense>
+      </main>
+    </div>
+  )
+}
+
 function AppFrame() {
   const { t } = useI18n()
   const location = useLocation()
   const { isLoading: configLoading, error: configError } = useAppConfig()
-  const { showSessionExpired } = useAuth()
-  const { isLoading: entitlementsLoading } = useEntitlements()
-  const { banners, routes: extraRoutes = [] } = useExtensions()
+  const { isLoading: authLoading } = useAuth()
 
-  if (configLoading || entitlementsLoading) return <Splash />
+  if (configLoading || authLoading) return <Splash />
 
   if (configError) {
     return (
@@ -179,131 +235,16 @@ function AppFrame() {
     )
   }
 
-  if (location.pathname === '/login') {
-    return (
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
-      </Routes>
-    )
+  if (location.pathname === '/login' || location.pathname === '/desktop') {
+    return <PublicRoutes />
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background">
-      <TopBar />
-      {banners}
-      {showSessionExpired ? (
-        <div className="flex items-center justify-center border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-[12px] text-warning">
-          {t('app.sessionExpired')}
-        </div>
-      ) : null}
-      <main className="min-h-0 flex-1 overflow-hidden">
-        <Suspense fallback={<Splash />}>
-        {/*
-          Reset the error boundary per top-level section, not per URL. Keying it
-          by `pathname` remounted the whole route on every navigation, so
-          switching conversations rebuilt the chat page (sidebar refetch,
-          skeleton flash, scroll reset) even though only :threadId changed.
-        */}
-        <ErrorBoundary key={location.pathname.split('/')[1] || 'root'}>
-        <Routes>
-          <Route path="/" element={<Navigate to="/chat" replace />} />
-          <Route
-            path="/chat"
-            element={
-              <RequireAccess>
-                <ChatPage />
-              </RequireAccess>
-            }
-          />
-          <Route
-            path="/chat/ai/:threadId"
-            element={
-              <RequireAccess>
-                <ChatPage />
-              </RequireAccess>
-            }
-          />
-          <Route
-            path="/chat/ch/:channelId"
-            element={
-              <RequireAccess>
-                <ChatPage />
-              </RequireAccess>
-            }
-          />
-          <Route
-            path="/chat/ch/:channelId/t/:channelThreadId"
-            element={
-              <RequireAccess>
-                <ChatPage />
-              </RequireAccess>
-            }
-          />
-          <Route path="/channels" element={<Navigate to="/chat" replace />} />
-          <Route path="/channels/:channelId" element={<LegacyChannelRedirect />} />
-          <Route path="/channels/:channelId/t/:threadId" element={<LegacyChannelRedirect />} />
-          <Route
-            path="/files"
-            element={
-              <RequireAccess>
-                <FilesPage />
-              </RequireAccess>
-            }
-          />
-          <Route
-            path="/files/*"
-            element={
-              <RequireAccess>
-                <FilesPage />
-              </RequireAccess>
-            }
-          />
-          <Route
-            path="/settings"
-            element={
-              <RequireLogin>
-                <SettingsLayout />
-              </RequireLogin>
-            }
-          >
-            <Route index element={<Navigate to="profile" replace />} />
-            <Route path="profile" element={<ProfilePage />} />
-            <Route path="preferences" element={<PreferencesPage />} />
-            <Route path="admin" element={<Navigate to="users" replace />} />
-            <Route
-              path="admin/:section"
-              element={
-                <RequireAdmin>
-                  <AdminPage />
-                </RequireAdmin>
-              }
-            />
-            <Route
-              path="admin/ext/:id"
-              element={
-                <RequireAdmin>
-                  <ExtensionPage />
-                </RequireAdmin>
-              }
-            />
-          </Route>
-          {extraRoutes.map((route) => {
-            const Component = route.component
-            return (
-              <Route
-                key={route.path}
-                path={route.path}
-                element={route.element || (Component ? <Component /> : null)}
-              />
-            )
-          })}
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-        </ErrorBoundary>
-        </Suspense>
-      </main>
-    </div>
+    <RequireAuth>
+      <InferenceHealthProvider>
+        <AuthedShell />
+      </InferenceHealthProvider>
+    </RequireAuth>
   )
 }
 
@@ -316,10 +257,8 @@ export default function App({ extensions = {} }) {
             <AppConfigProvider>
               <AuthProvider>
                 <EntitlementsProvider failOpen={extensions.entitlementsFailOpen ?? true}>
-                  <InferenceHealthProvider>
-                    <ToastContainer />
-                    <AppFrame />
-                  </InferenceHealthProvider>
+                  <ToastContainer />
+                  <AppFrame />
                 </EntitlementsProvider>
               </AuthProvider>
             </AppConfigProvider>

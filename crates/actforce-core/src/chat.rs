@@ -14,7 +14,6 @@ use tracing::{info, error};
 
 use axum::http::HeaderMap;
 use chrono::Utc;
-use sqlx::Row;
 
 use crate::auth::{decode_jwt, extract_bearer_token};
 
@@ -149,34 +148,6 @@ fn extract_identity_id(headers: &HeaderMap) -> Option<String> {
         .get("X-Identity-Id")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string())
-}
-
-/// Check if anonymous access is allowed. If not and user is not authenticated, return error.
-async fn check_anonymous_allowed(
-    pool: &DbPool,
-    headers: &HeaderMap,
-) -> Result<(), StatusCode> {
-    // agentlite parity: a *valid* token authenticates; an invalid/expired token
-    // is treated as unauthenticated (not allowed through). The frontend maps
-    // 403 to "匿名使用已被禁用" itself, so no detail body is needed.
-    if let Some(token) = extract_bearer_token(headers) {
-        if crate::auth::decode_jwt(&token).is_some() {
-            return Ok(());
-        }
-    }
-    // Check allow_anonymous setting
-    let result = sqlx::query("SELECT value_json FROM system_settings WHERE key = 'allow_anonymous'")
-        .fetch_optional(pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if let Some(row) = result {
-        let value_json: String = row.get("value_json");
-        let allow: bool = serde_json::from_str(&value_json).unwrap_or(true);
-        if !allow {
-            return Err(StatusCode::FORBIDDEN);
-        }
-    }
-    Ok(())
 }
 
 /// Resolve identity IDs for conversation queries.
@@ -316,8 +287,6 @@ async fn send_message(
 ) -> Result<AxumJson<MessageResponse>, StatusCode> {
     let pool = &state.db_pool;
     
-    check_anonymous_allowed(pool, &headers).await?;
-
     // Get identity_id from header
     let identity_id = extract_identity_id(&headers)
         .ok_or(StatusCode::UNAUTHORIZED)?;
@@ -1301,8 +1270,6 @@ async fn list_conversations(
     State(state): State<ChatState>,
     headers: HeaderMap,
 ) -> Result<AxumJson<Vec<ConversationResponse>>, StatusCode> {
-    check_anonymous_allowed(&state.db_pool, &headers).await?;
-
     let identity_id = extract_identity_id(&headers)
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
@@ -1338,8 +1305,6 @@ async fn create_conversation_handler(
     headers: HeaderMap,
     Json(request): Json<ConversationCreate>,
 ) -> Result<AxumJson<ConversationResponse>, StatusCode> {
-    check_anonymous_allowed(&state.db_pool, &headers).await?;
-
     let identity_id = extract_identity_id(&headers)
         .ok_or(StatusCode::UNAUTHORIZED)?;
     
@@ -1380,8 +1345,6 @@ async fn get_messages_handler(
     headers: HeaderMap,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<AxumJson<Vec<MessageResponse>>, StatusCode> {
-    check_anonymous_allowed(&state.db_pool, &headers).await?;
-
     let identity_id = extract_identity_id(&headers)
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
@@ -1408,8 +1371,6 @@ async fn get_conversation_running_handler(
     headers: HeaderMap,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<AxumJson<serde_json::Value>, StatusCode> {
-    check_anonymous_allowed(&state.db_pool, &headers).await?;
-
     let identity_id = extract_identity_id(&headers)
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
@@ -1473,8 +1434,6 @@ async fn update_conversation_handler(
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
     payload: Option<Json<ConversationUpdate>>,
 ) -> Result<AxumJson<ConversationResponse>, StatusCode> {
-    check_anonymous_allowed(&state.db_pool, &headers).await?;
-
     let identity_id = extract_identity_id(&headers)
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
@@ -1536,8 +1495,6 @@ async fn delete_conversation_handler(
     axum::extract::Path(id): axum::extract::Path<String>,
     axum::extract::Query(_params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<AxumJson<serde_json::Value>, StatusCode> {
-    check_anonymous_allowed(&state.db_pool, &headers).await?;
-
     let identity_id = extract_identity_id(&headers)
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
