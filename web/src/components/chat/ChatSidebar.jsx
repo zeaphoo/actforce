@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowUpDown,
   Check,
   ChevronDown,
   ChevronRight,
@@ -9,14 +10,20 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
   Users,
   X,
 } from 'lucide-react'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
 import { updateConversationTitle } from '../../lib/api'
@@ -25,7 +32,42 @@ import { useThreadIsRunning } from '../../lib/threadStore'
 import { useI18n } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
 
-const SECTION_KEY = 'actforce:chat-sidebar:sections'
+const PREFS_KEY = 'actforce:chat-sidebar:prefs'
+
+const DEFAULT_PREFS = {
+  channels: { sort: 'default', unreadOnly: false },
+  dms: { sort: 'default', unreadOnly: false },
+  ai: { sort: 'recent', groupBy: 'time', showTime: true },
+}
+
+function readPrefs() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}
+    return {
+      channels: { ...DEFAULT_PREFS.channels, ...(stored.channels || {}) },
+      dms: { ...DEFAULT_PREFS.dms, ...(stored.dms || {}) },
+      ai: { ...DEFAULT_PREFS.ai, ...(stored.ai || {}) },
+    }
+  } catch {
+    return DEFAULT_PREFS
+  }
+}
+
+function timestampOf(value) {
+  if (!value) return 0
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0
+  const numeric = Number(value)
+  if (Number.isFinite(numeric) && String(value).trim() !== '') return numeric
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function channelOrder(a, b) {
+  return (a.position ?? 0) - (b.position ?? 0) || String(a.id).localeCompare(String(b.id))
+}
+
+const SECTION_BUTTON =
+  'grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground'
 
 function RunningDot({ threadId }) {
   const { t } = useI18n()
@@ -34,43 +76,74 @@ function RunningDot({ threadId }) {
   return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title={t('chat.running')} />
 }
 
-function readCollapsed() {
-  try {
-    return JSON.parse(localStorage.getItem(SECTION_KEY) || '{}')
-  } catch {
-    return {}
-  }
-}
-
-function SectionHeader({ id, label, count, collapsed, onToggle, onCreate, createLabel }) {
+function SectionHeader({ label, count, onCreate, createLabel, children }) {
   return (
-    <div className="group/section flex h-8 items-center gap-1 px-2">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-        aria-expanded={!collapsed}
-      >
-        {collapsed ? (
-          <ChevronRight className="h-3 w-3 shrink-0" />
-        ) : (
-          <ChevronDown className="h-3 w-3 shrink-0" />
-        )}
+    <div className="flex h-8 items-center gap-1 pl-2 pr-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
         <span className="truncate">{label}</span>
         {count ? <span className="text-[11px] font-normal tabular-nums opacity-70">{count}</span> : null}
-      </button>
-      {onCreate ? (
-        <button
-          type="button"
-          title={createLabel}
-          aria-label={createLabel}
-          onClick={onCreate}
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-surface-2 hover:text-foreground group-hover/section:opacity-100"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
-      ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        {onCreate ? (
+          <button
+            type="button"
+            title={createLabel}
+            aria-label={createLabel}
+            onClick={onCreate}
+            className={SECTION_BUTTON}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
+        {children}
+      </div>
     </div>
+  )
+}
+
+function SortMenu({ value, options, onChange }) {
+  const { t } = useI18n()
+  const label = t('chat.sidebar.sort')
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" title={label} aria-label={label} className={SECTION_BUTTON}>
+          <ArrowUpDown className="h-3.5 w-3.5" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuLabel>{label}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          {options.map((option) => (
+            <DropdownMenuRadioItem
+              key={option.value}
+              value={option.value}
+              className="h-8 cursor-pointer"
+            >
+              {option.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function DisplayMenu({ children }) {
+  const { t } = useI18n()
+  const label = t('chat.sidebar.display')
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" title={label} aria-label={label} className={SECTION_BUTTON}>
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuLabel>{label}</DropdownMenuLabel>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -133,13 +206,13 @@ export function ChatSidebar({
   onExpand,
   width = 280,
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { user } = useAuth()
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [editingId, setEditingId] = useState(null)
   const [editingValue, setEditingValue] = useState('')
-  const [collapsedSections, setCollapsedSections] = useState(readCollapsed)
+  const [prefs, setPrefs] = useState(readPrefs)
   const inputRef = useRef(null)
   const searchRef = useRef(null)
 
@@ -150,13 +223,13 @@ export function ChatSidebar({
     if (searchOpen) searchRef.current?.focus()
   }, [searchOpen])
 
-  const toggleSection = useCallback((id) => {
-    setCollapsedSections((prev) => {
-      const next = { ...prev, [id]: !prev[id] }
+  const updatePref = useCallback((section, patch) => {
+    setPrefs((prev) => {
+      const next = { ...prev, [section]: { ...prev[section], ...patch } }
       try {
-        localStorage.setItem(SECTION_KEY, JSON.stringify(next))
+        localStorage.setItem(PREFS_KEY, JSON.stringify(next))
       } catch {
-        // Storage can be blocked; the section simply forgets its state.
+        // Storage can be blocked; the preference simply falls back to its default.
       }
       return next
     })
@@ -207,11 +280,100 @@ export function ChatSidebar({
     [channels],
   )
 
-  const filteredChannels = channelSection.filter(
-    (channel) => match(channel.name) || match(channel.topic),
-  )
-  const filteredDms = dmSection.filter((channel) => match(dmLabel(channel)))
-  const filteredAi = aiThreads.filter((thread) => match(titleOf(thread)))
+  const filteredChannels = useMemo(() => {
+    let list = channelSection.filter((channel) => match(channel.name) || match(channel.topic))
+    if (prefs.channels.unreadOnly) list = list.filter((channel) => unreadForChannel(channel.id) > 0)
+    const sorted = [...list]
+    if (prefs.channels.sort === 'name') {
+      sorted.sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)))
+    } else if (prefs.channels.sort === 'unread') {
+      sorted.sort((a, b) => unreadForChannel(b.id) - unreadForChannel(a.id))
+    } else {
+      sorted.sort(channelOrder)
+    }
+    return sorted
+  }, [channelSection, q, prefs.channels, unreadForChannel])
+
+  const filteredDms = useMemo(() => {
+    let list = dmSection.filter((channel) => match(dmLabel(channel)))
+    if (prefs.dms.unreadOnly) list = list.filter((channel) => unreadForChannel(channel.id) > 0)
+    const sorted = [...list]
+    if (prefs.dms.sort === 'name') {
+      sorted.sort((a, b) => dmLabel(a).localeCompare(dmLabel(b)))
+    } else if (prefs.dms.sort === 'unread') {
+      sorted.sort((a, b) => unreadForChannel(b.id) - unreadForChannel(a.id))
+    } else {
+      sorted.sort(channelOrder)
+    }
+    return sorted
+  }, [dmSection, q, prefs.dms, unreadForChannel, dmLabel])
+
+  const sortedAi = useMemo(() => {
+    const list = aiThreads.filter((thread) => match(titleOf(thread)))
+    const sorted = [...list]
+    if (prefs.ai.sort === 'created') {
+      sorted.sort((a, b) => timestampOf(b.createdAt) - timestampOf(a.createdAt))
+    } else if (prefs.ai.sort === 'name') {
+      sorted.sort((a, b) => titleOf(a).localeCompare(titleOf(b)))
+    } else {
+      sorted.sort(
+        (a, b) =>
+          timestampOf(b.updatedAt || b.createdAt) - timestampOf(a.updatedAt || a.createdAt),
+      )
+    }
+    return sorted
+  }, [aiThreads, q, prefs.ai.sort, t])
+
+  const aiGroups = useMemo(() => {
+    if (prefs.ai.groupBy !== 'time') return [{ key: 'all', label: null, items: sortedAi }]
+    const now = new Date()
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const startWeek = startToday - 6 * 24 * 60 * 60 * 1000
+    const today = []
+    const week = []
+    const earlier = []
+    for (const thread of sortedAi) {
+      const ts = timestampOf(thread.updatedAt || thread.createdAt)
+      if (ts >= startToday) today.push(thread)
+      else if (ts >= startWeek) week.push(thread)
+      else earlier.push(thread)
+    }
+    return [
+      { key: 'today', label: t('chat.sidebar.groupToday'), items: today },
+      { key: 'week', label: t('chat.sidebar.groupWeek'), items: week },
+      { key: 'earlier', label: t('chat.sidebar.groupEarlier'), items: earlier },
+    ].filter((group) => group.items.length)
+  }, [sortedAi, prefs.ai.groupBy, t])
+
+  const channelSortOptions = [
+    { value: 'default', label: t('chat.sidebar.sortDefault') },
+    { value: 'name', label: t('chat.sidebar.sortName') },
+    { value: 'unread', label: t('chat.sidebar.sortUnread') },
+  ]
+  const aiSortOptions = [
+    { value: 'recent', label: t('chat.sidebar.sortRecent') },
+    { value: 'created', label: t('chat.sidebar.sortCreated') },
+    { value: 'name', label: t('chat.sidebar.sortName') },
+  ]
+
+  const formatThreadTime = (value) => {
+    const ts = timestampOf(value)
+    if (!ts) return ''
+    const date = new Date(ts)
+    const now = new Date()
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    if (ts >= startToday) {
+      return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(date)
+    }
+    if (ts >= startToday - 24 * 60 * 60 * 1000) return t('time.yesterday')
+    const sameYear = date.getFullYear() === now.getFullYear()
+    return new Intl.DateTimeFormat(
+      locale,
+      sameYear
+        ? { month: 'numeric', day: 'numeric' }
+        : { year: 'numeric', month: 'numeric', day: 'numeric' },
+    ).format(date)
+  }
 
   const startRename = (event, thread) => {
     event.stopPropagation()
@@ -268,42 +430,45 @@ export function ChatSidebar({
           mobileOpen ? 'max-[899px]:translate-x-0' : 'max-[899px]:-translate-x-full',
         )}
       >
-        <div className="flex flex-col gap-2 px-3 pb-2 pt-3">
+        <div className="flex flex-col gap-1.5 px-2 pb-2 pt-2">
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onCreateConversation?.()}
-              className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3 text-[13px] font-medium text-foreground shadow-[0_1px_2px_hsl(0_0%_0%_/_0.04)] transition-colors duration-150 hover:border-border-strong hover:bg-surface-2"
-            >
-              <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="truncate">{t('chat.new')}</span>
-            </button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  title={t('chat.newMenu')}
-                  aria-label={t('chat.newMenu')}
-                  className="grid h-9 w-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-44">
-                <DropdownMenuItem className="h-8 cursor-pointer" onClick={() => onCreateConversation?.()}>
-                  <MessageSquare className="h-4 w-4 text-muted-foreground" />
-                  {t('chat.new')}
-                </DropdownMenuItem>
-                <DropdownMenuItem className="h-8 cursor-pointer" onClick={() => onCreateChannel?.()}>
-                  <Hash className="h-4 w-4 text-muted-foreground" />
-                  {t('chat.newChannel')}
-                </DropdownMenuItem>
-                <DropdownMenuItem className="h-8 cursor-pointer" onClick={() => onCreateDm?.()}>
-                  <Users className="h-4 w-4 text-muted-foreground" />
-                  {t('chat.newDm')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <div className="flex shrink-0 items-center rounded-lg bg-surface-2/70 p-0.5">
+              <button
+                type="button"
+                onClick={() => onCreateConversation?.()}
+                className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-foreground transition-colors hover:bg-card"
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{t('chat.new')}</span>
+              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    title={t('chat.newMenu')}
+                    aria-label={t('chat.newMenu')}
+                    className="grid h-7 w-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-44">
+                  <DropdownMenuItem className="h-8 cursor-pointer" onClick={() => onCreateConversation?.()}>
+                    <MessageSquare className="h-4 w-4 text-muted-foreground" />
+                    {t('chat.new')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className="h-8 cursor-pointer" onClick={() => onCreateChannel?.()}>
+                    <Hash className="h-4 w-4 text-muted-foreground" />
+                    {t('chat.newChannel')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className="h-8 cursor-pointer" onClick={() => onCreateDm?.()}>
+                    <Users className="h-4 w-4 text-muted-foreground" />
+                    {t('chat.newDm')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+            <div className="flex-1" />
             <button
               type="button"
               onClick={() => {
@@ -318,7 +483,7 @@ export function ChatSidebar({
               aria-label={t('chat.search')}
               aria-expanded={searchOpen}
               className={cn(
-                'grid h-9 w-8 shrink-0 place-items-center rounded-md transition-colors hover:bg-surface-2 hover:text-foreground',
+                'grid h-8 w-8 shrink-0 place-items-center rounded-md transition-colors hover:bg-surface-2 hover:text-foreground',
                 searchOpen ? 'bg-surface-2 text-foreground' : 'text-muted-foreground',
               )}
             >
@@ -329,7 +494,7 @@ export function ChatSidebar({
               onClick={onCloseMobile}
               title={t('common.close')}
               aria-label={t('common.close')}
-              className="grid h-9 w-9 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground min-[900px]:hidden"
+              className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground min-[900px]:hidden"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -372,173 +537,258 @@ export function ChatSidebar({
           ) : null}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
+        <div
+          className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-2"
+          style={{ scrollbarGutter: 'stable' }}
+        >
           {/* Channels */}
           <SectionHeader
-            id="channels"
             label={t('chat.sections.channels')}
             count={filteredChannels.length || null}
-            collapsed={Boolean(collapsedSections.channels)}
-            onToggle={() => toggleSection('channels')}
             onCreate={onCreateChannel}
             createLabel={t('chat.newChannel')}
-          />
-          {!collapsedSections.channels ? (
-            filteredChannels.length ? (
-              filteredChannels.map((channel) => (
-                <Row
-                  key={channel.id}
-                  active={channel.id === activeChannelId}
-                  icon={
-                    channel.kind === 'support' ? (
-                      <LifeBuoy className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-                    ) : (
-                      <Hash className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-                    )
+          >
+            <SortMenu
+              value={prefs.channels.sort}
+              options={channelSortOptions}
+              onChange={(value) => updatePref('channels', { sort: value })}
+            />
+            <DisplayMenu>
+              <DropdownMenuCheckboxItem
+                className="h-8 cursor-pointer"
+                checked={prefs.channels.unreadOnly}
+                onCheckedChange={(checked) =>
+                  updatePref('channels', { unreadOnly: Boolean(checked) })
+                }
+              >
+                {t('chat.sidebar.unreadOnly')}
+              </DropdownMenuCheckboxItem>
+            </DisplayMenu>
+          </SectionHeader>
+          {filteredChannels.length ? (
+            filteredChannels.map((channel) => (
+              <Row
+                key={channel.id}
+                active={channel.id === activeChannelId}
+                icon={
+                  channel.kind === 'support' ? (
+                    <LifeBuoy className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                  ) : (
+                    <Hash className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                  )
+                }
+                label={channel.name || channel.id}
+                trailing={<UnreadBadge count={unreadForChannel(channel.id)} />}
+                onClick={() => select(() => onSelectChannel?.(channel.id))}
+              />
+            ))
+          ) : (
+            <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
+              {q
+                ? t('chat.searchEmpty')
+                : prefs.channels.unreadOnly
+                  ? t('chat.sidebar.noUnread')
+                  : t('chat.empty.channels')}
+            </p>
+          )}
+
+          {/* Direct messages */}
+          <div className="mt-3">
+            <SectionHeader
+              label={t('chat.sections.dms')}
+              count={filteredDms.length || null}
+              onCreate={onCreateDm}
+              createLabel={t('chat.newDm')}
+            >
+              <SortMenu
+                value={prefs.dms.sort}
+                options={channelSortOptions}
+                onChange={(value) => updatePref('dms', { sort: value })}
+              />
+              <DisplayMenu>
+                <DropdownMenuCheckboxItem
+                  className="h-8 cursor-pointer"
+                  checked={prefs.dms.unreadOnly}
+                  onCheckedChange={(checked) =>
+                    updatePref('dms', { unreadOnly: Boolean(checked) })
                   }
-                  label={channel.name || channel.id}
-                  trailing={<UnreadBadge count={unreadForChannel(channel.id)} />}
-                  onClick={() => select(() => onSelectChannel?.(channel.id))}
-                />
-              ))
+                >
+                  {t('chat.sidebar.unreadOnly')}
+                </DropdownMenuCheckboxItem>
+              </DisplayMenu>
+            </SectionHeader>
+            {filteredDms.length ? (
+              filteredDms.map((channel) => {
+                const label = dmLabel(channel)
+                return (
+                  <Row
+                    key={channel.id}
+                    active={channel.id === activeChannelId}
+                    icon={
+                      channel.kind === 'group_dm' ? (
+                        <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                      ) : (
+                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-surface-2 text-[10px] font-semibold text-muted-foreground">
+                          {(label || '?').slice(0, 1).toUpperCase()}
+                        </span>
+                      )
+                    }
+                    label={label}
+                    trailing={<UnreadBadge count={unreadForChannel(channel.id)} />}
+                    onClick={() => select(() => onSelectChannel?.(channel.id))}
+                  />
+                )
+              })
             ) : (
-              <p className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('chat.empty.channels')}</p>
-            )
-          ) : null}
+              <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
+                {q
+                  ? t('chat.searchEmpty')
+                  : prefs.dms.unreadOnly
+                    ? t('chat.sidebar.noUnread')
+                    : t('chat.empty.dms')}
+              </p>
+            )}
+          </div>
 
           {/* AI conversations */}
           <div className="mt-3">
             <SectionHeader
-              id="ai"
               label={t('chat.sections.conversations')}
-              count={filteredAi.length || null}
-              collapsed={Boolean(collapsedSections.ai)}
-              onToggle={() => toggleSection('ai')}
+              count={sortedAi.length || null}
               onCreate={onCreateConversation}
               createLabel={t('chat.new')}
-            />
-            {!collapsedSections.ai ? (
-              loadingAi ? (
-                <div className="space-y-1 px-1 py-1">
-                  {[0, 1, 2].map((index) => (
-                    <div key={index} className="h-9 animate-pulse rounded-md bg-surface-2" />
-                  ))}
-                </div>
-              ) : filteredAi.length ? (
-                filteredAi.map((thread) => (
-                  <Row
-                    key={thread.id}
-                    active={String(thread.id) === String(activeAiThreadId)}
-                    icon={<MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />}
-                    onClick={() => select(() => onSelectAiThread?.(thread.id))}
-                    trailing={
-                      editingId === thread.id ? (
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            saveRename(thread)
-                          }}
-                          className="grid h-6 w-6 place-items-center rounded-md hover:bg-surface-2"
-                          aria-label={t('common.save')}
-                        >
-                          <Check className="h-3 w-3" />
-                        </button>
-                      ) : (
-                        <span className="hidden items-center gap-0.5 group-hover:flex">
-                          <button
-                            type="button"
-                            onClick={(event) => startRename(event, thread)}
-                            title={t('common.rename')}
-                            aria-label={t('common.rename')}
-                            className="grid h-6 w-6 place-items-center rounded-md hover:bg-card"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onDeleteConversation?.(thread)
+            >
+              <SortMenu
+                value={prefs.ai.sort}
+                options={aiSortOptions}
+                onChange={(value) => updatePref('ai', { sort: value })}
+              />
+              <DisplayMenu>
+                <DropdownMenuLabel className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-muted-foreground/80">
+                  {t('chat.sidebar.groupBy')}
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={prefs.ai.groupBy}
+                  onValueChange={(value) => updatePref('ai', { groupBy: value })}
+                >
+                  <DropdownMenuRadioItem value="time" className="h-8 cursor-pointer">
+                    {t('chat.sidebar.groupTime')}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="none" className="h-8 cursor-pointer">
+                    {t('chat.sidebar.groupNone')}
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  className="h-8 cursor-pointer"
+                  checked={prefs.ai.showTime}
+                  onCheckedChange={(checked) =>
+                    updatePref('ai', { showTime: Boolean(checked) })
+                  }
+                >
+                  {t('chat.sidebar.showTime')}
+                </DropdownMenuCheckboxItem>
+              </DisplayMenu>
+            </SectionHeader>
+            {loadingAi ? (
+              <div className="space-y-1 px-1 py-1">
+                {[0, 1, 2].map((index) => (
+                  <div key={index} className="h-9 animate-pulse rounded-md bg-surface-2" />
+                ))}
+              </div>
+            ) : sortedAi.length ? (
+              aiGroups.map((group) => (
+                <div key={group.key}>
+                  {group.label ? (
+                    <div className="px-2.5 pb-1 pt-2 text-[11px] font-medium text-muted-foreground/75">
+                      {group.label}
+                    </div>
+                  ) : null}
+                  {group.items.map((thread) => {
+                    const timeLabel = prefs.ai.showTime
+                      ? formatThreadTime(thread.updatedAt || thread.createdAt)
+                      : ''
+                    return (
+                      <Row
+                        key={thread.id}
+                        active={String(thread.id) === String(activeAiThreadId)}
+                        icon={
+                          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                        }
+                        onClick={() => select(() => onSelectAiThread?.(thread.id))}
+                        trailing={
+                          <>
+                            {timeLabel && editingId !== thread.id ? (
+                              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/70 group-hover:hidden">
+                                {timeLabel}
+                              </span>
+                            ) : null}
+                            {editingId === thread.id ? (
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  saveRename(thread)
+                                }}
+                                className="grid h-6 w-6 place-items-center rounded-md hover:bg-surface-2"
+                                aria-label={t('common.save')}
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                            ) : (
+                              <span className="hidden items-center gap-0.5 group-hover:flex">
+                                <button
+                                  type="button"
+                                  onClick={(event) => startRename(event, thread)}
+                                  title={t('common.rename')}
+                                  aria-label={t('common.rename')}
+                                  className="grid h-6 w-6 place-items-center rounded-md hover:bg-card"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    onDeleteConversation?.(thread)
+                                  }}
+                                  title={t('common.delete')}
+                                  aria-label={t('common.delete')}
+                                  className="grid h-6 w-6 place-items-center rounded-md hover:bg-card hover:text-destructive"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </span>
+                            )}
+                            <RunningDot threadId={thread.id} />
+                          </>
+                        }
+                      >
+                        {editingId === thread.id ? (
+                          <input
+                            ref={inputRef}
+                            value={editingValue}
+                            onChange={(event) => setEditingValue(event.target.value)}
+                            onClick={(event) => event.stopPropagation()}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') saveRename(thread)
+                              if (event.key === 'Escape') setEditingId(null)
                             }}
-                            title={t('common.delete')}
-                            aria-label={t('common.delete')}
-                            className="grid h-6 w-6 place-items-center rounded-md hover:bg-card hover:text-destructive"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </span>
-                      )
-                    }
-                  >
-                    {editingId === thread.id ? (
-                      <input
-                        ref={inputRef}
-                        value={editingValue}
-                        onChange={(event) => setEditingValue(event.target.value)}
-                        onClick={(event) => event.stopPropagation()}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') saveRename(thread)
-                          if (event.key === 'Escape') setEditingId(null)
-                        }}
-                        className="h-6 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-[12px] outline-none focus:border-primary"
-                      />
-                    ) : (
-                      <span className="min-w-0 flex-1 truncate">{titleOf(thread)}</span>
-                    )}
-                    <RunningDot threadId={thread.id} />
-                  </Row>
-                ))
-              ) : (
-                <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
-                  {q ? t('chat.searchEmpty') : t('chat.empty.conversations')}
-                </p>
-              )
-            ) : null}
-          </div>
-
-          <div className="mt-3">
-          {/* Direct messages */}
-          <div className="mt-3">
-            <SectionHeader
-              id="dms"
-              label={t('chat.sections.dms')}
-              count={filteredDms.length || null}
-              collapsed={Boolean(collapsedSections.dms)}
-              onToggle={() => toggleSection('dms')}
-              onCreate={onCreateDm}
-              createLabel={t('chat.newDm')}
-            />
-            {!collapsedSections.dms ? (
-              filteredDms.length ? (
-              filteredDms.map((channel) => {
-                  const others = (channel.recipients || []).filter((id) => id !== myIdentity)
-                  const label = dmLabel(channel)
-                  return (
-                    <Row
-                      key={channel.id}
-                      active={channel.id === activeChannelId}
-                      icon={
-                        channel.kind === 'group_dm' ? (
-                          <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                            className="h-6 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-[12px] outline-none focus:border-primary"
+                          />
                         ) : (
-                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-surface-2 text-[10px] font-semibold text-muted-foreground">
-                            {(label || '?').slice(0, 1).toUpperCase()}
-                          </span>
-                        )
-                      }
-                      label={label}
-                      trailing={<UnreadBadge count={unreadForChannel(channel.id)} />}
-                      onClick={() => select(() => onSelectChannel?.(channel.id))}
-                    />
-                  )
-                })
-              ) : (
-                <p className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('chat.empty.dms')}</p>
-              )
-            ) : null}
-          </div>
-
+                          <span className="min-w-0 flex-1 truncate">{titleOf(thread)}</span>
+                        )}
+                      </Row>
+                    )
+                  })}
+                </div>
+              ))
+            ) : (
+              <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
+                {q ? t('chat.searchEmpty') : t('chat.empty.conversations')}
+              </p>
+            )}
           </div>
         </div>
 
