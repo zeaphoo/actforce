@@ -84,7 +84,7 @@ export function SystemSettings({ onError, onSuccess }) {
         <h3 className="font-medium text-foreground mb-4">{lt('数据保留')}</h3>
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-foreground mb-2">{lt('对话历史记录保留时间（天）')}</label>
+            <label className="block text-sm font-medium text-foreground mb-2">{lt('会话历史记录保留时间（天）')}</label>
             {isLoading ? (
               <p className="text-sm text-muted-foreground">{lt('加载中...')}</p>
             ) : (
@@ -98,7 +98,7 @@ export function SystemSettings({ onError, onSuccess }) {
                   min={0}
                   placeholder={lt('0 表示永久保留')}
                 />
-                <p className="text-xs text-muted-foreground mt-1">{lt('设置为 0 表示永久保留对话历史')}</p>
+                <p className="text-xs text-muted-foreground mt-1">{lt('设置为 0 表示永久保留会话历史')}</p>
               </>
             )}
           </div>

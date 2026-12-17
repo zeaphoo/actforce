@@ -561,7 +561,7 @@ export const useThreadStore = create((set, get) => ({
         currentThreadId = String(newConversation.id)
         onThreadCreated?.({
           id: currentThreadId,
-          title: newConversation.title || '新对话',
+          title: newConversation.title || '新会话',
           createdAt: newConversation.created_at,
           updatedAt: newConversation.updated_at,
           llmModelId: newConversation.llm_model_id || null,

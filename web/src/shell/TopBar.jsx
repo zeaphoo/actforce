@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
-import { Check, HardDrive, MessageSquareText, Moon, MoreHorizontal, Search, Sun, Monitor } from 'lucide-react'
+import { Check, HardDrive, MessageSquareText, Moon, MoreHorizontal, Search, Settings, Sun, Monitor } from 'lucide-react'
 import { useAppConfig } from '../lib/AppConfigContext'
 import { useI18n } from '../lib/i18n'
 import { useTheme } from '../lib/theme'
@@ -295,6 +295,20 @@ export function TopBar() {
           <LanguageMenu />
           <ThemeMenu />
           {headerActions}
+          <Link
+            to="/settings/profile"
+            state={{ from: location.pathname + location.search }}
+            title={t('common.settings')}
+            aria-label={t('common.settings')}
+            className={cn(
+              'grid h-8 w-8 place-items-center rounded-md transition-colors duration-150',
+              location.pathname.startsWith('/settings')
+                ? 'bg-surface-2 text-foreground'
+                : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+            )}
+          >
+            <Settings className="h-4 w-4" />
+          </Link>
           <UserMenu />
         </div>
       </header>

@@ -78,12 +78,18 @@ function RunningDot({ threadId }) {
 
 function SectionHeader({ label, count, onCreate, createLabel, children }) {
   return (
-    <div className="flex h-8 items-center gap-1 pl-2 pr-2">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
-        <span className="truncate">{label}</span>
-        {count ? <span className="text-[11px] font-normal tabular-nums opacity-70">{count}</span> : null}
+    <div className="group/section flex h-7 items-center gap-1 pl-2 pr-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="truncate text-[11px] font-semibold tracking-[0.05em] text-muted-foreground/80 transition-colors group-hover/section:text-muted-foreground">
+          {label}
+        </span>
+        {count ? (
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-surface-2/80 px-1 text-[10px] font-medium leading-none tabular-nums text-muted-foreground/70">
+            {count}
+          </span>
+        ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-0.5 opacity-45 transition-opacity duration-150 group-hover/section:opacity-100 group-focus-within/section:opacity-100">
         {onCreate ? (
           <button
             type="button"
@@ -266,7 +272,7 @@ export function ChatSidebar({
   )
 
   const titleOf = (thread) =>
-    !thread.title || thread.title === '新对话' ? t('chat.untitled') : thread.title
+    !thread.title || thread.title === '新会话' ? t('chat.untitled') : thread.title
 
   const q = query.trim().toLowerCase()
   const match = (text) => !q || String(text || '').toLowerCase().includes(q)
@@ -593,7 +599,7 @@ export function ChatSidebar({
           )}
 
           {/* Direct messages */}
-          <div className="mt-3">
+          <div className="mt-2 border-t border-border/60 pt-2">
             <SectionHeader
               label={t('chat.sections.dms')}
               count={filteredDms.length || null}
@@ -651,7 +657,7 @@ export function ChatSidebar({
           </div>
 
           {/* AI conversations */}
-          <div className="mt-3">
+          <div className="mt-2 border-t border-border/60 pt-2">
             <SectionHeader
               label={t('chat.sections.conversations')}
               count={sortedAi.length || null}

@@ -56,7 +56,7 @@ export default function ChatPage() {
   )
 
   const title =
-    !activeThread?.title || activeThread.title === '新对话'
+    !activeThread?.title || activeThread.title === '新会话'
       ? t('chat.new')
       : activeThread.title
 
@@ -256,7 +256,7 @@ export default function ChatPage() {
         onConfirm={confirmDelete}
         title={t('chat.deleteTitle')}
         message={t('chat.deleteMessage', {
-          title: !deleteTarget?.title || deleteTarget.title === '新对话' ? t('chat.untitled') : deleteTarget.title,
+          title: !deleteTarget?.title || deleteTarget.title === '新会话' ? t('chat.untitled') : deleteTarget.title,
         })}
         confirmText={t('common.delete')}
         cancelText={t('common.cancel')}
