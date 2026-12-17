@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, NavLink } from 'react-router-dom'
-import { Check, MessageSquareText, Moon, Search, Sun, Monitor } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, NavLink, useLocation } from 'react-router-dom'
+import { Check, HardDrive, MessageSquareText, Moon, MoreHorizontal, Search, Sun, Monitor } from 'lucide-react'
 import { useAppConfig } from '../lib/AppConfigContext'
 import { useI18n } from '../lib/i18n'
 import { useTheme } from '../lib/theme'
@@ -20,6 +20,17 @@ const BUILTIN_NAV = [
   { id: 'chat', path: '/chat', labelKey: 'nav.chat', icon: MessageSquareText, order: 10 },
 ]
 
+function isNavPathActive(itemPath, pathname) {
+  if (!itemPath) return false
+  const base = itemPath.split(/[?#]/)[0]
+  if (base === '/') return pathname === '/'
+  return pathname === base || pathname.startsWith(`${base}/`)
+}
+
+function navItemLabel(item, t) {
+  return item.labelKey ? t(item.labelKey) : item.label
+}
+
 function useNavItems() {
   const { navItems: extra = [] } = useExtensions()
   return useMemo(() => {
@@ -31,6 +42,63 @@ function useNavItems() {
     }
     return items.sort((a, b) => (a.order ?? 100) - (b.order ?? 100))
   }, [extra])
+}
+
+function LocalConnectionTag({ productName }) {
+  const { t } = useI18n()
+  return (
+    <span
+      title={t('nav.connectionTooltip', { product: productName })}
+      className="flex h-7 min-w-[96px] max-w-[220px] shrink-0 items-center justify-between gap-2 rounded-md border border-border bg-surface-1 px-2 text-[12px] font-medium text-foreground"
+    >
+      <span className="flex min-w-0 items-center gap-1.5">
+        <HardDrive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="truncate">{t('nav.local')}</span>
+      </span>
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
+    </span>
+  )
+}
+
+function AllTabsMenu({ items }) {
+  const { t } = useI18n()
+  const location = useLocation()
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          title={t('nav.allTabs')}
+          aria-label={t('nav.allTabs')}
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-surface-2 hover:text-foreground"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuLabel className="px-2.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+          {t('nav.allTabs')}
+        </DropdownMenuLabel>
+        {items.map((item) => {
+          const Icon = item.icon
+          const active = isNavPathActive(item.path, location.pathname)
+          return (
+            <DropdownMenuItem
+              key={item.id || item.path}
+              asChild
+              className={cn('h-8 cursor-pointer text-[13px]', active && 'font-medium')}
+            >
+              <Link to={item.path}>
+                {Icon ? <Icon className="h-4 w-4 text-muted-foreground" /> : null}
+                <span className="flex-1 truncate">{navItemLabel(item, t)}</span>
+                {active ? <Check className="h-3.5 w-3.5 text-primary-text" /> : null}
+              </Link>
+            </DropdownMenuItem>
+          )
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 }
 
 function ThemeMenu() {
@@ -116,6 +184,8 @@ export function TopBar() {
   const { productName, ui } = useAppConfig()
   const { headerActions } = useExtensions()
   const navItems = useNavItems()
+  const location = useLocation()
+  const navRef = useRef(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [logoError, setLogoError] = useState(false)
   const logoUrl = ui?.logo_url || '/actforce-logo-a0.svg'
@@ -131,10 +201,19 @@ export function TopBar() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  useEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const active = nav.querySelector('[aria-current="page"]')
+    if (active && typeof active.scrollIntoView === 'function') {
+      active.scrollIntoView({ block: 'nearest', inline: 'center' })
+    }
+  }, [location.pathname, navItems])
+
   return (
     <>
-      <header className="flex h-topbar shrink-0 items-center gap-2 border-b border-border bg-card px-4">
-        <Link to="/chat" className="flex min-w-0 items-center gap-2 rounded-md pr-1.5">
+      <header className="flex h-topbar shrink-0 items-center gap-3 border-b border-border bg-card px-4">
+        <Link to="/chat" className="flex shrink-0 items-center gap-2 rounded-md">
           {!logoError ? (
             <img
               src={logoUrl}
@@ -143,42 +222,56 @@ export function TopBar() {
               onError={() => setLogoError(true)}
             />
           ) : null}
-          <span className="hidden truncate text-[14px] font-semibold tracking-[-0.01em] sm:inline">{productName}</span>
+          <span className="hidden max-w-[180px] truncate text-[14px] font-semibold tracking-[-0.01em] md:inline-block">{productName}</span>
         </Link>
 
-        <nav className="flex h-full items-center gap-1" aria-label="Primary">
-          {navItems.map((item) => {
-            const Icon = item.icon
-            return (
-              <NavLink
-                key={item.id || item.path}
-                to={item.path}
-                className={({ isActive }) =>
-                  cn(
-                    'relative flex h-full items-center gap-1.5 px-2.5 text-[13px] transition-colors duration-150',
-                    isActive
-                      ? 'font-medium text-foreground'
-                      : 'text-muted-foreground hover:bg-surface-1 hover:text-foreground',
-                  )
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    {Icon ? <Icon className="h-4 w-4" /> : null}
-                    <span className="hidden sm:inline">{item.labelKey ? t(item.labelKey) : item.label}</span>
-                    {isActive ? (
-                      <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary" />
-                    ) : null}
-                  </>
-                )}
-              </NavLink>
-            )
-          })}
-        </nav>
+        <LocalConnectionTag productName={productName} />
 
-        <div className="flex-1" />
+        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
 
-        <div className="flex items-center gap-0.5">
+        <div className="flex h-full min-w-0 flex-1 items-center gap-1">
+          <nav
+            ref={navRef}
+            className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            aria-label={t('nav.primary')}
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon
+              const label = navItemLabel(item, t)
+              return (
+                <NavLink
+                  key={item.id || item.path}
+                  to={item.path}
+                  title={label}
+                  aria-label={label}
+                  className="group relative flex h-full shrink-0 items-center px-0.5"
+                >
+                  {({ isActive }) => (
+                    <>
+                      <span
+                        className={cn(
+                          'flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] transition-colors duration-150',
+                          isActive
+                            ? 'font-medium text-foreground'
+                            : 'text-muted-foreground group-hover:bg-surface-2 group-hover:text-foreground',
+                        )}
+                      >
+                        {Icon ? <Icon className="h-4 w-4 shrink-0" /> : null}
+                        <span className="hidden sm:inline">{label}</span>
+                      </span>
+                      {isActive ? (
+                        <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary" />
+                      ) : null}
+                    </>
+                  )}
+                </NavLink>
+              )
+            })}
+          </nav>
+          {navItems.length > 1 ? <AllTabsMenu items={navItems} /> : null}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}

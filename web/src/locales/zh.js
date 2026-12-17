@@ -43,6 +43,10 @@ const zh = {
     files: '文件',
     search: '搜索',
     searchPlaceholder: '搜索或跳转…',
+    primary: '主导航',
+    local: '本地',
+    connectionTooltip: '当前连接：{{product}} · 本地（此设备）',
+    allTabs: '全部标签',
   },
   app: {
     loading: '加载中…',

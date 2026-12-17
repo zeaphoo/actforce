@@ -43,6 +43,10 @@ const en = {
     files: 'Files',
     search: 'Search',
     searchPlaceholder: 'Search or jump to…',
+    primary: 'Primary navigation',
+    local: 'Local',
+    connectionTooltip: 'Current connection: {{product}} · Local (this device)',
+    allTabs: 'All tabs',
   },
   app: {
     loading: 'Loading…',
