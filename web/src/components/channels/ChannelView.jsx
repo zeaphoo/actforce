@@ -3,8 +3,6 @@ import {
   Archive,
   ArchiveRestore,
   ChevronLeft,
-  Hash,
-  LifeBuoy,
   Loader2,
   Lock,
   MessageSquarePlus,
@@ -23,6 +21,7 @@ import { useChannelsStore } from '../../lib/channels/useChannels'
 import * as supportApi from '../../lib/support'
 import { useI18n } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
+import { ChannelIcon } from './ChannelIcon'
 import { ChannelSettingsDialog } from './ChannelSettingsDialog'
 import { toast } from '../Toast'
 
@@ -456,7 +455,12 @@ export function ChannelView({
           >
             {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeft className="h-4 w-4" />}
           </button>
-          <Hash className="h-4 w-4 text-muted-foreground" />
+          <ChannelIcon
+            kind={channel.kind}
+            icon={channel.icon}
+            color={channel.icon_color}
+            size="md"
+          />
           <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
             {channel.name || channel.id}
           </span>

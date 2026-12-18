@@ -6,6 +6,7 @@
 
 pub mod error;
 pub mod hub;
+pub mod icons;
 pub mod kinds;
 pub mod models;
 pub mod routes;

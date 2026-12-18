@@ -26,6 +26,8 @@ struct ChannelRow {
     id: String,
     kind: String,
     name: Option<String>,
+    icon: Option<String>,
+    icon_color: Option<String>,
     topic: Option<String>,
     position: i64,
     owner_identity_id: String,
@@ -102,6 +104,8 @@ impl From<ChannelRow> for Channel {
             id: row.id,
             kind: ChannelKind::parse(&row.kind).unwrap_or_default(),
             name: row.name,
+            icon: row.icon,
+            icon_color: row.icon_color,
             topic: row.topic,
             position: row.position as i32,
             owner_identity_id: row.owner_identity_id,
@@ -233,6 +237,8 @@ pub struct NewChannel<'a> {
     pub owner_identity_id: &'a str,
     pub kind: ChannelKind,
     pub name: Option<&'a str>,
+    pub icon: Option<&'a str>,
+    pub icon_color: Option<&'a str>,
     pub topic: Option<&'a str>,
     pub position: i32,
     pub recipients: &'a [String],
@@ -252,14 +258,16 @@ pub async fn create_channel(
     sqlx::query(
         r#"
         INSERT INTO channels
-            (id, kind, name, topic, position, owner_identity_id, last_message_id, recipients,
+            (id, kind, name, icon, icon_color, topic, position, owner_identity_id, last_message_id, recipients,
              settings, agent, appearance, archived, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, '{}', '{}', 0, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, '{}', '{}', 0, ?, ?)
         "#,
     )
     .bind(&id)
     .bind(new.kind.as_str())
     .bind(new.name)
+    .bind(new.icon)
+    .bind(new.icon_color)
     .bind(new.topic)
     .bind(new.position)
     .bind(new.owner_identity_id)
@@ -319,6 +327,8 @@ pub async fn get_channel(
 #[derive(Default)]
 pub struct ChannelUpdate<'a> {
     pub name: Option<&'a str>,
+    pub icon: Option<Option<&'a str>>,
+    pub icon_color: Option<Option<&'a str>>,
     pub topic: Option<&'a str>,
     pub position: Option<i32>,
     pub archived: Option<bool>,
@@ -339,6 +349,14 @@ pub async fn update_channel(
     };
 
     let name = update.name.or(current.name.as_deref());
+    let icon = match update.icon {
+        Some(value) => value,
+        None => current.icon.as_deref(),
+    };
+    let icon_color = match update.icon_color {
+        Some(value) => value,
+        None => current.icon_color.as_deref(),
+    };
     let topic = update.topic.or(current.topic.as_deref());
     let position = update.position.unwrap_or(current.position);
     let archived = update.archived.unwrap_or(current.archived);
@@ -351,8 +369,10 @@ pub async fn update_channel(
     let now = now_iso();
 
     sqlx::query(
-        "UPDATE channels SET name = ?, topic = ?, position = ?, archived = ?, settings = ?, agent = ?, appearance = ?, updated_at = ? WHERE id = ?",
+        "UPDATE channels SET icon = ?, icon_color = ?, name = ?, topic = ?, position = ?, archived = ?, settings = ?, agent = ?, appearance = ?, updated_at = ? WHERE id = ?",
     )
+    .bind(icon)
+    .bind(icon_color)
     .bind(name)
     .bind(topic)
     .bind(position)
@@ -1014,6 +1034,8 @@ mod tests {
             owner_identity_id: "ui_owner",
             kind: ChannelKind::Chat,
             name: Some(name),
+            icon: None,
+            icon_color: None,
             topic: None,
             position: 0,
             recipients: &[],

@@ -491,6 +491,8 @@ pub(crate) async fn create_support_channel_for_test(pool: &DbPool, name: &str) -
             owner_identity_id: "ui_owner",
             kind: crate::channels::models::ChannelKind::Support,
             name: Some(name),
+            icon: None,
+            icon_color: None,
             topic: None,
             position: 0,
             recipients: &[],

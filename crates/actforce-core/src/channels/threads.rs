@@ -663,6 +663,8 @@ mod tests {
                 owner_identity_id: "ui_owner",
                 kind,
                 name: Some(name),
+                icon: None,
+            icon_color: None,
                 topic: None,
                 position: 0,
                 recipients: &[],

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Plus, Key, UserX, UserCheck, Trash2, X } from 'lucide-react'
 import { UserAvatar } from './UserAvatar'
 import { getAuthHeaders, md5 } from '../lib/auth'
+import { useAppConfig } from '../lib/AppConfigContext'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useLegacyT } from '../lib/legacy'
 
@@ -173,6 +174,7 @@ function AddUserDialog({ isOpen, onClose, onConfirm }) {
  */
 export function UserManagement({ onError, onSuccess }) {
   const lt = useLegacyT()
+  const { refreshConfig } = useAppConfig()
   const [users, setUsers] = useState([])
   const [isLoading, setIsLoading] = useState(false)
   const [isAddUserOpen, setIsAddUserOpen] = useState(false)
@@ -218,6 +220,7 @@ export function UserManagement({ onError, onSuccess }) {
       onSuccess(lt('用户创建成功'))
       setIsAddUserOpen(false)
       fetchUsers()
+      refreshConfig?.()
     } catch (e) {
       onError(e.message)
     }
@@ -238,6 +241,7 @@ export function UserManagement({ onError, onSuccess }) {
       
       onSuccess(lt('用户更新成功'))
       fetchUsers()
+      refreshConfig?.()
     } catch (e) {
       onError(e.message)
     }
@@ -285,6 +289,7 @@ export function UserManagement({ onError, onSuccess }) {
       
       onSuccess(lt('用户已删除'))
       fetchUsers()
+      refreshConfig?.()
     } catch (e) {
       onError(e.message)
     }

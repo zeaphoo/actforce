@@ -82,6 +82,10 @@ pub struct Channel {
     pub id: String,
     pub kind: ChannelKind,
     pub name: Option<String>,
+    /// Preset icon id from `channels::icons`; `None` falls back to the kind default.
+    pub icon: Option<String>,
+    /// Preset icon color id from `channels::icons`; `None` uses the neutral default.
+    pub icon_color: Option<String>,
     pub topic: Option<String>,
     pub position: i32,
     pub owner_identity_id: String,
@@ -193,6 +197,8 @@ pub struct ChannelCreateRequest {
     /// instead of axum's generic 422 body rejection.
     pub kind: Option<String>,
     pub name: Option<String>,
+    pub icon: Option<String>,
+    pub icon_color: Option<String>,
     pub topic: Option<String>,
     pub position: Option<i32>,
     pub recipients: Option<Vec<String>>,
@@ -202,6 +208,12 @@ pub struct ChannelCreateRequest {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChannelUpdateRequest {
     pub name: Option<String>,
+    /// `Some(None)` clears the custom icon (fall back to kind default).
+    #[serde(default)]
+    pub icon: Option<Option<String>>,
+    /// `Some(None)` clears the custom icon color (fall back to neutral).
+    #[serde(default)]
+    pub icon_color: Option<Option<String>>,
     pub topic: Option<String>,
     pub position: Option<i32>,
     pub archived: Option<bool>,

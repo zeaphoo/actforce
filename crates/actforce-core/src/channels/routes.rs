@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use crate::channels::error::ChannelsError;
+use crate::channels::icons;
 use crate::channels::kinds;
 use crate::channels::models::{
     Channel, ChannelCreateRequest, ChannelEvent, ChannelKind, ChannelMessage,
@@ -240,6 +241,25 @@ pub async fn create(
         }
     }
 
+    let icon = request
+        .icon
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(icon) = icon {
+        icons::validate_icon(icon)
+            .map_err(|reason| ChannelsError::bad_request("invalid_icon", reason))?;
+    }
+    let icon_color = request
+        .icon_color
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(color) = icon_color {
+        icons::validate_icon_color(color)
+            .map_err(|reason| ChannelsError::bad_request("invalid_icon_color", reason))?;
+    }
+
     let mut recipients = request.recipients.unwrap_or_default();
     recipients.retain(|value| !value.trim().is_empty());
     recipients.sort();
@@ -274,6 +294,8 @@ pub async fn create(
             owner_identity_id: &identity.id,
             kind,
             name,
+            icon,
+            icon_color,
             topic: request.topic.as_deref().map(str::trim),
             position: request.position.unwrap_or(0),
             recipients: &recipients,
@@ -364,6 +386,35 @@ pub async fn update(
         }
     }
 
+    let icon = match request.icon {
+        Some(value) => {
+            let trimmed = value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            if let Some(icon) = trimmed {
+                icons::validate_icon(icon)
+                    .map_err(|reason| ChannelsError::bad_request("invalid_icon", reason))?;
+            }
+            trimmed.map(str::to_string)
+        }
+        None => channel.icon.clone(),
+    };
+    let icon_color = match request.icon_color {
+        Some(value) => {
+            let trimmed = value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            if let Some(color) = trimmed {
+                icons::validate_icon_color(color)
+                    .map_err(|reason| ChannelsError::bad_request("invalid_icon_color", reason))?;
+            }
+            trimmed.map(str::to_string)
+        }
+        None => channel.icon_color.clone(),
+    };
+
     if request.settings.is_some() {
         return Err(ChannelsError::bad_request(
             "use_settings_endpoint",
@@ -376,6 +427,8 @@ pub async fn update(
         &channel_id,
         ChannelUpdate {
             name: name.or(channel.name.as_deref()),
+            icon: Some(icon.as_deref()),
+            icon_color: Some(icon_color.as_deref()),
             topic: request.topic.as_deref().map(str::trim).or(channel.topic.as_deref()),
             position: request.position,
             archived: request.archived,

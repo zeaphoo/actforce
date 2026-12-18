@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from 'react'
+import { createContext, useCallback, useContext, useState, useEffect } from 'react'
 
 const AppConfigContext = createContext(null)
 
@@ -17,6 +17,9 @@ const DEFAULT_CONFIG = {
     footer_text: '',
     show_version: true,
   },
+  system_state: {
+    single_user_mode: false,
+  },
 }
 
 export function AppConfigProvider({ children }) {
@@ -24,45 +27,50 @@ export function AppConfigProvider({ children }) {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState(null)
 
-  useEffect(() => {
-    const fetchConfig = async () => {
-      try {
-        setIsLoading(true)
-        setError(null)
-        
-        const response = await fetch(CONFIG_API_URL)
-        if (!response.ok) {
-          throw new Error(`Failed to fetch app config: ${response.status}`)
-        }
-        
-        const data = await response.json()
-        setConfig(data)
-        
-        // 更新页面标题
-        if (data.ui?.title) {
-          document.title = data.ui.title
-        }
-        
-        // 更新 favicon
-        if (data.ui?.favicon_url) {
-          const link = document.querySelector("link[rel~='icon']") || document.createElement('link')
-          link.rel = 'icon'
-          link.href = data.ui.favicon_url
-          document.head.appendChild(link)
-        }
-        
-      } catch (e) {
-        console.error('Failed to load app config:', e)
+  const loadConfig = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setIsLoading(true)
+      setError(null)
+    }
+    try {
+      const response = await fetch(CONFIG_API_URL)
+      if (!response.ok) {
+        throw new Error(`Failed to fetch app config: ${response.status}`)
+      }
+      
+      const data = await response.json()
+      setConfig(data)
+      
+      // 更新页面标题
+      if (data.ui?.title) {
+        document.title = data.ui.title
+      }
+      
+      // 更新 favicon
+      if (data.ui?.favicon_url) {
+        const link = document.querySelector("link[rel~='icon']") || document.createElement('link')
+        link.rel = 'icon'
+        link.href = data.ui.favicon_url
+        document.head.appendChild(link)
+      }
+      
+    } catch (e) {
+      console.error('Failed to load app config:', e)
+      if (!silent) {
         setError(e.message)
         // 使用默认配置
         setConfig(DEFAULT_CONFIG)
-      } finally {
-        setIsLoading(false)
       }
+    } finally {
+      if (!silent) setIsLoading(false)
     }
-    
-    fetchConfig()
   }, [])
+
+  useEffect(() => {
+    loadConfig()
+  }, [loadConfig])
+
+  const refreshConfig = useCallback(() => loadConfig({ silent: true }), [loadConfig])
 
   const value = {
     config: config || DEFAULT_CONFIG,
@@ -73,6 +81,8 @@ export function AppConfigProvider({ children }) {
     version: config?.version || DEFAULT_CONFIG.version,
     releaseDate: config?.release_date || DEFAULT_CONFIG.release_date,
     ui: config?.ui || DEFAULT_CONFIG.ui,
+    singleUserMode: Boolean(config?.system_state?.single_user_mode),
+    refreshConfig,
   }
 
   return (

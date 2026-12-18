@@ -38,6 +38,13 @@ async fn apply_runtime_setting(
     }
 }
 
+/// 系统状态：驱动前端 UI 展示（如单用户模式下隐藏私信）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemState {
+    /// 当前实例只有一个（或零个）活跃用户时为单用户模式。
+    pub single_user_mode: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// 产品名称
@@ -49,6 +56,8 @@ pub struct AppConfig {
     
     /// UI 配置
     pub ui: HashMap<String, serde_json::Value>,
+    /// 系统状态
+    pub system_state: SystemState,
 }
 
 fn get_bool_env(key: &str, default: bool) -> bool {
@@ -240,7 +249,21 @@ async fn batch_update_system_settings(
 
 /// GET /api/config/app - 获取应用公开配置（无需认证）
 async fn get_app_config(
+    State(state): State<AppConfigState>,
 ) -> Json<AppConfig> {
+    let single_user_mode = match sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM users WHERE is_active = 1",
+    )
+    .fetch_one(&state.db_pool)
+    .await
+    {
+        Ok(count) => count <= 1,
+        Err(e) => {
+            tracing::warn!("Failed to count active users for system state: {}", e);
+            false
+        }
+    };
+
     let mut ui = HashMap::new();
     ui.insert("theme".to_string(), serde_json::json!(get_string_env("UI_THEME", "light")));
     ui.insert("logo_url".to_string(), serde_json::json!(get_string_env("UI_LOGO_URL", "")));
@@ -254,6 +277,7 @@ async fn get_app_config(
         version: VERSION.to_string(),
         release_date: "2025-04-03".to_string(),
         ui,
+        system_state: SystemState { single_user_mode },
     })
 }
 

@@ -7,6 +7,7 @@ import { useI18n } from '../../lib/i18n'
 import * as channelsApi from '../../lib/channels/api'
 import * as supportApi from '../../lib/support'
 import { toast } from '../Toast'
+import { ChannelIconPicker } from './ChannelIconPicker'
 
 const EMPTY_CONNECTOR = {
   displayName: '',
@@ -94,7 +95,13 @@ export function ChannelSettingsDialog({ open, channel, onClose, onChanged }) {
   }, [isSupport])
   const [tab, setTab] = useState('basic')
 
-  const [basic, setBasic] = useState({ name: '', topic: '', windowDays: '42' })
+  const [basic, setBasic] = useState({
+    name: '',
+    icon: '',
+    iconColor: '',
+    topic: '',
+    windowDays: '42',
+  })
   const [agent, setAgent] = useState({
     enabled: false,
     systemPrompt: '',
@@ -121,6 +128,8 @@ export function ChannelSettingsDialog({ open, channel, onClose, onChanged }) {
     const appearanceSettings = channel.appearance || {}
     setBasic({
       name: channel.name || '',
+      icon: channel.icon || '',
+      iconColor: channel.icon_color || '',
       topic: channel.topic || '',
       windowDays: String(minutesToDays(settings.thread_silence_minutes ?? 60480)),
     })
@@ -170,6 +179,8 @@ export function ChannelSettingsDialog({ open, channel, onClose, onChanged }) {
       if (tab === 'basic') {
         updated = await channelsApi.updateChannel(channelId, {
           name: basic.name.trim() || undefined,
+          icon: basic.icon || null,
+          icon_color: basic.iconColor || null,
           topic: basic.topic,
         })
         if (isSupport) {
@@ -341,6 +352,20 @@ export function ChannelSettingsDialog({ open, channel, onClose, onChanged }) {
 
         {tab === 'basic' ? (
           <section className="space-y-3">
+            <div>
+              <span className="block text-[12px] text-muted-foreground">
+                {t('channels.iconPicker.title')}
+              </span>
+              <div className="mt-1">
+                <ChannelIconPicker
+                  kind={kind}
+                  value={basic.icon}
+                  color={basic.iconColor}
+                  onChange={(icon) => setBasic({ ...basic, icon })}
+                  onColorChange={(iconColor) => setBasic({ ...basic, iconColor })}
+                />
+              </div>
+            </div>
             <label className="block text-[12px] text-muted-foreground">
               {t('channels.name')}
               <Input

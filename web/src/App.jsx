@@ -116,6 +116,12 @@ function AuthedShell() {
   const { showSessionExpired } = useAuth()
   const { isLoading: entitlementsLoading, isBlocked, entitlements } = useEntitlements()
   const { accessFallback, banners, routes: extraRoutes = [] } = useExtensions()
+  const isSettings = location.pathname === '/settings' || location.pathname.startsWith('/settings/')
+  const backgroundRef = useRef(
+    isSettings
+      ? { pathname: '/chat', search: '', hash: '', state: null, key: 'settings-fallback' }
+      : location,
+  )
 
   if (entitlementsLoading) return <Splash />
 
@@ -139,12 +145,6 @@ function AuthedShell() {
     )
   }
 
-  const isSettings = location.pathname === '/settings' || location.pathname.startsWith('/settings/')
-  const backgroundRef = useRef(
-    isSettings
-      ? { pathname: '/chat', search: '', hash: '', state: null, key: 'settings-fallback' }
-      : location,
-  )
   if (!isSettings) backgroundRef.current = location
   const backgroundLocation = isSettings ? backgroundRef.current : location
 

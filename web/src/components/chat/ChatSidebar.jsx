@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronRight,
   Hash,
-  LifeBuoy,
   MessageSquare,
   Pencil,
   Plus,
@@ -27,6 +26,8 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
 import { updateConversationTitle } from '../../lib/api'
+import { ChannelIcon } from '../channels/ChannelIcon'
+import { useAppConfig } from '../../lib/AppConfigContext'
 import { useAuth } from '../../lib/AuthContext'
 import { useThreadIsRunning } from '../../lib/threadStore'
 import { useI18n } from '../../lib/i18n'
@@ -213,6 +214,7 @@ export function ChatSidebar({
   width = 280,
 }) {
   const { t, locale } = useI18n()
+  const { singleUserMode } = useAppConfig()
   const { user } = useAuth()
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -467,10 +469,12 @@ export function ChatSidebar({
                     <Hash className="h-4 w-4 text-muted-foreground" />
                     {t('chat.newChannel')}
                   </DropdownMenuItem>
-                  <DropdownMenuItem className="h-8 cursor-pointer" onClick={() => onCreateDm?.()}>
-                    <Users className="h-4 w-4 text-muted-foreground" />
-                    {t('chat.newDm')}
-                  </DropdownMenuItem>
+                  {!singleUserMode ? (
+                    <DropdownMenuItem className="h-8 cursor-pointer" onClick={() => onCreateDm?.()}>
+                      <Users className="h-4 w-4 text-muted-foreground" />
+                      {t('chat.newDm')}
+                    </DropdownMenuItem>
+                  ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
@@ -547,117 +551,8 @@ export function ChatSidebar({
           className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-2"
           style={{ scrollbarGutter: 'stable' }}
         >
-          {/* Channels */}
-          <SectionHeader
-            label={t('chat.sections.channels')}
-            count={filteredChannels.length || null}
-            onCreate={onCreateChannel}
-            createLabel={t('chat.newChannel')}
-          >
-            <SortMenu
-              value={prefs.channels.sort}
-              options={channelSortOptions}
-              onChange={(value) => updatePref('channels', { sort: value })}
-            />
-            <DisplayMenu>
-              <DropdownMenuCheckboxItem
-                className="h-8 cursor-pointer"
-                checked={prefs.channels.unreadOnly}
-                onCheckedChange={(checked) =>
-                  updatePref('channels', { unreadOnly: Boolean(checked) })
-                }
-              >
-                {t('chat.sidebar.unreadOnly')}
-              </DropdownMenuCheckboxItem>
-            </DisplayMenu>
-          </SectionHeader>
-          {filteredChannels.length ? (
-            filteredChannels.map((channel) => (
-              <Row
-                key={channel.id}
-                active={channel.id === activeChannelId}
-                icon={
-                  channel.kind === 'support' ? (
-                    <LifeBuoy className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-                  ) : (
-                    <Hash className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-                  )
-                }
-                label={channel.name || channel.id}
-                trailing={<UnreadBadge count={unreadForChannel(channel.id)} />}
-                onClick={() => select(() => onSelectChannel?.(channel.id))}
-              />
-            ))
-          ) : (
-            <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
-              {q
-                ? t('chat.searchEmpty')
-                : prefs.channels.unreadOnly
-                  ? t('chat.sidebar.noUnread')
-                  : t('chat.empty.channels')}
-            </p>
-          )}
-
-          {/* Direct messages */}
-          <div className="mt-2 border-t border-border/60 pt-2">
-            <SectionHeader
-              label={t('chat.sections.dms')}
-              count={filteredDms.length || null}
-              onCreate={onCreateDm}
-              createLabel={t('chat.newDm')}
-            >
-              <SortMenu
-                value={prefs.dms.sort}
-                options={channelSortOptions}
-                onChange={(value) => updatePref('dms', { sort: value })}
-              />
-              <DisplayMenu>
-                <DropdownMenuCheckboxItem
-                  className="h-8 cursor-pointer"
-                  checked={prefs.dms.unreadOnly}
-                  onCheckedChange={(checked) =>
-                    updatePref('dms', { unreadOnly: Boolean(checked) })
-                  }
-                >
-                  {t('chat.sidebar.unreadOnly')}
-                </DropdownMenuCheckboxItem>
-              </DisplayMenu>
-            </SectionHeader>
-            {filteredDms.length ? (
-              filteredDms.map((channel) => {
-                const label = dmLabel(channel)
-                return (
-                  <Row
-                    key={channel.id}
-                    active={channel.id === activeChannelId}
-                    icon={
-                      channel.kind === 'group_dm' ? (
-                        <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-                      ) : (
-                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-surface-2 text-[10px] font-semibold text-muted-foreground">
-                          {(label || '?').slice(0, 1).toUpperCase()}
-                        </span>
-                      )
-                    }
-                    label={label}
-                    trailing={<UnreadBadge count={unreadForChannel(channel.id)} />}
-                    onClick={() => select(() => onSelectChannel?.(channel.id))}
-                  />
-                )
-              })
-            ) : (
-              <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
-                {q
-                  ? t('chat.searchEmpty')
-                  : prefs.dms.unreadOnly
-                    ? t('chat.sidebar.noUnread')
-                    : t('chat.empty.dms')}
-              </p>
-            )}
-          </div>
-
           {/* AI conversations */}
-          <div className="mt-2 border-t border-border/60 pt-2">
+          <div>
             <SectionHeader
               label={t('chat.sections.conversations')}
               count={sortedAi.length || null}
@@ -796,6 +691,124 @@ export function ChatSidebar({
               </p>
             )}
           </div>
+
+          {/* Channels */}
+          <div className="mt-2 border-t border-border/60 pt-2">
+            <SectionHeader
+              label={t('chat.sections.channels')}
+              count={filteredChannels.length || null}
+              onCreate={onCreateChannel}
+              createLabel={t('chat.newChannel')}
+            >
+              <SortMenu
+                value={prefs.channels.sort}
+                options={channelSortOptions}
+                onChange={(value) => updatePref('channels', { sort: value })}
+              />
+              <DisplayMenu>
+                <DropdownMenuCheckboxItem
+                  className="h-8 cursor-pointer"
+                  checked={prefs.channels.unreadOnly}
+                  onCheckedChange={(checked) =>
+                    updatePref('channels', { unreadOnly: Boolean(checked) })
+                  }
+                >
+                  {t('chat.sidebar.unreadOnly')}
+                </DropdownMenuCheckboxItem>
+              </DisplayMenu>
+            </SectionHeader>
+            {filteredChannels.length ? (
+              filteredChannels.map((channel) => (
+                <Row
+                  key={channel.id}
+                  active={channel.id === activeChannelId}
+                  icon={
+                    <ChannelIcon
+                      kind={channel.kind}
+                      icon={channel.icon}
+                      color={channel.icon_color}
+                    />
+                  }
+                  label={channel.name || channel.id}
+                  trailing={<UnreadBadge count={unreadForChannel(channel.id)} />}
+                  onClick={() => select(() => onSelectChannel?.(channel.id))}
+                />
+              ))
+            ) : (
+              <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
+                {q
+                  ? t('chat.searchEmpty')
+                  : prefs.channels.unreadOnly
+                    ? t('chat.sidebar.noUnread')
+                    : t('chat.empty.channels')}
+              </p>
+            )}
+
+          </div>
+
+          {!singleUserMode ? (
+            <>
+              {/* Direct messages */}
+              <div className="mt-2 border-t border-border/60 pt-2">
+                <SectionHeader
+                  label={t('chat.sections.dms')}
+                  count={filteredDms.length || null}
+                  onCreate={onCreateDm}
+                  createLabel={t('chat.newDm')}
+                >
+                  <SortMenu
+                    value={prefs.dms.sort}
+                    options={channelSortOptions}
+                    onChange={(value) => updatePref('dms', { sort: value })}
+                  />
+                  <DisplayMenu>
+                    <DropdownMenuCheckboxItem
+                      className="h-8 cursor-pointer"
+                      checked={prefs.dms.unreadOnly}
+                      onCheckedChange={(checked) =>
+                        updatePref('dms', { unreadOnly: Boolean(checked) })
+                      }
+                    >
+                      {t('chat.sidebar.unreadOnly')}
+                    </DropdownMenuCheckboxItem>
+                  </DisplayMenu>
+                </SectionHeader>
+                {filteredDms.length ? (
+                  filteredDms.map((channel) => {
+                    const label = dmLabel(channel)
+                    return (
+                      <Row
+                        key={channel.id}
+                        active={channel.id === activeChannelId}
+                        icon={
+                          channel.kind === 'group_dm' ? (
+                            <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                          ) : (
+                            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-surface-2 text-[10px] font-semibold text-muted-foreground">
+                              {(label || '?').slice(0, 1).toUpperCase()}
+                            </span>
+                          )
+                        }
+                        label={label}
+                        trailing={<UnreadBadge count={unreadForChannel(channel.id)} />}
+                        onClick={() => select(() => onSelectChannel?.(channel.id))}
+                      />
+                    )
+                  })
+                ) : (
+                  <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
+                    {q
+                      ? t('chat.searchEmpty')
+                      : prefs.dms.unreadOnly
+                        ? t('chat.sidebar.noUnread')
+                        : t('chat.empty.dms')}
+                  </p>
+                )}
+              </div>
+            </>
+          ) : null}
+
+
         </div>
 
       </aside>

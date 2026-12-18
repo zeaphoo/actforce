@@ -118,14 +118,16 @@ class ChannelsStore {
     this.unsubscribeBus = onBusMessage((message) => this.onBusMessage(message))
     connectChannels({ identityId, since: stored || null })
 
-    if (stored) {
-      // Reconnect: the socket replays from `since` as well, but `sync` is the
-      // authority and covers the case where the socket never opens.
-      this.syncSince(stored).catch((error) => this.recover(error))
-    } else {
-      // Fresh client: bootstrap over REST, then go live (no replay).
-      this.bootstrap().catch((error) => this.set({ loading: false, error: error.message }))
-    }
+    // The store lives in memory, so a page reload starts empty even when a
+    // cursor was persisted in sessionStorage. Always bootstrap the REST
+    // snapshot (channels, kinds, identities, threads); then catch up events
+    // from the persisted cursor when there is one.
+    this.bootstrap()
+      .then(() => {
+        if (stored) return this.syncSince(stored)
+        return null
+      })
+      .catch((error) => this.set({ loading: false, error: error?.message || String(error) }))
   }
 
   stop() {

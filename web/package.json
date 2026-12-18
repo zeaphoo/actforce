@@ -35,6 +35,8 @@
     "@tiptap/pm": "^3.22.2",
     "@tiptap/react": "^3.22.2",
     "@tiptap/starter-kit": "^3.22.2",
+    "@twemoji/api": "17.0.3",
+    "@twemoji/svg": "15.0.0",
     "core-js": "^3.49.0",
     "docx-preview": "^0.3.7",
     "echarts": "^5.5.1",

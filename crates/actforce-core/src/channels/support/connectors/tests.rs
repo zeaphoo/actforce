@@ -408,6 +408,8 @@ async fn one_connector_can_be_reused_by_several_channels() {
             owner_identity_id: "ui_owner",
             kind: ChannelKind::Chat,
             name: Some("普通频道"),
+            icon: None,
+            icon_color: None,
             topic: None,
             position: 0,
             recipients: &[],
