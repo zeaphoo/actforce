@@ -3,26 +3,42 @@ import {
   Archive,
   ArchiveRestore,
   ChevronLeft,
+  FlaskConical,
+  Info,
   Loader2,
   Lock,
+  MessageSquare,
   MessageSquarePlus,
+  MoreHorizontal,
   PanelLeft,
   PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Send,
   Settings,
   Unlock,
+  X,
 } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input, Textarea } from '../ui/input'
 import { Modal } from '../ui/modal'
+import { SplitHandle, useSplitWidth } from '../ui/splitter'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../ui/dropdown-menu'
 import { getStoredIdentity } from '../../lib/auth'
+import { useAuth } from '../../lib/AuthContext'
 import { useChannelsStore } from '../../lib/channels/useChannels'
 import * as supportApi from '../../lib/support'
 import { useI18n } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
 import { ChannelIcon } from './ChannelIcon'
 import { ChannelSettingsDialog } from './ChannelSettingsDialog'
+import { SupportSettingsPanel } from './SupportSettingsPanel'
 import { toast } from '../Toast'
 
 function formatTime(value) {
@@ -230,6 +246,7 @@ export function ChannelView({
   onCloseThread,
 }) {
   const { t } = useI18n()
+  const { user } = useAuth()
   const [state, store] = useChannelsStore()
   const [createThreadOpen, setCreateThreadOpen] = useState(false)
   const [threadName, setThreadName] = useState('')
@@ -240,6 +257,15 @@ export function ChannelView({
   const [caseForm, setCaseForm] = useState({ subject: '', email: '', name: '' })
   const [noteMode, setNoteMode] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [rightTabs, setRightTabs] = useState([])
+  const [activeTabKey, setActiveTabKey] = useState(null)
+  const [rightPaneOpen, setRightPaneOpen] = useState(true)
+  const supportPaneSplit = useSplitWidth('support.pane', {
+    initial: 560,
+    min: 360,
+    max: 960,
+    invert: true,
+  })
 
   const channel = channelId ? store.findChannel(channelId) : null
   const kinds = Array.isArray(state.kinds) ? state.kinds : []
@@ -250,6 +276,7 @@ export function ChannelView({
   const threadPolicies = capabilities?.threads || []
 
   const isSupport = channel?.kind === 'support'
+  const activeTab = rightTabs.find((tab) => tab.key === activeTabKey) || null
   const thread = threadId ? store.findThread(threadId) : null
   const currentCase = isSupport && threadId
     ? activeCase?.thread_id === threadId
@@ -261,6 +288,10 @@ export function ChannelView({
   const threadMessages = threadId ? store.messagesFor(`th:${threadId}`) : null
 
   const identityId = useMemo(() => getStoredIdentity(), [])
+  const canManageChannel = Boolean(
+    channel &&
+      (channel.owner_identity_id === identityId || user?.role === 'admin'),
+  )
   const canManageThread = Boolean(
     thread &&
       (thread.owner_identity_id === identityId || channel?.owner_identity_id === identityId),
@@ -282,6 +313,30 @@ export function ChannelView({
       store.setActiveScope(null)
     }
   }, [channelId, threadId, presentation, isSupport, store])
+
+  useEffect(() => {
+    setRightTabs(
+      threadId ? [{ key: `ticket:${threadId}`, type: 'ticket', threadId }] : [],
+    )
+    setActiveTabKey(threadId ? `ticket:${threadId}` : null)
+  }, [channelId])
+
+  useEffect(() => {
+    if (!threadId) {
+      setActiveTabKey((current) =>
+        current && String(current).startsWith('ticket:') ? null : current,
+      )
+      return
+    }
+    const key = `ticket:${threadId}`
+    setRightTabs((current) =>
+      current.some((tab) => tab.key === key)
+        ? current
+        : [...current, { key, type: 'ticket', threadId }],
+    )
+    setActiveTabKey(key)
+    setRightPaneOpen(true)
+  }, [threadId])
 
   useEffect(() => {
     if (state.error) toast.error(state.error)
@@ -429,6 +484,59 @@ export function ChannelView({
     }
   }
 
+  const infoTabKey = 'info'
+
+  function openInfoTab() {
+    setRightPaneOpen(true)
+    setRightTabs((current) =>
+      current.some((tab) => tab.key === infoTabKey)
+        ? current
+        : [...current, { key: infoTabKey, type: 'info' }],
+    )
+    setActiveTabKey(infoTabKey)
+  }
+
+  function focusTab(tab) {
+    setRightPaneOpen(true)
+    setActiveTabKey(tab.key)
+    if (tab.type === 'ticket') onOpenThread(tab.threadId)
+  }
+
+  function closeTab(key) {
+    const index = rightTabs.findIndex((tab) => tab.key === key)
+    if (index === -1) return
+    const remaining = rightTabs.filter((tab) => tab.key !== key)
+    setRightTabs(remaining)
+    if (activeTabKey !== key) return
+    const next = remaining.length ? remaining[Math.min(index, remaining.length - 1)] : null
+    setActiveTabKey(next?.key || null)
+    if (next?.type === 'ticket') onOpenThread(next.threadId)
+    else onCloseThread()
+  }
+
+  function openTicketTab(id) {
+    const key = `ticket:${id}`
+    setRightPaneOpen(true)
+    setRightTabs((current) =>
+      current.some((tab) => tab.key === key)
+        ? current
+        : [...current, { key, type: 'ticket', threadId: id }],
+    )
+    setActiveTabKey(key)
+    onOpenThread(id)
+  }
+
+  function ticketTabLabel(id) {
+    const caseEntry = cases?.find((entry) => entry.thread_id === id)
+    const threadEntry = store.findThread(id)
+    return (
+      caseEntry?.subject ||
+      threadEntry?.name ||
+      caseEntry?.contact_name ||
+      t('chat.support.ticketTab')
+    )
+  }
+
   if (!channel) {
     return (
       <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
@@ -437,242 +545,453 @@ export function ChannelView({
     )
   }
 
-  return (
-    <div className="flex h-full min-h-0 w-full">
-      <section
-        className={cn(
-          'flex min-w-0 flex-1 flex-col',
-          threadId ? 'max-[899px]:hidden' : null,
-        )}
-      >
-        <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border px-4">
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            title={collapsed ? t('chat.expand') : t('chat.collapse')}
-            aria-label={collapsed ? t('chat.expand') : t('chat.collapse')}
-            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground min-[900px]:hidden"
+  const sidebarToggle = (
+    <button
+      type="button"
+      onClick={onToggleSidebar}
+      title={collapsed ? t('chat.expand') : t('chat.collapse')}
+      aria-label={collapsed ? t('chat.expand') : t('chat.collapse')}
+      className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground min-[900px]:hidden"
+    >
+      {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeft className="h-4 w-4" />}
+    </button>
+  )
+
+  const header = (
+    <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border px-4">
+      {sidebarToggle}
+      <ChannelIcon
+        kind={channel.kind}
+        icon={channel.icon}
+        color={channel.icon_color}
+        size="md"
+      />
+      <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
+        {channel.name || channel.id}
+      </span>
+      {channel.topic ? (
+        <span className="truncate text-[12px] text-muted-foreground">{channel.topic}</span>
+      ) : null}
+      <span className="ml-auto flex items-center gap-1">
+        {threadPolicies.includes('posts') ? (
+          <Button size="sm" variant="secondary" onClick={() => setCreateThreadOpen(true)}>
+            <Plus />
+            {t('channels.newThread')}
+          </Button>
+        ) : null}
+        {canManageChannel ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={t('chat.support.settings')}
+            onClick={() => setSettingsOpen(true)}
           >
-            {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeft className="h-4 w-4" />}
-          </button>
-          <ChannelIcon
-            kind={channel.kind}
-            icon={channel.icon}
-            color={channel.icon_color}
-            size="md"
-          />
-          <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
-            {channel.name || channel.id}
-          </span>
-          {channel.topic ? (
-            <span className="truncate text-[12px] text-muted-foreground">{channel.topic}</span>
-          ) : null}
-          <span className="ml-auto flex items-center gap-1">
-            {threadPolicies.includes('posts') ? (
-              <Button size="sm" variant="secondary" onClick={() => setCreateThreadOpen(true)}>
-                <Plus />
-                {isSupport ? t('chat.support.newTicket') : t('channels.newThread')}
-              </Button>
-            ) : null}
-            {channel.owner_identity_id === identityId ? (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title={t('chat.support.settings')}
-                onClick={() => setSettingsOpen(true)}
-              >
-                <Settings />
-              </Button>
-            ) : null}
-            <span className="rounded-sm bg-surface-2 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
-              {isSupport ? 'support' : channel.kind}
-            </span>
-          </span>
-        </header>
+            <Settings />
+          </Button>
+        ) : null}
+        <span className="rounded-sm bg-surface-2 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
+          {channel.kind}
+        </span>
+      </span>
+    </header>
+  )
 
-        {presentation === 'timeline' ? (
-          <>
-            <MessageList
-              messages={timeline}
-              canOpenThread={!threadId && threadPolicies.includes('public')}
-              onOpenThread={openThreadFromMessage}
-            />
-            {channelPolicy === 'allowed' ? (
-              <Composer
-                onSend={(content) => store.sendMessage({ channelId: channel.id, content })}
-              />
-            ) : (
-              <div className="border-t border-border p-3 text-[12px] text-muted-foreground">
-                {t('channels.threadsOnlyHint')}
-              </div>
+  const supportActions = (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        title={t('chat.support.settings')}
+        aria-label={t('chat.support.settings')}
+        className={cn(
+          rightPaneOpen &&
+            activeTabKey === infoTabKey &&
+            'bg-surface-2 text-foreground',
+        )}
+        onClick={() => {
+          if (rightPaneOpen && activeTabKey === infoTabKey) closeTab(infoTabKey)
+          else openInfoTab()
+        }}
+      >
+        <Info />
+      </Button>
+      {canManageChannel ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" title={t('common.more')}>
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => setCreateThreadOpen(true)}>
+              <FlaskConical />
+              {t('chat.support.newTestTicket')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </>
+  )
+
+  const supportLeftHeader = (
+    <header className="flex h-pageheader shrink-0 items-center gap-2 px-4">
+      {sidebarToggle}
+      <ChannelIcon
+        kind={channel.kind}
+        icon={channel.icon}
+        color={channel.icon_color}
+        size="md"
+      />
+      <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
+        {channel.name || channel.id}
+      </span>
+      {channel.topic ? (
+        <span className="hidden truncate text-[12px] text-muted-foreground lg:inline">
+          {channel.topic}
+        </span>
+      ) : null}
+      <div className="ml-2 flex shrink-0 items-center gap-1">
+        {['open', 'closed', 'all'].map((status) => (
+          <button
+            key={status}
+            type="button"
+            onClick={() => setCaseStatus(status)}
+            className={cn(
+              'rounded-md px-2 py-1 text-[11px] transition-colors',
+              caseStatus === status
+                ? 'bg-surface-2 text-foreground'
+                : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
             )}
-          </>
-        ) : null}
+          >
+            {t(`chat.support.status${status[0].toUpperCase()}${status.slice(1)}`)}
+          </button>
+        ))}
+      </div>
+      {!rightPaneOpen ? (
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {supportActions}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={t('chat.support.openSidebar')}
+            aria-label={t('chat.support.openSidebar')}
+            onClick={() => setRightPaneOpen(true)}
+          >
+            <PanelRightOpen />
+          </Button>
+        </span>
+      ) : null}
+    </header>
+  )
 
-        {presentation === 'thread_list' && isSupport ? (
-          <div className="flex flex-1 flex-col overflow-hidden">
-            <div className="flex gap-1 px-3 pt-2">
-              {['open', 'closed', 'all'].map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setCaseStatus(status)}
-                  className={cn(
-                    'rounded-sm px-2 py-1 text-[11px]',
-                    caseStatus === status
-                      ? 'bg-surface-2 text-foreground'
-                      : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
-                  )}
-                >
-                  {t(`chat.support.status${status[0].toUpperCase()}${status.slice(1)}`)}
-                </button>
-              ))}
-            </div>
-            <div className="flex-1 space-y-2 overflow-y-auto p-4">
-              {cases === null ? (
-                <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  {t('chat.support.loadingTickets')}
-                </div>
-              ) : cases.length ? (
-                cases.map((entry) => (
-                  <CaseCard
-                    key={entry.thread_id}
-                    entry={entry}
-                    unread={state.unread.threads.get(entry.thread_id)?.count || 0}
-                    onOpen={() => onOpenThread(entry.thread_id)}
-                  />
-                ))
-              ) : (
-                <p className="text-[12px] text-muted-foreground">{t('chat.support.noTickets')}</p>
+  const supportRightHeader = (
+    <div className="flex h-pageheader shrink-0 items-center gap-2 px-3">
+      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        {rightTabs.map((tab) => {
+          const active = tab.key === activeTabKey
+          return (
+            <div
+              key={tab.key}
+              role="tab"
+              aria-selected={active}
+              tabIndex={0}
+              onClick={() => focusTab(tab)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  focusTab(tab)
+                }
+              }}
+              className={cn(
+                'group flex min-w-0 max-w-[200px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] transition-colors',
+                active
+                  ? 'bg-surface-2 text-foreground'
+                  : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
               )}
+            >
+              {tab.type === 'info' ? (
+                <Info className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="truncate">
+                {tab.type === 'info'
+                  ? t('chat.support.channelInfo')
+                  : ticketTabLabel(tab.threadId)}
+              </span>
+              <button
+                type="button"
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  closeTab(tab.key)
+                }}
+                className="grid h-5 w-5 shrink-0 place-items-center rounded-sm text-muted-foreground/70 hover:bg-surface-2 hover:text-foreground"
+              >
+                <X className="h-3 w-3" />
+              </button>
             </div>
-          </div>
-        ) : null}
+          )
+        })}
+      </div>
+      <span className="flex shrink-0 items-center gap-1">
+        {supportActions}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={t('chat.support.closeSidebar')}
+          aria-label={t('chat.support.closeSidebar')}
+          onClick={() => setRightPaneOpen(false)}
+        >
+          <PanelRightClose />
+        </Button>
+      </span>
+    </div>
+  )
 
-        {presentation === 'thread_list' && !isSupport ? (
-          <div className="flex-1 space-y-2 overflow-y-auto p-4">
-            {threads.map((entry) => (
-              <ThreadCard
-                key={entry.id}
-                thread={entry}
-                unread={state.unread.threads.get(entry.id)?.count || 0}
-                onOpen={(next) => onOpenThread(next.id)}
-              />
-            ))}
-            {!threads.length ? (
-              <p className="text-[12px] text-muted-foreground">{t('channels.noThreads')}</p>
-            ) : null}
+  const supportCaseList = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex-1 space-y-2 overflow-y-auto p-3">
+        {cases === null ? (
+          <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {t('chat.support.loadingTickets')}
           </div>
-        ) : null}
-
-        {presentation !== 'timeline' && presentation !== 'thread_list' ? (
-          <div className="flex flex-1 items-center justify-center px-6 text-center text-[12px] text-muted-foreground">
-            {t('channels.presentationSoon').replace('{kind}', presentation)}
+        ) : cases.length ? (
+          cases.map((entry) => (
+            <CaseCard
+              key={entry.thread_id}
+              entry={entry}
+              unread={state.unread.threads.get(entry.thread_id)?.count || 0}
+              onOpen={() => openTicketTab(entry.thread_id)}
+            />
+          ))
+        ) : (
+          <div className="flex flex-col items-center gap-2 px-2 py-8 text-center">
+            <p className="text-[12px] text-muted-foreground">{t('chat.support.noTickets')}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {t('chat.support.noTicketsHint')}
+            </p>
+            <Button size="sm" variant="secondary" onClick={openInfoTab}>
+              {t('chat.support.goToSettings')}
+            </Button>
           </div>
-        ) : null}
-      </section>
+        )}
+      </div>
+    </div>
+  )
 
-      {thread ? (
-        <section className="flex w-96 shrink-0 flex-col border-l border-border bg-surface-1 max-[899px]:w-full">
-          <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border px-4">
+  const threadPanel = thread ? (
+    <>
+      <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border px-4">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={t('channels.back')}
+          onClick={() => closeTab(activeTabKey)}
+        >
+          <ChevronLeft />
+        </Button>
+        <span className="truncate text-[13px] font-medium text-foreground">
+          {currentCase?.subject || thread.name || thread.id}
+        </span>
+        {currentCase ? (
+          <span
+            className={cn(
+              'rounded-sm px-1.5 py-0.5 text-[10px]',
+              currentCase.status === 'closed'
+                ? 'bg-surface-2 text-muted-foreground'
+                : 'bg-success/15 text-success',
+            )}
+          >
+            {currentCase.status === 'closed'
+              ? t('chat.support.statusClosed')
+              : t('chat.support.statusOpen')}
+          </span>
+        ) : null}
+        {thread.locked ? <Lock className="h-3.5 w-3.5 text-muted-foreground" /> : null}
+        {currentCase ? (
+          <span className="ml-auto flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => changeCaseStatus(currentCase.status === 'closed' ? 'open' : 'closed')}
+            >
+              {currentCase.status === 'closed'
+                ? t('chat.support.reopen')
+                : t('chat.support.close')}
+            </Button>
+          </span>
+        ) : canManageThread ? (
+          <span className="ml-auto flex items-center gap-1">
             <Button
               variant="ghost"
               size="icon-sm"
-              title={t('channels.back')}
-              onClick={onCloseThread}
+              title={thread.locked ? t('channels.unlock') : t('channels.lock')}
+              onClick={() => toggleThread({ locked: !thread.locked })}
             >
-              <ChevronLeft />
+              {thread.locked ? <Unlock /> : <Lock />}
             </Button>
-            <span className="truncate text-[13px] font-medium text-foreground">
-              {currentCase?.subject || thread.name || thread.id}
-            </span>
-            {currentCase ? (
-              <span
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={thread.archived ? t('channels.unarchive') : t('channels.archive')}
+              onClick={() => toggleThread({ archived: !thread.archived })}
+            >
+              {thread.archived ? <ArchiveRestore /> : <Archive />}
+            </Button>
+          </span>
+        ) : null}
+      </header>
+      <MessageList messages={threadMessages} canOpenThread={false} />
+      {isSupport ? (
+        <div className="border-t border-border">
+          <label className="flex items-center gap-1.5 px-3 pt-2 text-[11px] text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={noteMode}
+              onChange={(event) => setNoteMode(event.target.checked)}
+            />
+            {t('chat.support.noteMode')}
+          </label>
+          <Composer
+            placeholder={
+              noteMode
+                ? t('chat.support.notePlaceholder')
+                : t('channels.composerPlaceholder')
+            }
+            onSend={sendSupport}
+          />
+        </div>
+      ) : (
+        <Composer
+          disabled={thread.locked}
+          placeholder={
+            thread.locked ? t('channels.threadLocked') : t('channels.composerPlaceholder')
+          }
+          onSend={(content) =>
+            store.sendMessage({ channelId: thread.channel_id, threadId: thread.id, content })
+          }
+        />
+      )}
+    </>
+  ) : null
+
+  return (
+    <div className="flex h-full min-h-0 w-full">
+      {isSupport ? (
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <section
+            className={cn(
+              'flex min-w-0 flex-1 flex-col',
+              rightPaneOpen && activeTab && 'max-[899px]:hidden',
+            )}
+          >
+            {supportLeftHeader}
+            {supportCaseList}
+          </section>
+          {rightPaneOpen ? (
+            <>
+              <SplitHandle
+                className="max-[899px]:hidden"
+                dragging={supportPaneSplit.dragging}
+                onPointerDown={supportPaneSplit.onPointerDown}
+                onReset={supportPaneSplit.reset}
+              />
+              <section
+                style={{ '--pane-w': `${supportPaneSplit.width}px` }}
                 className={cn(
-                  'rounded-sm px-1.5 py-0.5 text-[10px]',
-                  currentCase.status === 'closed'
-                    ? 'bg-surface-2 text-muted-foreground'
-                    : 'bg-success/15 text-success',
+                  'flex w-[var(--pane-w)] shrink-0 flex-col bg-background max-[899px]:w-full max-[899px]:flex-1',
+                  !activeTab && 'max-[899px]:hidden',
                 )}
               >
-                {currentCase.status === 'closed'
-                  ? t('chat.support.statusClosed')
-                  : t('chat.support.statusOpen')}
-              </span>
-            ) : null}
-            {thread.locked ? <Lock className="h-3.5 w-3.5 text-muted-foreground" /> : null}
-            {currentCase ? (
-              <span className="ml-auto flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => changeCaseStatus(currentCase.status === 'closed' ? 'open' : 'closed')}
-                >
-                  {currentCase.status === 'closed'
-                    ? t('chat.support.reopen')
-                    : t('chat.support.close')}
-                </Button>
-              </span>
-            ) : canManageThread ? (
-              <span className="ml-auto flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  title={thread.locked ? t('channels.unlock') : t('channels.lock')}
-                  onClick={() => toggleThread({ locked: !thread.locked })}
-                >
-                  {thread.locked ? <Unlock /> : <Lock />}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  title={thread.archived ? t('channels.unarchive') : t('channels.archive')}
-                  onClick={() => toggleThread({ archived: !thread.archived })}
-                >
-                  {thread.archived ? <ArchiveRestore /> : <Archive />}
-                </Button>
-              </span>
-            ) : null}
-          </header>
-          <MessageList messages={threadMessages} canOpenThread={false} />
-          {isSupport ? (
-            <div className="border-t border-border">
-              <label className="flex items-center gap-1.5 px-3 pt-2 text-[11px] text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={noteMode}
-                  onChange={(event) => setNoteMode(event.target.checked)}
+                {supportRightHeader}
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  {activeTab?.type === 'info' ? (
+                    <SupportSettingsPanel
+                      channel={channel}
+                      canManage={canManageChannel}
+                      onChanged={() => setCaseRefresh((value) => value + 1)}
+                    />
+                  ) : activeTab?.type === 'ticket' && thread ? (
+                    threadPanel
+                  ) : (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+                      <MessageSquare className="h-6 w-6 text-muted-foreground/60" />
+                      <p className="text-[12px] text-muted-foreground">
+                        {t('chat.support.selectTicket')}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <section
+            className={cn(
+              'flex min-w-0 flex-1 flex-col',
+              threadId ? 'max-[899px]:hidden' : null,
+            )}
+          >
+            {header}
+            {presentation === 'timeline' ? (
+              <>
+                <MessageList
+                  messages={timeline}
+                  canOpenThread={!threadId && threadPolicies.includes('public')}
+                  onOpenThread={openThreadFromMessage}
                 />
-                {t('chat.support.noteMode')}
-              </label>
-              <Composer
-                placeholder={
-                  noteMode
-                    ? t('chat.support.notePlaceholder')
-                    : t('channels.composerPlaceholder')
-                }
-                onSend={sendSupport}
-              />
-            </div>
-          ) : (
-            <Composer
-              disabled={thread.locked}
-              placeholder={
-                thread.locked ? t('channels.threadLocked') : t('channels.composerPlaceholder')
-              }
-              onSend={(content) =>
-                store.sendMessage({ channelId: thread.channel_id, threadId: thread.id, content })
-              }
-            />
-          )}
-        </section>
-      ) : null}
+                {channelPolicy === 'allowed' ? (
+                  <Composer
+                    onSend={(content) => store.sendMessage({ channelId: channel.id, content })}
+                  />
+                ) : (
+                  <div className="border-t border-border p-3 text-[12px] text-muted-foreground">
+                    {t('channels.threadsOnlyHint')}
+                  </div>
+                )}
+              </>
+            ) : null}
+
+            {presentation === 'thread_list' ? (
+              <div className="flex-1 space-y-2 overflow-y-auto p-4">
+                {threads.map((entry) => (
+                  <ThreadCard
+                    key={entry.id}
+                    thread={entry}
+                    unread={state.unread.threads.get(entry.id)?.count || 0}
+                    onOpen={(next) => onOpenThread(next.id)}
+                  />
+                ))}
+                {!threads.length ? (
+                  <p className="text-[12px] text-muted-foreground">{t('channels.noThreads')}</p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {presentation !== 'timeline' && presentation !== 'thread_list' ? (
+              <div className="flex flex-1 items-center justify-center px-6 text-center text-[12px] text-muted-foreground">
+                {t('channels.presentationSoon').replace('{kind}', presentation)}
+              </div>
+            ) : null}
+          </section>
+
+          {thread ? (
+            <section className="flex w-96 shrink-0 flex-col border-l border-border bg-surface-1 max-[899px]:w-full">
+              {threadPanel}
+            </section>
+          ) : null}
+        </>
+      )}
 
       <Modal
         open={createThreadOpen}
         onClose={() => setCreateThreadOpen(false)}
-        title={isSupport ? t('chat.support.newTicket') : t('channels.newThread')}
+        title={isSupport ? t('chat.support.newTestTicket') : t('channels.newThread')}
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setCreateThreadOpen(false)}>
@@ -685,7 +1004,7 @@ export function ChannelView({
         }
       >
         {isSupport ? (
-          <form className="space-y-3 p-4" onSubmit={createSupportCase}>
+          <form className="space-y-3" onSubmit={createSupportCase}>
             <label className="block text-[12px] text-muted-foreground">
               {t('chat.support.ticketSubject')}
               <Input
@@ -713,7 +1032,7 @@ export function ChannelView({
             </label>
           </form>
         ) : (
-          <form className="space-y-3 p-4" onSubmit={createThread}>
+          <form className="space-y-3" onSubmit={createThread}>
             <label className="block text-[12px] text-muted-foreground">
               {t('channels.threadName')}
               <Input
@@ -727,12 +1046,14 @@ export function ChannelView({
         )}
       </Modal>
 
-      <ChannelSettingsDialog
-        open={settingsOpen}
-        channel={channel}
-        onClose={() => setSettingsOpen(false)}
-        onChanged={() => setCaseRefresh((value) => value + 1)}
-      />
+      {!isSupport ? (
+        <ChannelSettingsDialog
+          open={settingsOpen}
+          channel={channel}
+          onClose={() => setSettingsOpen(false)}
+          onChanged={() => setCaseRefresh((value) => value + 1)}
+        />
+      ) : null}
     </div>
   )
 }
