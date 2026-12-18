@@ -1,6 +1,7 @@
 import { Loader2, PlugZap, Trash2 } from 'lucide-react'
 import { Button } from '../../ui/button'
 import { useI18n } from '../../../lib/i18n'
+import { connectorDirection, connectorHost, supportsInbound } from '../../../lib/connectors'
 
 function statusClass(status) {
   const base = 'rounded-sm px-1.5 py-0.5 text-[10px] uppercase'
@@ -23,8 +24,20 @@ export function ConnectorRow({
   onTest,
   onRemove,
   removeTitle,
+  removeDisabled = false,
 }) {
   const { t } = useI18n()
+  const direction = connectorDirection(connector)
+  const directionLabel =
+    direction === 'inbound'
+      ? t('chat.support.directionInbound')
+      : direction === 'outbound'
+        ? t('chat.support.directionOutbound')
+        : t('chat.support.directionBoth')
+  const host = connectorHost(connector)
+  const lastActivity = supportsInbound(connector)
+    ? connector.last_inbound_at
+    : connector.last_outbound_at
   return (
     <div className="py-3 first:pt-0 last:pb-0">
       <div className="flex items-center gap-2">
@@ -33,6 +46,9 @@ export function ConnectorRow({
         </span>
         <span className="rounded-sm bg-surface-2 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
           {connector.provider}
+        </span>
+        <span className="rounded-sm bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary-text">
+          {directionLabel}
         </span>
         <span className={statusClass(connector.status)}>{connector.status}</span>
         {canManage ? (
@@ -55,6 +71,7 @@ export function ConnectorRow({
                 variant="ghost"
                 size="icon-sm"
                 title={removeTitle || t('chat.support.unbind')}
+                disabled={removeDisabled}
                 onClick={() => onRemove(connector)}
               >
                 <Trash2 className="h-4 w-4" />
@@ -65,8 +82,9 @@ export function ConnectorRow({
       </div>
       <div className="mt-1 text-[11px] text-muted-foreground">
         {connector.account_key || connector.id}
-        {connector.last_inbound_at
-          ? ` · ${t('chat.support.lastInbound')} ${formatTime(connector.last_inbound_at)}`
+        {host ? ` · ${host}` : ''}
+        {lastActivity
+          ? ` · ${t('chat.support.lastActivity')} ${formatTime(lastActivity)}`
           : ''}
       </div>
       {connector.last_error ? (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
+  Cable,
   Cpu,
   KeyRound,
   ListChecks,
@@ -44,6 +45,7 @@ export default function SettingsLayout() {
   const personal = [
     { path: '/settings/profile', label: t('settings.profile'), icon: UserRound },
     { path: '/settings/preferences', label: t('settings.preferences'), icon: Palette },
+    { path: '/settings/connectors', label: t('settings.connectors'), icon: Cable },
   ]
 
   const admin = isAdmin

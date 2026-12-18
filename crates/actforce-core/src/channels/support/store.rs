@@ -378,21 +378,19 @@ pub async fn send_case_message(
     .execute(&mut *tx)
     .await?;
 
-    // Reply through the connector the ticket last came in on; if the ticket was
-    // created manually, fall back to the channel's earliest bound connector.
-    let connector_id: Option<String> = match case.connector_id.clone() {
-        Some(id) => Some(id),
-        None => {
-            let row: Option<(String,)> = sqlx::query_as(
-                "SELECT connector_id FROM channel_connectors \
-                 WHERE channel_id = ? ORDER BY created_at ASC, connector_id ASC LIMIT 1",
-            )
-            .bind(&case.channel_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-            row.map(|(id,)| id)
-        }
-    };
+    // Replies always leave through the channel's outbound mailbox. Support
+    // channels have exactly one outbound mailbox; inbound connectors are only
+    // used for receiving/thread routing.
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT c.id FROM channel_connectors cc \
+         JOIN connectors c ON c.id = cc.connector_id \
+         WHERE cc.channel_id = ? AND c.direction IN ('outbound', 'both') \
+         ORDER BY cc.created_at ASC, c.id ASC LIMIT 1",
+    )
+    .bind(&case.channel_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let connector_id = row.map(|(id,)| id);
     if let Some(connector_id) = connector_id.as_deref() {
         // Same transaction: a reply can never show as sent without a delivery
         // row (and a retry with the same client_msg_id is a no-op).
@@ -513,17 +511,39 @@ pub(crate) async fn insert_connector_for_test(
     provider: &str,
     account_key: &str,
 ) {
+    insert_directional_connector_for_test(
+        pool,
+        id,
+        channel_id,
+        provider,
+        account_key,
+        "both",
+    )
+    .await;
+}
+
+/// Test helper: insert a directional connector row and bind it to a channel.
+#[cfg(test)]
+pub(crate) async fn insert_directional_connector_for_test(
+    pool: &DbPool,
+    id: &str,
+    channel_id: &str,
+    provider: &str,
+    account_key: &str,
+    direction: &str,
+) {
     let now = store::now_iso();
     sqlx::query(
         r#"
         INSERT INTO connectors
-            (id, provider, account_key, display_name, config, secrets, status,
+            (id, provider, direction, account_key, display_name, config, secrets, status,
              created_at, updated_at)
-        VALUES (?, ?, ?, '邮箱', '{}', '{}', 'pending', ?, ?)
+        VALUES (?, ?, ?, ?, '邮箱', '{}', '{}', 'pending', ?, ?)
         "#,
     )
     .bind(id)
     .bind(provider)
+    .bind(direction)
     .bind(account_key)
     .bind(&now)
     .bind(&now)

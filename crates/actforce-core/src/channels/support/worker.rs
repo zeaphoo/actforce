@@ -83,6 +83,7 @@ pub async fn poll_once(
     let connectors: Vec<(String,)> = sqlx::query_as(
         "SELECT c.id FROM connectors c \
          WHERE c.enabled = 1 AND c.status <> 'disabled' \
+           AND c.direction IN ('inbound', 'both') \
            AND EXISTS (SELECT 1 FROM channel_connectors cc WHERE cc.connector_id = c.id)",
     )
     .fetch_all(pool)

@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::channels::support::connectors::models::ConnectorDirection;
 use crate::channels::support::connectors::{
     Capabilities, Connector, ConnectorAuth, ConnectorError, Cursor, Outbound, Probe, Receipt,
     TestReport,
@@ -39,6 +40,7 @@ impl Connector for MockConnector {
 
     fn validate_config(
         &self,
+        _direction: ConnectorDirection,
         config: &Value,
         _secrets: &Value,
     ) -> Result<Option<String>, ConnectorError> {
@@ -48,10 +50,14 @@ impl Connector for MockConnector {
             .map(str::to_string))
     }
 
-    async fn test(&self, _auth: &ConnectorAuth) -> TestReport {
+    async fn test(&self, auth: &ConnectorAuth) -> TestReport {
         let mut report = TestReport::new();
-        report.insert("imap".to_string(), Probe::ok());
-        report.insert("smtp".to_string(), Probe::ok());
+        if auth.direction.supports_inbound() {
+            report.insert("imap".to_string(), Probe::ok());
+        }
+        if auth.direction.supports_outbound() {
+            report.insert("smtp".to_string(), Probe::ok());
+        }
         report
     }
 
@@ -105,6 +111,7 @@ impl Connector for FailingConnector {
 
     fn validate_config(
         &self,
+        _direction: ConnectorDirection,
         config: &Value,
         _secrets: &Value,
     ) -> Result<Option<String>, ConnectorError> {

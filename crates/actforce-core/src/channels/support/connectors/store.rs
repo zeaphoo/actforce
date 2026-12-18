@@ -9,7 +9,7 @@ use crate::channels::support::connectors::crypto::{
     redact_error, redact_secrets, SecretStore,
 };
 use crate::channels::support::connectors::models::{
-    Connector, ConnectorCreateRequest, ConnectorUpdateRequest,
+    Connector, ConnectorCreateRequest, ConnectorDirection, ConnectorUpdateRequest,
 };
 use crate::channels::support::connectors::{
     ConnectorAuth, ConnectorError, Cursor, Outbound, Receipt, Registry, TestReport,
@@ -20,6 +20,7 @@ use crate::database::DbPool;
 pub(crate) struct ConnectorRecord {
     pub id: String,
     pub provider: String,
+    pub direction: String,
     pub account_key: Option<String>,
     pub display_name: String,
     pub enabled: i64,
@@ -39,9 +40,12 @@ impl ConnectorRecord {
         let secrets = store
             .decrypt_json(&self.id, &self.secrets)
             .unwrap_or_else(|_| json!({}));
+        let direction = ConnectorDirection::parse(&self.direction)
+            .unwrap_or(ConnectorDirection::Both);
         Connector {
             id: self.id,
             provider: self.provider,
+            direction,
             account_key: self.account_key,
             display_name: self.display_name,
             enabled: self.enabled != 0,
@@ -60,6 +64,10 @@ impl ConnectorRecord {
     pub(crate) fn config_value(&self) -> Value {
         serde_json::from_str(&self.config).unwrap_or_else(|_| json!({}))
     }
+
+    pub(crate) fn direction(&self) -> ConnectorDirection {
+        ConnectorDirection::parse(&self.direction).unwrap_or(ConnectorDirection::Both)
+    }
 }
 
 fn map_validation(error: ConnectorError) -> ChannelsError {
@@ -74,6 +82,7 @@ fn map_validation(error: ConnectorError) -> ChannelsError {
 struct NewConnectorRow<'a> {
     id: &'a str,
     provider: &'a str,
+    direction: ConnectorDirection,
     account_key: Option<&'a str>,
     display_name: &'a str,
     enabled: bool,
@@ -86,13 +95,14 @@ async fn insert(pool: &DbPool, row: NewConnectorRow<'_>) -> Result<(), ChannelsE
     let inserted = sqlx::query(
         r#"
         INSERT INTO connectors
-            (id, provider, account_key, display_name, enabled, config, secrets,
+            (id, provider, direction, account_key, display_name, enabled, config, secrets,
              status, consecutive_failures, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)
         "#,
     )
     .bind(row.id)
     .bind(row.provider)
+    .bind(row.direction.as_str())
     .bind(row.account_key)
     .bind(row.display_name)
     .bind(row.enabled as i64)
@@ -152,9 +162,102 @@ pub async fn bind(
     channel_id: &str,
     connector_id: &str,
 ) -> Result<bool, ChannelsError> {
-    if get_record(pool, connector_id).await?.is_none() {
+    bind_connector(pool, channel_id, connector_id, false).await
+}
+
+/// Bind with optional outbound replacement for support channels.
+pub async fn bind_connector(
+    pool: &DbPool,
+    channel_id: &str,
+    connector_id: &str,
+    replace: bool,
+) -> Result<bool, ChannelsError> {
+    let Some(target) = get_record(pool, connector_id).await? else {
         return Err(ChannelsError::NotFound("connector"));
+    };
+    let target_direction = target.direction();
+    let kind: Option<(String,)> = sqlx::query_as("SELECT kind FROM channels WHERE id = ?")
+        .bind(channel_id)
+        .fetch_optional(pool)
+        .await?;
+    let Some((kind,)) = kind else {
+        return Err(ChannelsError::NotFound("channel"));
+    };
+    let support = kind == "support";
+
+    let mut tx = pool.begin().await?;
+    if support {
+        // Read current bindings with their connector directions.
+        let existing: Vec<(String, String)> = sqlx::query_as(
+            "SELECT c.id, c.direction FROM channel_connectors cc \
+             JOIN connectors c ON c.id = cc.connector_id \
+             WHERE cc.channel_id = ? ORDER BY cc.created_at ASC, cc.connector_id ASC",
+        )
+        .bind(channel_id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let already_bound = existing.iter().any(|(id, _)| id == connector_id);
+        if already_bound {
+            tx.commit().await?;
+            return Ok(false);
+        }
+
+        if target_direction.supports_outbound() {
+            let outbound: Vec<(String, ConnectorDirection)> = existing
+                .iter()
+                .filter_map(|(id, direction)| {
+                    let direction = ConnectorDirection::parse(direction)?;
+                    direction
+                        .supports_outbound()
+                        .then(|| (id.clone(), direction))
+                })
+                .collect();
+            if !outbound.is_empty() {
+                if !replace {
+                    return Err(ChannelsError::conflict(
+                        "outbound_connector_exists",
+                        "a support channel must have exactly one outbound mailbox; replace it instead of binding another",
+                    ));
+                }
+                // Replacing an outbound connector must not remove the last
+                // inbound mailbox (matters for legacy combined connectors).
+                // If the channel had no inbound mailbox yet (still being set
+                // up), replacing is allowed.
+                let inbound_before = existing
+                    .iter()
+                    .filter(|(_, direction)| {
+                        ConnectorDirection::parse(direction)
+                            .map(ConnectorDirection::supports_inbound)
+                            .unwrap_or(false)
+                    })
+                    .count();
+                let removed_inbound = outbound
+                    .iter()
+                    .filter(|(_, direction)| direction.supports_inbound())
+                    .count();
+                let inbound_after = inbound_before
+                    .saturating_sub(removed_inbound)
+                    + usize::from(target_direction.supports_inbound());
+                if inbound_before > 0 && inbound_after == 0 {
+                    return Err(ChannelsError::conflict(
+                        "inbound_connector_required",
+                        "a support channel must keep at least one inbound mailbox",
+                    ));
+                }
+                for (out_id, _) in &outbound {
+                    sqlx::query(
+                        "DELETE FROM channel_connectors WHERE channel_id = ? AND connector_id = ?",
+                    )
+                    .bind(channel_id)
+                    .bind(out_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+        }
     }
+
     let inserted = sqlx::query(
         "INSERT OR IGNORE INTO channel_connectors (channel_id, connector_id, created_at) \
          VALUES (?, ?, ?)",
@@ -162,8 +265,9 @@ pub async fn bind(
     .bind(channel_id)
     .bind(connector_id)
     .bind(now_iso())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(inserted.rows_affected() > 0)
 }
 
@@ -172,6 +276,51 @@ pub async fn unbind(
     channel_id: &str,
     connector_id: &str,
 ) -> Result<bool, ChannelsError> {
+    let kind: Option<(String,)> = sqlx::query_as("SELECT kind FROM channels WHERE id = ?")
+        .bind(channel_id)
+        .fetch_optional(pool)
+        .await?;
+    let Some((kind,)) = kind else {
+        return Ok(false);
+    };
+    if kind == "support" {
+        let Some(record) = get_record(pool, connector_id).await? else {
+            return Ok(false);
+        };
+        let direction = record.direction();
+        let existing: Vec<(String, String)> = sqlx::query_as(
+            "SELECT c.id, c.direction FROM channel_connectors cc \
+             JOIN connectors c ON c.id = cc.connector_id \
+             WHERE cc.channel_id = ?",
+        )
+        .bind(channel_id)
+        .fetch_all(pool)
+        .await?;
+        if !existing.iter().any(|(id, _)| id == connector_id) {
+            return Ok(false);
+        }
+        let other = existing.iter().filter(|(id, _)| id != connector_id);
+        if direction.supports_inbound()
+            && !other
+                .clone()
+                .any(|(_, value)| {
+                    ConnectorDirection::parse(value)
+                        .map(ConnectorDirection::supports_inbound)
+                        .unwrap_or(false)
+                })
+        {
+            return Err(ChannelsError::conflict(
+                "inbound_connector_required",
+                "a support channel must keep at least one inbound mailbox",
+            ));
+        }
+        if direction.supports_outbound() {
+            return Err(ChannelsError::conflict(
+                "outbound_connector_required",
+                "a support channel must have exactly one outbound mailbox; replace it instead",
+            ));
+        }
+    }
     let deleted = sqlx::query(
         "DELETE FROM channel_connectors WHERE channel_id = ? AND connector_id = ?",
     )
@@ -222,13 +371,21 @@ pub async fn create(
     registry: &Registry,
     store: &SecretStore,
 ) -> Result<Connector, ChannelsError> {
-    let provider = request.provider.trim();
-    if provider.is_empty() {
+    let raw_provider = request.provider.trim();
+    if raw_provider.is_empty() {
         return Err(ChannelsError::bad_request(
             "invalid_provider",
             "provider is required",
         ));
     }
+    // Accept direction-suffixed provider aliases so clients can create split
+    // mailboxes either with `provider = email, direction = inbound` or with
+    // `provider = email_inbound`.
+    let (provider, alias_direction) = match raw_provider {
+        "email_inbound" => ("email", Some(ConnectorDirection::Inbound)),
+        "email_outbound" => ("email", Some(ConnectorDirection::Outbound)),
+        other => (other, None),
+    };
     let implementation = registry.get(provider).ok_or_else(|| {
         ChannelsError::bad_request(
             "invalid_provider",
@@ -236,18 +393,43 @@ pub async fn create(
         )
     })?;
 
-    let capabilities = implementation.capabilities();
-    if !(capabilities.inbound && capabilities.outbound) {
-        return Err(ChannelsError::bad_request(
-            "unidirectional_not_supported",
-            "a connector must support both inbound and outbound messages",
-        ));
-    }
-
     let config = request.config.clone().unwrap_or_else(|| json!({}));
     let secrets = request.secrets.clone().unwrap_or_else(|| json!({}));
+    let direction = match (request.direction, alias_direction) {
+        (Some(a), Some(b)) if a != b => {
+            return Err(ChannelsError::bad_request(
+                "invalid_direction",
+                "provider direction conflicts with direction field",
+            ))
+        }
+        (Some(direction), _) | (None, Some(direction)) => direction,
+        (None, None) => infer_direction(provider, &config),
+    };
+    let capabilities = implementation.capabilities();
+    match direction {
+        ConnectorDirection::Inbound if !capabilities.inbound => {
+            return Err(ChannelsError::bad_request(
+                "invalid_direction",
+                format!("provider {provider} does not support inbound messages"),
+            ))
+        }
+        ConnectorDirection::Outbound if !capabilities.outbound => {
+            return Err(ChannelsError::bad_request(
+                "invalid_direction",
+                format!("provider {provider} does not support outbound messages"),
+            ))
+        }
+        ConnectorDirection::Both if !(capabilities.inbound && capabilities.outbound) => {
+            return Err(ChannelsError::bad_request(
+                "invalid_direction",
+                format!("provider {provider} does not support both directions"),
+            ))
+        }
+        _ => {}
+    }
+
     let derived_account_key = implementation
-        .validate_config(&config, &secrets)
+        .validate_config(direction, &config, &secrets)
         .map_err(map_validation)?;
     let account_key = request
         .account_key
@@ -271,6 +453,7 @@ pub async fn create(
         NewConnectorRow {
             id: &id,
             provider,
+            direction,
             account_key: account_key.as_deref(),
             display_name: request.display_name.as_deref().unwrap_or(""),
             enabled: request.enabled.unwrap_or(true),
@@ -283,6 +466,24 @@ pub async fn create(
     get(pool, &id, store)
         .await?
         .ok_or_else(|| ChannelsError::internal("created connector disappeared"))
+}
+
+fn infer_direction(provider: &str, config: &Value) -> ConnectorDirection {
+    if provider != "email" {
+        return ConnectorDirection::Both;
+    }
+    let has = |key: &str| {
+        config
+            .get(key)
+            .and_then(Value::as_str)
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false)
+    };
+    match (has("imap_host"), has("smtp_host")) {
+        (true, false) => ConnectorDirection::Inbound,
+        (false, true) => ConnectorDirection::Outbound,
+        _ => ConnectorDirection::Both,
+    }
 }
 
 pub async fn update(
@@ -325,7 +526,7 @@ pub async fn update(
     }
 
     let derived_account_key = implementation
-        .validate_config(&config, &secrets)
+        .validate_config(record.direction(), &config, &secrets)
         .map_err(map_validation)?;
     let account_key = derived_account_key.or(record.account_key.clone());
 
@@ -376,6 +577,53 @@ pub async fn update(
 }
 
 pub async fn delete(pool: &DbPool, id: &str) -> Result<bool, ChannelsError> {
+    let Some(record) = get_record(pool, id).await? else {
+        return Ok(false);
+    };
+    let direction = record.direction();
+    // Deleting a connector removes its bindings; refuse when that would leave
+    // a support channel without a required inbound/outbound mailbox.
+    let bound_support: Vec<(String,)> = sqlx::query_as(
+        "SELECT cc.channel_id FROM channel_connectors cc \
+         JOIN channels ch ON ch.id = cc.channel_id \
+         WHERE cc.connector_id = ? AND ch.kind = 'support'",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    for (channel_id,) in bound_support {
+        let others: Vec<(String,)> = sqlx::query_as(
+            "SELECT c.direction FROM channel_connectors cc \
+             JOIN connectors c ON c.id = cc.connector_id \
+             WHERE cc.channel_id = ? AND cc.connector_id <> ?",
+        )
+        .bind(&channel_id)
+        .bind(id)
+        .fetch_all(pool)
+        .await?;
+        let has_other_inbound = others.iter().any(|(value,)| {
+            ConnectorDirection::parse(value)
+                .map(ConnectorDirection::supports_inbound)
+                .unwrap_or(false)
+        });
+        let has_other_outbound = others.iter().any(|(value,)| {
+            ConnectorDirection::parse(value)
+                .map(ConnectorDirection::supports_outbound)
+                .unwrap_or(false)
+        });
+        if direction.supports_inbound() && !has_other_inbound {
+            return Err(ChannelsError::conflict(
+                "inbound_connector_required",
+                "a support channel must keep at least one inbound mailbox",
+            ));
+        }
+        if direction.supports_outbound() && !has_other_outbound {
+            return Err(ChannelsError::conflict(
+                "outbound_connector_required",
+                "a support channel must have exactly one outbound mailbox",
+            ));
+        }
+    }
     let deleted = sqlx::query("DELETE FROM connectors WHERE id = ?")
         .bind(id)
         .execute(pool)
@@ -429,8 +677,10 @@ pub async fn auth(
         .ok_or(ChannelsError::NotFound("connector"))?;
     let secrets = store.decrypt_json(&record.id, &record.secrets)?;
     let config = record.config_value();
+    let direction = record.direction();
     Ok(ConnectorAuth {
         connector_id: record.id,
+        direction,
         config,
         secrets,
     })
@@ -544,7 +794,41 @@ pub(crate) async fn run_test(
         )
     })?;
     let auth = auth(pool, id, store).await?;
-    Ok(implementation.test(&auth).await)
+    let report = implementation.test(&auth).await;
+    let ok = !report.is_empty() && report.values().all(|probe| probe.ok);
+    let now = now_iso();
+    if ok {
+        sqlx::query(
+            "UPDATE connectors SET status = 'healthy', last_error = NULL, \
+             consecutive_failures = 0, updated_at = ? WHERE id = ?",
+        )
+        .bind(&now)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    } else {
+        let message = report
+            .iter()
+            .filter(|(_, probe)| !probe.ok)
+            .map(|(key, probe)| {
+                format!(
+                    "{key}: {}",
+                    probe.error.as_deref().unwrap_or("connection failed")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        sqlx::query(
+            "UPDATE connectors SET status = 'error', last_error = ?, \
+             consecutive_failures = consecutive_failures + 1, updated_at = ? WHERE id = ?",
+        )
+        .bind(redact_error(&message))
+        .bind(&now)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    }
+    Ok(report)
 }
 
 /// Convenience for the outbox worker.

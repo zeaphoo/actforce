@@ -160,7 +160,7 @@ pub async fn bind_connector(
             "connector_id is required",
         ));
     }
-    store::bind(&state.pool, &channel_id, connector_id).await?;
+    store::bind_connector(&state.pool, &channel_id, connector_id, request.replace).await?;
     let store_handle = state.secret_store();
     Ok(Json(
         store::list_for_channel(&state.pool, &channel_id, &store_handle).await?,

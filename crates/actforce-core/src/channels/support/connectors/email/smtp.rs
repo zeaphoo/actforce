@@ -35,6 +35,40 @@ fn angle(id: &str) -> String {
     }
 }
 
+fn transport(
+    config: &EmailConfig,
+    secrets: &EmailSecrets,
+) -> Result<AsyncSmtpTransport<Tokio1Executor>, ConnectorError> {
+    let password = secrets.smtp_password()?;
+    let credentials = Credentials::new(config.username.trim().to_string(), password.to_string());
+    let builder = match config.smtp_tls() {
+        TlsMode::Implicit => AsyncSmtpTransport::<Tokio1Executor>::relay(&config.smtp_host),
+        TlsMode::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.smtp_host),
+    }
+    .map_err(|error| ConnectorError::Network(format!("SMTP relay config: {error}")))?
+    .port(config.smtp_port())
+    .credentials(credentials);
+    Ok(builder.build())
+}
+
+/// Probe SMTP connectivity and authentication without sending a message.
+pub async fn test_connection(
+    config: &EmailConfig,
+    secrets: &EmailSecrets,
+) -> Result<(), ConnectorError> {
+    install_provider();
+    let transport = transport(config, secrets)?;
+    let connected = transport
+        .test_connection()
+        .await
+        .map_err(|error| ConnectorError::Network(format!("SMTP connection failed: {error}")))?;
+    if connected {
+        Ok(())
+    } else {
+        Err(ConnectorError::Network("SMTP connection was closed".to_string()))
+    }
+}
+
 /// Send one message. `From` must be the connector's verified sender address.
 pub async fn send(
     config: &EmailConfig,
@@ -47,7 +81,6 @@ pub async fn send(
             "outbound attachments are not implemented yet".to_string(),
         ));
     }
-    let password = secrets.smtp_password()?;
 
     let from: Mailbox = config
         .from_address
@@ -91,17 +124,7 @@ pub async fn send(
         .body(out.body.clone())
         .map_err(|error| ConnectorError::Fatal(format!("cannot build message: {error}")))?;
 
-    let credentials = Credentials::new(config.username.trim().to_string(), password.to_string());
-    let builder = match config.smtp_tls() {
-        TlsMode::Implicit => AsyncSmtpTransport::<Tokio1Executor>::relay(&config.smtp_host),
-        TlsMode::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.smtp_host),
-    }
-    .map_err(|error| ConnectorError::Network(format!("SMTP relay config: {error}")))?
-    .port(config.smtp_port())
-    .credentials(credentials);
-
-    builder
-        .build()
+    transport(config, secrets)?
         .send(message)
         .await
         .map_err(|error| ConnectorError::Network(format!("SMTP send failed: {error}")))?;

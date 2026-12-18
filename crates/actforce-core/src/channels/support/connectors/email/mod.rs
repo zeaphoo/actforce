@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::channels::support::connectors::email::config::{
     account_key, EmailConfig, EmailSecrets,
 };
+use crate::channels::support::connectors::models::ConnectorDirection;
 use crate::channels::support::connectors::email::imap::ImapCursor;
 use crate::channels::support::connectors::email::parse::{parse, ParseOutcome};
 use crate::channels::support::inbound::{
@@ -42,14 +43,6 @@ impl Default for EmailConnector {
     }
 }
 
-async fn probe_tcp(host: &str, port: u16) -> Probe {
-    match tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect((host, port))).await {
-        Ok(Ok(_)) => Probe::ok(),
-        Ok(Err(error)) => Probe::failed(format!("cannot connect to {host}:{port}: {error}")),
-        Err(_) => Probe::failed(format!("timed out connecting to {host}:{port}")),
-    }
-}
-
 #[async_trait]
 impl Connector for EmailConnector {
     fn provider(&self) -> &'static str {
@@ -66,13 +59,14 @@ impl Connector for EmailConnector {
 
     fn validate_config(
         &self,
+        direction: ConnectorDirection,
         config: &Value,
         secrets: &Value,
     ) -> Result<Option<String>, ConnectorError> {
         let parsed = EmailConfig::parse(config)?;
-        parsed.validate()?;
+        parsed.validate_for(direction)?;
         let secrets = EmailSecrets::parse(secrets)?;
-        secrets.validate()?;
+        secrets.validate_for(direction)?;
         Ok(Some(account_key(&parsed)))
     }
 
@@ -81,21 +75,56 @@ impl Connector for EmailConnector {
         let parsed = match EmailConfig::parse(&auth.config) {
             Ok(parsed) => parsed,
             Err(error) => {
-                report.insert("imap".to_string(), Probe::failed(error.safe_message()));
-                report.insert("smtp".to_string(), Probe::failed("config is invalid".to_string()));
+                let message = error.safe_message();
+                if auth.direction.supports_inbound() {
+                    report.insert("imap".to_string(), Probe::failed(message.clone()));
+                }
+                if auth.direction.supports_outbound() {
+                    report.insert("smtp".to_string(), Probe::failed(message));
+                }
                 return report;
             }
         };
-        // Full login/EHLO probes arrive with the protocol implementation; until
-        // then a TCP reachability check still catches wrong hosts/ports.
-        report.insert(
-            "imap".to_string(),
-            probe_tcp(&parsed.imap_host, parsed.imap_port()).await,
-        );
-        report.insert(
-            "smtp".to_string(),
-            probe_tcp(&parsed.smtp_host, parsed.smtp_port()).await,
-        );
+        let secrets = match EmailSecrets::parse(&auth.secrets) {
+            Ok(secrets) => secrets,
+            Err(error) => {
+                let message = error.safe_message();
+                if auth.direction.supports_inbound() {
+                    report.insert("imap".to_string(), Probe::failed(message.clone()));
+                }
+                if auth.direction.supports_outbound() {
+                    report.insert("smtp".to_string(), Probe::failed(message));
+                }
+                return report;
+            }
+        };
+
+        if auth.direction.supports_inbound() {
+            let probe = match tokio::time::timeout(
+                PROBE_TIMEOUT,
+                imap::test_connection(&parsed, &secrets),
+            )
+            .await
+            {
+                Ok(Ok(())) => Probe::ok(),
+                Ok(Err(error)) => Probe::failed(error.safe_message()),
+                Err(_) => Probe::failed("timed out testing IMAP connection".to_string()),
+            };
+            report.insert("imap".to_string(), probe);
+        }
+        if auth.direction.supports_outbound() {
+            let probe = match tokio::time::timeout(
+                PROBE_TIMEOUT,
+                smtp::test_connection(&parsed, &secrets),
+            )
+            .await
+            {
+                Ok(Ok(())) => Probe::ok(),
+                Ok(Err(error)) => Probe::failed(error.safe_message()),
+                Err(_) => Probe::failed("timed out testing SMTP connection".to_string()),
+            };
+            report.insert("smtp".to_string(), probe);
+        }
         report
     }
 
@@ -104,16 +133,19 @@ impl Connector for EmailConnector {
         auth: &ConnectorAuth,
         cursor: &mut Cursor,
     ) -> Result<Vec<Inbound>, ConnectorError> {
+        if !auth.direction.supports_inbound() {
+            return Err(ConnectorError::NotImplemented);
+        }
         let config = EmailConfig::parse(&auth.config)?;
-        config.validate()?;
+        config.validate_for(ConnectorDirection::Inbound)?;
         let secrets = EmailSecrets::parse(&auth.secrets)?;
-        secrets.validate()?;
+        secrets.validate_for(ConnectorDirection::Inbound)?;
 
         let mut imap_cursor = ImapCursor::from_value(&cursor.0);
         let fetched = imap::fetch_new(&config, &secrets, &mut imap_cursor).await?;
         cursor.0 = imap_cursor.to_value();
 
-        let self_addresses = vec![config.from_address.trim().to_lowercase()];
+        let self_addresses = vec![config.address().trim().to_lowercase()];
         let mut messages = Vec::new();
         for mail in fetched {
             match parse(&mail.raw, &self_addresses) {
@@ -168,10 +200,13 @@ impl Connector for EmailConnector {
         auth: &ConnectorAuth,
         out: &Outbound,
     ) -> Result<Receipt, ConnectorError> {
+        if !auth.direction.supports_outbound() {
+            return Err(ConnectorError::NotImplemented);
+        }
         let config = EmailConfig::parse(&auth.config)?;
-        config.validate()?;
+        config.validate_for(ConnectorDirection::Outbound)?;
         let secrets = EmailSecrets::parse(&auth.secrets)?;
-        secrets.validate()?;
+        secrets.validate_for(ConnectorDirection::Outbound)?;
         smtp::send(&config, &secrets, out).await
     }
 }

@@ -40,6 +40,7 @@ async fn setup(pool: &DbPool, provider: &str) -> (String, String) {
         pool,
         &crate::channels::support::connectors::models::ConnectorCreateRequest {
             provider: provider.to_string(),
+            direction: None,
             account_key: None,
             display_name: None,
             enabled: None,

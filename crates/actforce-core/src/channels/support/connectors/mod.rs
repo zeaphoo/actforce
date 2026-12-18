@@ -31,6 +31,7 @@ use crate::channels::ChannelsState;
 
 use crate::channels::models::Attachment;
 use crate::channels::support::inbound::Inbound;
+use crate::channels::support::connectors::models::ConnectorDirection;
 
 /// What a connector can do. `inbound && outbound` is enforced on registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub struct Capabilities {
 #[derive(Debug, Clone)]
 pub struct ConnectorAuth {
     pub connector_id: String,
+    pub direction: ConnectorDirection,
     pub config: Value,
     pub secrets: Value,
 }
@@ -148,6 +150,7 @@ pub trait Connector: Send + Sync {
     /// also derive the account key (e.g. `email:support@example.com`).
     fn validate_config(
         &self,
+        direction: ConnectorDirection,
         config: &Value,
         secrets: &Value,
     ) -> Result<Option<String>, ConnectorError>;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Loader2, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
+import { Loader2, PlugZap, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input, Textarea } from '../ui/input'
 import { Modal } from '../ui/modal'
@@ -8,20 +8,12 @@ import * as channelsApi from '../../lib/channels/api'
 import * as supportApi from '../../lib/support'
 import { toast } from '../Toast'
 import { ChannelIconPicker } from './ChannelIconPicker'
-
-const EMPTY_CONNECTOR = {
-  displayName: '',
-  imapHost: '',
-  imapPort: '993',
-  imapTls: 'implicit',
-  smtpHost: '',
-  smtpPort: '587',
-  smtpTls: 'starttls',
-  username: '',
-  fromAddress: '',
-  imapPassword: '',
-  smtpPassword: '',
-}
+import { ConnectorWizardDialog } from './support/ConnectorWizardDialog'
+import {
+  buildEmailConnectorPayload,
+  connectorDirection,
+  supportsOutbound,
+} from '../../lib/connectors'
 
 function daysToMinutes(days) {
   const value = Number(days)
@@ -51,6 +43,13 @@ function ConnectorRow({ connector, t, testing, onTest, onRemove, removeIcon = nu
         </span>
         <span className="rounded-sm bg-surface-2 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
           {connector.provider}
+        </span>
+        <span className="rounded-sm bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary-text">
+          {connectorDirection(connector) === 'inbound'
+            ? t('chat.support.directionInbound')
+            : connectorDirection(connector) === 'outbound'
+              ? t('chat.support.directionOutbound')
+              : t('chat.support.directionBoth')}
         </span>
         <span className={statusClass(connector.status)}>{connector.status}</span>
         <span className="ml-auto flex items-center gap-1">
@@ -112,7 +111,7 @@ export function ChannelSettingsDialog({ open, channel, onClose, onChanged }) {
   const [appearance, setAppearance] = useState({ greeting: '', offlineMessage: '', locale: 'zh-CN' })
   const [bound, setBound] = useState([])
   const [allConnectors, setAllConnectors] = useState([])
-  const [connectorForm, setConnectorForm] = useState(EMPTY_CONNECTOR)
+  const [wizardDirection, setWizardDirection] = useState(null)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -249,50 +248,27 @@ export function ChannelSettingsDialog({ open, channel, onClose, onChanged }) {
     }
   }
 
-  async function addConnector() {
-    if (adding) return
-    const required = [
-      connectorForm.imapHost,
-      connectorForm.smtpHost,
-      connectorForm.username,
-      connectorForm.fromAddress,
-      connectorForm.imapPassword,
-      connectorForm.smtpPassword,
-    ]
-    if (required.some((value) => !String(value).trim())) {
-      toast.error(t('chat.support.connectorRequired'))
-      return
-    }
-    setAdding(true)
+  async function addConnector(values) {
+    if (!wizardDirection) return
+    const connector = await supportApi.createConnector(
+      buildEmailConnectorPayload(wizardDirection, values),
+    )
     try {
-      const connector = await supportApi.createConnector({
-        provider: 'email',
-        display_name: connectorForm.displayName || connectorForm.fromAddress,
-        config: {
-          imap_host: connectorForm.imapHost.trim(),
-          imap_port: Number(connectorForm.imapPort) || 993,
-          imap_tls: connectorForm.imapTls,
-          smtp_host: connectorForm.smtpHost.trim(),
-          smtp_port: Number(connectorForm.smtpPort) || 587,
-          smtp_tls: connectorForm.smtpTls,
-          username: connectorForm.username.trim(),
-          from_address: connectorForm.fromAddress.trim(),
-        },
-        secrets: {
-          imap_password: connectorForm.imapPassword,
-          smtp_password: connectorForm.smtpPassword,
-        },
-      })
-      await supportApi.bindConnector(channelId, connector.id)
-      setConnectorForm(EMPTY_CONNECTOR)
-      await reloadConnectors()
-      toast.success(t('chat.support.connectorAdded'))
-      onChanged?.()
+      const replace =
+        wizardDirection === 'outbound' &&
+        bound.some((entry) => supportsOutbound(entry))
+      await supportApi.bindConnector(channelId, connector.id, { replace })
     } catch (next) {
-      toast.error(next.message)
-    } finally {
-      setAdding(false)
+      try {
+        await supportApi.deleteConnector(connector.id)
+      } catch {
+        // best effort
+      }
+      throw next
     }
+    await reloadConnectors()
+    toast.success(t('chat.support.connectorAdded'))
+    onChanged?.()
   }
 
   async function testConnector(connector) {
@@ -329,6 +305,7 @@ export function ChannelSettingsDialog({ open, channel, onClose, onChanged }) {
   )
 
   return (
+    <>
     <Modal open={open} onClose={onClose} title={t('chat.support.settingsTitle')} footer={footer}>
       <div className="max-h-[70vh] space-y-4 overflow-y-auto p-4">
         <div className="flex gap-1 border-b border-border pb-2">
@@ -460,82 +437,18 @@ export function ChannelSettingsDialog({ open, channel, onClose, onChanged }) {
               </div>
             ) : null}
 
-            <div className="space-y-2 rounded-md border border-dashed border-border p-3">
-              <div className="text-[12px] font-medium text-foreground">
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border p-3">
+              <span className="text-[12px] font-medium text-foreground">
                 {t('chat.support.createNewConnector')}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Input
-                  placeholder={t('chat.support.displayName')}
-                  value={connectorForm.displayName}
-                  onChange={(event) => setConnectorForm({ ...connectorForm, displayName: event.target.value })}
-                />
-                <Input
-                  placeholder={t('chat.support.fromAddress')}
-                  value={connectorForm.fromAddress}
-                  onChange={(event) => setConnectorForm({ ...connectorForm, fromAddress: event.target.value })}
-                />
-                <Input
-                  placeholder="imap.example.com"
-                  value={connectorForm.imapHost}
-                  onChange={(event) => setConnectorForm({ ...connectorForm, imapHost: event.target.value })}
-                />
-                <Input
-                  placeholder={t('chat.support.imapPort')}
-                  value={connectorForm.imapPort}
-                  onChange={(event) => setConnectorForm({ ...connectorForm, imapPort: event.target.value })}
-                />
-                <Input
-                  placeholder="smtp.example.com"
-                  value={connectorForm.smtpHost}
-                  onChange={(event) => setConnectorForm({ ...connectorForm, smtpHost: event.target.value })}
-                />
-                <Input
-                  placeholder={t('chat.support.smtpPort')}
-                  value={connectorForm.smtpPort}
-                  onChange={(event) => setConnectorForm({ ...connectorForm, smtpPort: event.target.value })}
-                />
-                <Input
-                  placeholder={t('chat.support.username')}
-                  value={connectorForm.username}
-                  onChange={(event) => setConnectorForm({ ...connectorForm, username: event.target.value })}
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    className="h-8 rounded-md border border-border bg-card px-2 text-[12px] text-foreground"
-                    value={connectorForm.imapTls}
-                    onChange={(event) => setConnectorForm({ ...connectorForm, imapTls: event.target.value })}
-                  >
-                    <option value="implicit">IMAP implicit</option>
-                    <option value="starttls">IMAP STARTTLS</option>
-                  </select>
-                  <select
-                    className="h-8 rounded-md border border-border bg-card px-2 text-[12px] text-foreground"
-                    value={connectorForm.smtpTls}
-                    onChange={(event) => setConnectorForm({ ...connectorForm, smtpTls: event.target.value })}
-                  >
-                    <option value="starttls">SMTP STARTTLS</option>
-                    <option value="implicit">SMTP implicit</option>
-                  </select>
-                </div>
-                <Input
-                  type="password"
-                  placeholder={t('chat.support.imapPassword')}
-                  value={connectorForm.imapPassword}
-                  onChange={(event) => setConnectorForm({ ...connectorForm, imapPassword: event.target.value })}
-                />
-                <Input
-                  type="password"
-                  placeholder={t('chat.support.smtpPassword')}
-                  value={connectorForm.smtpPassword}
-                  onChange={(event) => setConnectorForm({ ...connectorForm, smtpPassword: event.target.value })}
-                />
-              </div>
-              <p className="text-[11px] text-muted-foreground">{t('chat.support.connectorHint')}</p>
-              <div className="flex justify-end">
-                <Button size="sm" onClick={addConnector} disabled={adding}>
-                  {adding ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
-                  {t('chat.support.addConnector')}
+              </span>
+              <div className="ml-auto flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" onClick={() => setWizardDirection('inbound')}>
+                  <Plus className="mr-1 h-3.5 w-3.5" />
+                  {t('chat.support.addInboundMailbox')}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setWizardDirection('outbound')}>
+                  <Plus className="mr-1 h-3.5 w-3.5" />
+                  {t('chat.support.addOutboundMailbox')}
                 </Button>
               </div>
             </div>
@@ -624,5 +537,12 @@ export function ChannelSettingsDialog({ open, channel, onClose, onChanged }) {
         ) : null}
       </div>
     </Modal>
+    <ConnectorWizardDialog
+      open={Boolean(wizardDirection)}
+      direction={wizardDirection || 'inbound'}
+      onClose={() => setWizardDirection(null)}
+      onSubmit={addConnector}
+    />
+    </>
   )
 }

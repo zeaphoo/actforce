@@ -102,6 +102,26 @@ async fn connect(
     }
 }
 
+/// Probe the mailbox by connecting, logging in and selecting the mailbox.
+/// Does not fetch or modify messages.
+pub async fn test_connection(
+    config: &EmailConfig,
+    secrets: &EmailSecrets,
+) -> Result<(), ConnectorError> {
+    let password = secrets.imap_password()?;
+    let client = connect(config).await?;
+    let mut session = client
+        .login(config.username.trim(), password)
+        .await
+        .map_err(|(error, _)| ConnectorError::Auth(format!("IMAP login failed: {error}")))?;
+    session
+        .select(config.mailbox())
+        .await
+        .map_err(|error| ConnectorError::Network(format!("IMAP SELECT failed: {error}")))?;
+    let _ = session.logout().await;
+    Ok(())
+}
+
 /// Fetch messages newer than `cursor.last_uid`. Updates the cursor in place.
 pub async fn fetch_new(
     config: &EmailConfig,

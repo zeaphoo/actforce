@@ -52,10 +52,14 @@
 - `/api/connectors`：全局凭证的增删改查/测试/轮换密钥；任何工作区成员可建，响应永远脱敏 `***`；
 - `/api/channels/{id}/connectors`：绑定/解绑/列出该频道绑定的连接器；需要频道 owner 或管理员；
 - 通用频道都能绑定连接器（不只 support）；
-- 同一 `(provider, account_key)` 只允许一个连接器（409 `mailbox_already_bound`），
-  要复用一个邮箱请在多个频道绑定同一个 `connector.id`；
-- 入站轮询只处理已绑定的连接器；出站优先用该工单最近入站的连接器，
-  手工工单回退到频道最早绑定的连接器。
+- 同一 `(provider, direction, account_key)` 只允许一个连接器（409 `mailbox_already_bound`），
+  同一邮箱地址可以分别有 inbound/outbound 两个连接器；
+- 客服频道约束：**至少 1 个收件邮箱（inbound），有且只有 1 个发件邮箱（outbound）**；
+  绑第二个发件邮箱返回 409 `outbound_connector_exists`（用 `replace: true` 原子替换），
+  解绑/删除最后一个收件或发件邮箱返回 409 `inbound_connector_required` /
+  `outbound_connector_required`；
+- 入站轮询只处理 `direction = inbound/both` 且已绑定的连接器；回复只通过频道的
+  `direction = outbound/both` 连接器发出。
 
 ## 可见性
 
@@ -71,15 +75,15 @@ PATCH  /api/channels/{id}/agent                {enabled?, system_prompt?, tools?
 PATCH  /api/channels/{id}/appearance           {greeting?, offline_message?, locale?}
 
 GET    /api/connectors
-POST   /api/connectors                         {provider, account_key?, display_name?, enabled?, config?, secrets?}
+POST   /api/connectors                         {provider, direction?, account_key?, display_name?, enabled?, config?, secrets?}
 GET    /api/connectors/{id}                    # secrets 一律脱敏为 ***
 PATCH  /api/connectors/{id}
 DELETE /api/connectors/{id}
-POST   /api/connectors/{id}/test               → {imap:{ok,error?}, smtp:{ok,error?}}
+POST   /api/connectors/{id}/test               → inbound 收件探测 {imap:{ok,error?}}；outbound 发件探测 {smtp:{ok,error?}}
 POST   /api/connectors/{id}/rotate-secret
 
 GET    /api/channels/{id}/connectors
-POST   /api/channels/{id}/connectors           {connector_id}
+POST   /api/channels/{id}/connectors           {connector_id, replace?}
 DELETE /api/channels/{id}/connectors/{connector_id}
 
 GET    /api/channels/{id}/support/cases        ?status=open|closed&before=&limit=

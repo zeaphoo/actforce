@@ -36,7 +36,7 @@
 ```
 
 - `secrets` 以 XChaCha20-Poly1305 加密落库（AAD 绑定 `connector_id`），API 永远只回 `***`；
-- 更新时按字段覆盖：`PATCH … {"secrets":{"smtp_password":"新密码"}}`，`null` 删除某个键；
+- 更新时按字段覆盖：`PATCH … {"secrets":{"imap_password":"新密码"}}`，`null` 删除某个键；
 - 密钥来源：`ACTFORCE_SECRET_KEY`（base64，32 字节）→ `<data_root>/secrets.key`（首次自动生成，0600）。
 
 ## 常用配置示例
@@ -75,10 +75,12 @@
 | 现象 | 原因 |
 |---|---|
 | `invalid_config` | 必填项缺失、端口为 0、用了明文 TLS，或 `from_address` 不是合法地址 |
-| 收不到新邮件 | IMAP 主机/端口/TLS 模式错；用「测试连接」验证 TCP 可达性（完整登录判错随后续版本） |
+| 收不到新邮件 | IMAP 主机/端口/TLS 模式错；用「测试连接」验证 IMAP 登录 + SELECT 邮箱 |
 | 邮件重复入库 | 服务器 `UIDVALIDITY` 变化触发了重扫；`external_id` 幂等会去重，正常情况只会看到一次 |
 | 回复发不出去 | 看工单里 outbox 的 `last_error`（已脱敏）；常见是 SMTP 认证失败或 `from_address` 不被允许 |
-| `mailbox_already_bound` | 同一邮箱已有一个连接器；复用请把它绑定到频道，而不是再建一个 |
+| `mailbox_already_bound` | 同一邮箱在同一方向已有一个连接器；复用请绑定到频道，或分别建收件/发件两个连接器 |
+| `outbound_connector_exists` / `outbound_connector_required` | 客服频道有且只有一个发件邮箱：换发件人用 `replace: true`，不能解绑/删除最后一个发件邮箱 |
+| `inbound_connector_required` | 客服频道至少保留一个收件邮箱 |
 
 ## 尚未实现
 

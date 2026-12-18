@@ -210,18 +210,24 @@ async fn ingest_once(
 ) -> Result<IngestOutcome, ChannelsError> {
     let mut tx = pool.begin().await?;
 
-    let connector: Option<(i64,)> =
-        sqlx::query_as("SELECT enabled FROM connectors WHERE id = ?")
+    let connector: Option<(i64, String)> =
+        sqlx::query_as("SELECT enabled, direction FROM connectors WHERE id = ?")
             .bind(&inbound.connector_id)
             .fetch_optional(&mut *tx)
             .await?;
-    let Some((enabled,)) = connector else {
+    let Some((enabled, direction)) = connector else {
         return Err(ChannelsError::NotFound("connector"));
     };
     if enabled == 0 {
         return Err(ChannelsError::bad_request(
             "connector_disabled",
             "connector is disabled",
+        ));
+    }
+    if !matches!(direction.as_str(), "inbound" | "both") {
+        return Err(ChannelsError::bad_request(
+            "invalid_direction",
+            "outbound connectors cannot receive inbound messages",
         ));
     }
 

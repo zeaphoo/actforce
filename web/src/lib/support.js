@@ -89,10 +89,10 @@ export const rotateConnectorSecret = (connectorId) =>
 // ── connector bindings (per channel) ──────────────────────────────────────
 
 export const listChannelConnectors = (channelId) => request(`/channels/${channelId}/connectors`)
-export const bindConnector = (channelId, connectorId) =>
+export const bindConnector = (channelId, connectorId, { replace = false } = {}) =>
   request(`/channels/${channelId}/connectors`, {
     method: 'POST',
-    body: JSON.stringify({ connector_id: connectorId }),
+    body: JSON.stringify({ connector_id: connectorId, replace }),
   })
 export const unbindConnector = (channelId, connectorId) =>
   request(`/channels/${channelId}/connectors/${connectorId}`, { method: 'DELETE' })

@@ -1,8 +1,13 @@
-//! Email connector configuration: IMAP (inbound) + SMTP (outbound).
+//! Email connector configuration.
+//!
+//! One mailbox can be configured as two separate global connectors:
+//! inbound (IMAP receive) and outbound (SMTP send). Legacy combined
+//! connectors (`direction = both`) are still supported.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::channels::support::connectors::models::ConnectorDirection;
 use crate::channels::support::connectors::ConnectorError;
 use crate::channels::support::inbound::email_external_key;
 
@@ -13,7 +18,7 @@ pub const DEFAULT_POLL_INTERVAL_SECS: u64 = 30;
 pub const DEFAULT_MAILBOX: &str = "INBOX";
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct EmailConfig {
     pub imap_host: String,
     pub imap_port: Option<u16>,
@@ -24,7 +29,8 @@ pub struct EmailConfig {
     /// `starttls` (default, port 587) or `implicit`.
     pub smtp_tls: Option<String>,
     pub username: String,
-    /// Must be an address this account is allowed to send as.
+    /// Mailbox address. For inbound it identifies this mailbox (and is used to
+    /// ignore self-sent messages); for outbound it is the `From` address.
     pub from_address: String,
     pub poll_interval_secs: Option<u64>,
     pub mailbox: Option<String>,
@@ -35,7 +41,7 @@ pub struct EmailConfig {
 pub struct EmailSecrets {
     pub imap_password: Option<String>,
     pub smtp_password: Option<String>,
-    /// Rotated through `POST /api/support/connectors/{id}/rotate-secret`.
+    /// Rotated through `POST /api/connectors/{id}/rotate-secret`.
     pub signing_secret: Option<String>,
 }
 
@@ -69,36 +75,51 @@ impl EmailConfig {
             .map_err(|error| ConnectorError::Config(error.to_string()))
     }
 
-    pub fn validate(&self) -> Result<(), ConnectorError> {
-        require_text(&self.imap_host, "imap_host")?;
-        require_text(&self.smtp_host, "smtp_host")?;
+    /// Validate only the fields needed by the connector's direction.
+    pub fn validate_for(&self, direction: ConnectorDirection) -> Result<(), ConnectorError> {
         require_text(&self.username, "username")?;
-        require_text(&self.from_address, "from_address")?;
-        if email_external_key(&self.from_address).is_none() {
-            return Err(ConnectorError::Config(
-                "from_address must be a valid email address".to_string(),
-            ));
-        }
-        parse_tls(self.imap_tls.as_deref(), TlsMode::Implicit, "imap_tls")?;
-        parse_tls(self.smtp_tls.as_deref(), TlsMode::StartTls, "smtp_tls")?;
-        if let Some(port) = self.imap_port {
-            if port == 0 {
+
+        if direction.supports_inbound() {
+            require_text(&self.imap_host, "imap_host")?;
+            parse_tls(self.imap_tls.as_deref(), TlsMode::Implicit, "imap_tls")?;
+            if self.imap_port == Some(0) {
                 return Err(ConnectorError::Config("imap_port must be non-zero".to_string()));
             }
+            if let Some(interval) = self.poll_interval_secs {
+                if interval < MIN_POLL_INTERVAL_SECS {
+                    return Err(ConnectorError::Config(format!(
+                        "poll_interval_secs must be >= {MIN_POLL_INTERVAL_SECS}"
+                    )));
+                }
+            }
+            let address = self.address();
+            if email_external_key(address).is_none() {
+                return Err(ConnectorError::Config(
+                    "from_address (or username) must be a valid email address".to_string(),
+                ));
+            }
         }
-        if let Some(port) = self.smtp_port {
-            if port == 0 {
+
+        if direction.supports_outbound() {
+            require_text(&self.smtp_host, "smtp_host")?;
+            require_text(&self.from_address, "from_address")?;
+            if email_external_key(&self.from_address).is_none() {
+                return Err(ConnectorError::Config(
+                    "from_address must be a valid email address".to_string(),
+                ));
+            }
+            parse_tls(self.smtp_tls.as_deref(), TlsMode::StartTls, "smtp_tls")?;
+            if self.smtp_port == Some(0) {
                 return Err(ConnectorError::Config("smtp_port must be non-zero".to_string()));
             }
         }
-        if let Some(interval) = self.poll_interval_secs {
-            if interval < MIN_POLL_INTERVAL_SECS {
-                return Err(ConnectorError::Config(format!(
-                    "poll_interval_secs must be >= {MIN_POLL_INTERVAL_SECS}"
-                )));
-            }
-        }
+
         Ok(())
+    }
+
+    /// Legacy validation for combined connectors.
+    pub fn validate(&self) -> Result<(), ConnectorError> {
+        self.validate_for(ConnectorDirection::Both)
     }
 
     pub fn imap_port(&self) -> u16 {
@@ -132,6 +153,17 @@ impl EmailConfig {
             .filter(|value| !value.is_empty())
             .unwrap_or(DEFAULT_MAILBOX)
     }
+
+    /// Mailbox address used for identity and self-sent filtering. Inbound-only
+    /// connectors may leave `from_address` empty and use the login address.
+    pub fn address(&self) -> &str {
+        let from = self.from_address.trim();
+        if !from.is_empty() {
+            from
+        } else {
+            self.username.trim()
+        }
+    }
 }
 
 impl EmailSecrets {
@@ -140,16 +172,20 @@ impl EmailSecrets {
             .map_err(|error| ConnectorError::Config(error.to_string()))
     }
 
-    pub fn validate(&self) -> Result<(), ConnectorError> {
-        match self.imap_password.as_deref() {
-            Some(value) if !value.trim().is_empty() => {}
-            _ => return Err(ConnectorError::Config("imap_password is required".to_string())),
+    /// Validate only the credentials needed by the connector's direction.
+    pub fn validate_for(&self, direction: ConnectorDirection) -> Result<(), ConnectorError> {
+        if direction.supports_inbound() {
+            self.imap_password()?;
         }
-        match self.smtp_password.as_deref() {
-            Some(value) if !value.trim().is_empty() => {}
-            _ => return Err(ConnectorError::Config("smtp_password is required".to_string())),
+        if direction.supports_outbound() {
+            self.smtp_password()?;
         }
         Ok(())
+    }
+
+    /// Legacy validation for combined connectors.
+    pub fn validate(&self) -> Result<(), ConnectorError> {
+        self.validate_for(ConnectorDirection::Both)
     }
 
     pub fn imap_password(&self) -> Result<&str, ConnectorError> {
@@ -167,9 +203,10 @@ impl EmailSecrets {
     }
 }
 
-/// The stable account identity: one mailbox can only be bound once.
+/// The stable account identity within a direction: one mailbox can only be
+/// configured once per direction (reuse by binding the same connector).
 pub fn account_key(config: &EmailConfig) -> String {
-    format!("email:{}", config.from_address.trim().to_lowercase())
+    format!("email:{}", config.address().to_lowercase())
 }
 
 #[cfg(test)]
@@ -177,7 +214,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn valid_config() -> Value {
+    fn combined_config() -> Value {
         json!({
             "imap_host": "imap.example.com",
             "smtp_host": "smtp.example.com",
@@ -192,7 +229,7 @@ mod tests {
 
     #[test]
     fn defaults_and_account_key() {
-        let config = EmailConfig::parse(&valid_config()).unwrap();
+        let config = EmailConfig::parse(&combined_config()).unwrap();
         config.validate().unwrap();
         assert_eq!(config.imap_port(), 993);
         assert_eq!(config.smtp_port(), 587);
@@ -204,26 +241,55 @@ mod tests {
     }
 
     #[test]
+    fn inbound_and_outbound_validate_independently() {
+        let mut inbound = EmailConfig::parse(&json!({
+            "imap_host": "imap.example.com",
+            "username": "support@example.com",
+            "from_address": "support@example.com"
+        }))
+        .unwrap();
+        inbound.validate_for(ConnectorDirection::Inbound).unwrap();
+        assert!(inbound.validate_for(ConnectorDirection::Outbound).is_err());
+
+        let outbound = EmailConfig::parse(&json!({
+            "smtp_host": "smtp.example.com",
+            "username": "support@example.com",
+            "from_address": "support@example.com"
+        }))
+        .unwrap();
+        outbound.validate_for(ConnectorDirection::Outbound).unwrap();
+        assert!(outbound.validate_for(ConnectorDirection::Inbound).is_err());
+
+        let inbound_secrets = EmailSecrets::parse(&json!({ "imap_password": "x" })).unwrap();
+        inbound_secrets.validate_for(ConnectorDirection::Inbound).unwrap();
+        assert!(inbound_secrets.validate_for(ConnectorDirection::Outbound).is_err());
+
+        let outbound_secrets = EmailSecrets::parse(&json!({ "smtp_password": "x" })).unwrap();
+        outbound_secrets.validate_for(ConnectorDirection::Outbound).unwrap();
+        assert!(outbound_secrets.validate_for(ConnectorDirection::Inbound).is_err());
+    }
+
+    #[test]
     fn rejects_plaintext_and_bad_addresses() {
-        let mut value = valid_config();
+        let mut value = combined_config();
         value["imap_tls"] = json!("none");
         assert!(EmailConfig::parse(&value).unwrap().validate().is_err());
 
-        let mut value = valid_config();
+        let mut value = combined_config();
         value["from_address"] = json!("nope");
         assert!(EmailConfig::parse(&value).unwrap().validate().is_err());
 
-        let mut value = valid_config();
+        let mut value = combined_config();
         value["poll_interval_secs"] = json!(1);
         assert!(EmailConfig::parse(&value).unwrap().validate().is_err());
 
-        let mut value = valid_config();
+        let mut value = combined_config();
         value["pedantic"] = json!(true);
         assert!(EmailConfig::parse(&value).is_err(), "unknown fields are rejected");
     }
 
     #[test]
-    fn secrets_require_both_passwords() {
+    fn secrets_require_both_passwords_for_combined() {
         let secrets = EmailSecrets::parse(&valid_secrets()).unwrap();
         secrets.validate().unwrap();
 

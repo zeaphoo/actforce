@@ -451,6 +451,57 @@ async fn reply_uses_bound_connector_for_manual_tickets() {
 }
 
 #[tokio::test]
+async fn replies_use_the_channel_outbound_connector_not_the_inbound_one() {
+    let pool = migrated_pool().await;
+    let app = app(pool.clone());
+    let inbox = create_inbox(&app, "ui_owner").await;
+    support_store::insert_directional_connector_for_test(
+        &pool,
+        "cn_in",
+        &inbox,
+        "email",
+        "email:support@example.com",
+        "inbound",
+    )
+    .await;
+    support_store::insert_directional_connector_for_test(
+        &pool,
+        "cn_out",
+        &inbox,
+        "email",
+        "email:support@example.com",
+        "outbound",
+    )
+    .await;
+
+    let case_id = create_case(&app, &inbox, "ui_owner").await;
+    sqlx::query("UPDATE support_cases SET connector_id = 'cn_in' WHERE thread_id = ?")
+        .bind(&case_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, message) = call(
+        &app,
+        "POST",
+        &format!("/api/support/cases/{case_id}/messages"),
+        Some("ui_owner"),
+        Some(json!({ "content": "通过发件邮箱回复" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{message}");
+
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT message_id, connector_id FROM outbox")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, message["id"].as_str().unwrap());
+    assert_eq!(rows[0].1, "cn_out");
+}
+
+#[tokio::test]
 async fn support_channel_is_workspace_visible_but_managed_by_owner() {
     let pool = migrated_pool().await;
     let app = app(pool);

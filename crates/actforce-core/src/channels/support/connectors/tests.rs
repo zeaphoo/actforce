@@ -106,7 +106,23 @@ async fn email_connector_lifecycle_encrypts_and_redacts() {
     let pool = migrated_pool().await;
     let state = test_state(pool.clone());
     let app = app(state.clone());
-    let inbox = setup_inbox(&state).await;
+    let (chat, _) = channels_store::create_channel(
+        &pool,
+        NewChannel {
+            owner_identity_id: "ui_owner",
+            kind: ChannelKind::Chat,
+            name: Some("普通频道"),
+            icon: None,
+            icon_color: None,
+            topic: None,
+            position: 0,
+            recipients: &[],
+            settings: &json!({}),
+        },
+    )
+    .await
+    .unwrap();
+    let inbox = chat.id;
 
     let (status, created) = call(
         &app,
@@ -465,4 +481,313 @@ async fn missing_connector_is_404() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["code"], "not_found");
+}
+
+
+#[tokio::test]
+async fn inbound_and_outbound_email_connectors_are_created_separately() {
+    let pool = migrated_pool().await;
+    let state = test_state(pool);
+    let app = app(state);
+
+    let inbound_body = json!({
+        "provider": "email",
+        "direction": "inbound",
+        "display_name": "客服收件",
+        "config": {
+            "imap_host": "imap.example.com",
+            "imap_port": 993,
+            "imap_tls": "implicit",
+            "username": "support@example.com",
+            "from_address": "support@example.com",
+        },
+        "secrets": { "imap_password": "imap-secret" },
+    });
+    let (status, inbound) = call(
+        &app,
+        "POST",
+        "/api/connectors",
+        Some("ui_owner"),
+        Some(inbound_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{inbound}");
+    assert_eq!(inbound["direction"], "inbound");
+    assert_eq!(inbound["account_key"], "email:support@example.com");
+    assert_eq!(inbound["secrets"]["imap_password"], "***");
+    assert!(inbound["secrets"].get("smtp_password").is_none());
+
+    let outbound_body = json!({
+        "provider": "email",
+        "direction": "outbound",
+        "display_name": "客服发件",
+        "config": {
+            "smtp_host": "smtp.example.com",
+            "smtp_port": 587,
+            "smtp_tls": "starttls",
+            "username": "support@example.com",
+            "from_address": "support@example.com",
+        },
+        "secrets": { "smtp_password": "smtp-secret" },
+    });
+    let (status, outbound) = call(
+        &app,
+        "POST",
+        "/api/connectors",
+        Some("ui_owner"),
+        Some(outbound_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{outbound}");
+    assert_eq!(outbound["direction"], "outbound");
+    assert_eq!(outbound["account_key"], "email:support@example.com");
+    assert_eq!(outbound["secrets"]["smtp_password"], "***");
+    assert!(outbound["secrets"].get("imap_password").is_none());
+
+    // The same address can only have one connector per direction.
+    let (status, duplicate) = call(
+        &app,
+        "POST",
+        "/api/connectors",
+        Some("ui_owner"),
+        Some(inbound_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{duplicate}");
+    assert_eq!(duplicate["code"], "mailbox_already_bound");
+
+    // Direction-specific validation: outbound requires SMTP host and password.
+    let (status, bad) = call(
+        &app,
+        "POST",
+        "/api/connectors",
+        Some("ui_owner"),
+        Some(json!({
+            "provider": "email",
+            "direction": "outbound",
+            "config": {
+                "username": "other@example.com",
+                "from_address": "other@example.com"
+            },
+            "secrets": { "smtp_password": "x" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    assert_eq!(bad["code"], "invalid_config");
+
+    // Provider aliases keep working and normalize to provider=email.
+    let (status, alias) = call(
+        &app,
+        "POST",
+        "/api/connectors",
+        Some("ui_owner"),
+        Some(json!({
+            "provider": "email_inbound",
+            "config": {
+                "imap_host": "imap.example.com",
+                "username": "alias@example.com",
+                "from_address": "alias@example.com"
+            },
+            "secrets": { "imap_password": "x" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{alias}");
+    assert_eq!(alias["provider"], "email");
+    assert_eq!(alias["direction"], "inbound");
+}
+
+#[tokio::test]
+async fn test_endpoint_only_probes_the_connector_direction() {
+    let pool = migrated_pool().await;
+    let state = test_state(pool);
+    let app = app(state);
+
+    let (status, inbound) = call(
+        &app,
+        "POST",
+        "/api/connectors",
+        Some("ui_owner"),
+        Some(json!({
+            "provider": "mock",
+            "direction": "inbound",
+            "config": { "account_key": "mock:inbound" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{inbound}");
+    let (status, report) = call(
+        &app,
+        "POST",
+        &format!("/api/connectors/{}/test", inbound["id"].as_str().unwrap()),
+        Some("ui_owner"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["imap"]["ok"], true);
+    assert!(report.get("smtp").is_none());
+
+    let (status, outbound) = call(
+        &app,
+        "POST",
+        "/api/connectors",
+        Some("ui_owner"),
+        Some(json!({
+            "provider": "mock",
+            "direction": "outbound",
+            "config": { "account_key": "mock:outbound" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{outbound}");
+    let (status, report) = call(
+        &app,
+        "POST",
+        &format!("/api/connectors/{}/test", outbound["id"].as_str().unwrap()),
+        Some("ui_owner"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["smtp"]["ok"], true);
+    assert!(report.get("imap").is_none());
+}
+
+#[tokio::test]
+async fn support_channel_requires_inbound_and_exactly_one_outbound() {
+    let pool = migrated_pool().await;
+    let state = test_state(pool);
+    let app = app(state.clone());
+    let inbox = setup_inbox(&state).await;
+
+    async fn create_email(app: &Router, address: &str, direction: &str) -> String {
+        let body = if direction == "inbound" {
+            json!({
+                "provider": "email",
+                "direction": "inbound",
+                "config": {
+                    "imap_host": "imap.example.com",
+                    "username": address,
+                    "from_address": address
+                },
+                "secrets": { "imap_password": "x" }
+            })
+        } else {
+            json!({
+                "provider": "email",
+                "direction": "outbound",
+                "config": {
+                    "smtp_host": "smtp.example.com",
+                    "username": address,
+                    "from_address": address
+                },
+                "secrets": { "smtp_password": "x" }
+            })
+        };
+        let (status, created) = call(
+            app,
+            "POST",
+            "/api/connectors",
+            Some("ui_owner"),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        created["id"].as_str().unwrap().to_string()
+    }
+
+    async fn bind(app: &Router, inbox: &str, id: &str, replace: bool) -> (StatusCode, Value) {
+        call(
+            app,
+            "POST",
+            &format!("/api/channels/{inbox}/connectors"),
+            Some("ui_owner"),
+            Some(json!({ "connector_id": id, "replace": replace })),
+        )
+        .await
+    }
+
+    let in1 = create_email(&app, "one@example.com", "inbound").await;
+    let in2 = create_email(&app, "two@example.com", "inbound").await;
+    let out1 = create_email(&app, "sender1@example.com", "outbound").await;
+    let out2 = create_email(&app, "sender2@example.com", "outbound").await;
+
+    // Multiple inbound mailboxes are allowed.
+    assert_eq!(bind(&app, &inbox, &in1, false).await.0, StatusCode::OK);
+    assert_eq!(bind(&app, &inbox, &in2, false).await.0, StatusCode::OK);
+
+    // Exactly one outbound mailbox: a second binding without replace conflicts.
+    assert_eq!(bind(&app, &inbox, &out1, false).await.0, StatusCode::OK);
+    let (status, body) = bind(&app, &inbox, &out2, false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "outbound_connector_exists");
+
+    // Replacing the sender keeps exactly one outbound binding.
+    let (status, bound) = bind(&app, &inbox, &out2, true).await;
+    assert_eq!(status, StatusCode::OK, "{bound}");
+    let bound_ids: Vec<&str> = bound
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    assert!(bound_ids.contains(&out2.as_str()));
+    assert!(!bound_ids.contains(&out1.as_str()));
+
+    // Last outbound cannot be unbound or deleted; it must be replaced.
+    let (status, body) = call(
+        &app,
+        "DELETE",
+        &format!("/api/channels/{inbox}/connectors/{out2}"),
+        Some("ui_owner"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "outbound_connector_required");
+
+    let (status, body) = call(
+        &app,
+        "DELETE",
+        &format!("/api/connectors/{out2}"),
+        Some("ui_owner"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "outbound_connector_required");
+
+    // Unbinding one of two inbound mailboxes is allowed; the last one is not.
+    let (status, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/channels/{inbox}/connectors/{in1}"),
+        Some("ui_owner"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(
+        &app,
+        "DELETE",
+        &format!("/api/channels/{inbox}/connectors/{in2}"),
+        Some("ui_owner"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "inbound_connector_required");
+
+    let (status, body) = call(
+        &app,
+        "DELETE",
+        &format!("/api/connectors/{in2}"),
+        Some("ui_owner"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "inbound_connector_required");
 }

@@ -9,6 +9,11 @@ import { toast } from '../Toast'
 import { ChannelIconPicker } from './ChannelIconPicker'
 import { ConnectorRow } from './support/ConnectorRow'
 import { ConnectorWizardDialog } from './support/ConnectorWizardDialog'
+import {
+  buildEmailConnectorPayload,
+  supportsInbound,
+  supportsOutbound,
+} from '../../lib/connectors'
 
 function daysToMinutes(days) {
   const value = Number(days)
@@ -87,7 +92,7 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
   const [connectorsLoading, setConnectorsLoading] = useState(false)
   const [connectorsError, setConnectorsError] = useState('')
   const [testingId, setTestingId] = useState('')
-  const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardDirection, setWizardDirection] = useState(null)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -140,9 +145,20 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
     }
   }, [channelId])
 
+  const inboundBound = bound.filter(supportsInbound)
+  const outboundBound = bound.filter(supportsOutbound)
+  const boundIds = new Set(bound.map((entry) => entry.id))
+  const unboundInbound = allConnectors.filter(
+    (entry) => supportsInbound(entry) && !boundIds.has(entry.id),
+  )
+  const unboundOutbound = allConnectors.filter(
+    (entry) => supportsOutbound(entry) && !boundIds.has(entry.id),
+  )
+
   async function bindExisting(connector) {
     try {
-      await supportApi.bindConnector(channelId, connector.id)
+      const replace = supportsOutbound(connector) && outboundBound.length > 0
+      await supportApi.bindConnector(channelId, connector.id, { replace })
       await reloadConnectors()
       onChanged?.()
     } catch (next) {
@@ -179,26 +195,23 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
   }
 
   async function addConnector(values) {
-    if (!values) return
-    const connector = await supportApi.createConnector({
-      provider: 'email',
-      display_name: values.displayName || values.fromAddress,
-      config: {
-        imap_host: values.imapHost.trim(),
-        imap_port: Number(values.imapPort) || 993,
-        imap_tls: values.imapTls,
-        smtp_host: values.smtpHost.trim(),
-        smtp_port: Number(values.smtpPort) || 587,
-        smtp_tls: values.smtpTls,
-        username: values.username.trim(),
-        from_address: values.fromAddress.trim(),
-      },
-      secrets: {
-        imap_password: values.imapPassword,
-        smtp_password: values.smtpPassword,
-      },
-    })
-    await supportApi.bindConnector(channelId, connector.id)
+    if (!values || !wizardDirection) return
+    const connector = await supportApi.createConnector(
+      buildEmailConnectorPayload(wizardDirection, values),
+    )
+    try {
+      const replace = wizardDirection === 'outbound' && outboundBound.length > 0
+      await supportApi.bindConnector(channelId, connector.id, { replace })
+    } catch (next) {
+      // Do not leave a half-configured global connector behind when binding
+      // fails; the operator can retry from the dialog.
+      try {
+        await supportApi.deleteConnector(connector.id)
+      } catch {
+        // best effort
+      }
+      throw next
+    }
     await reloadConnectors()
     toast.success(t('chat.support.connectorAdded'))
     onChanged?.()
@@ -282,8 +295,6 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
     }
   }
 
-  const boundIds = new Set(bound.map((entry) => entry.id))
-  const unbound = allConnectors.filter((entry) => !boundIds.has(entry.id))
   const fieldClass =
     'border-transparent bg-surface-2/60 focus:border-primary focus:bg-background'
 
@@ -303,90 +314,167 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
             title={t('chat.support.connectorsTitle')}
             description={t('chat.support.connectorHint')}
             actions={
-              <>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  title={t('chat.support.reload')}
-                  onClick={() => void reloadConnectors()}
-                  disabled={connectorsLoading}
-                >
-                  {connectorsLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  )}
-                </Button>
-                {canManage && bound.length ? (
-                  <Button size="sm" variant="secondary" onClick={() => setWizardOpen(true)}>
-                    <Plus className="h-3.5 w-3.5" />
-                    {t('chat.support.createNewConnector')}
-                  </Button>
-                ) : null}
-              </>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title={t('chat.support.reload')}
+                onClick={() => void reloadConnectors()}
+                disabled={connectorsLoading}
+              >
+                {connectorsLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+              </Button>
             }
           >
             {connectorsError ? (
               <div className="text-[12px] text-danger">{connectorsError}</div>
             ) : null}
 
-            {bound.length ? (
-              <div className="divide-y divide-border/50">
-                {bound.map((connector) => (
-                  <ConnectorRow
-                    key={connector.id}
-                    connector={connector}
-                    testing={testingId === connector.id}
-                    canManage={canManage}
-                    onTest={testConnector}
-                    onRemove={unbind}
-                    removeTitle={t('chat.support.unbind')}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-3">
-                <p className="text-[12px] text-muted-foreground">
-                  {t('chat.support.noConnectors')}
-                </p>
-                {canManage ? (
-                  <Button size="sm" onClick={() => setWizardOpen(true)}>
-                    <Plus className="h-3.5 w-3.5" />
-                    {t('chat.support.createNewConnector')}
-                  </Button>
+            <div className="space-y-5">
+              <div>
+                <div className="mb-2 flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-[12px] font-semibold text-foreground">
+                      {t('chat.support.inboundMailboxes')}
+                    </h4>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {t('chat.support.inboundMailboxesHint')}
+                    </p>
+                  </div>
+                  {canManage ? (
+                    <Button size="sm" variant="secondary" onClick={() => setWizardDirection('inbound')}>
+                      <Plus className="h-3.5 w-3.5" />
+                      {t('chat.support.addInboundMailbox')}
+                    </Button>
+                  ) : null}
+                </div>
+                {inboundBound.length ? (
+                  <div className="divide-y divide-border/50">
+                    {inboundBound.map((connector) => (
+                      <ConnectorRow
+                        key={`in-${connector.id}`}
+                        connector={connector}
+                        testing={testingId === connector.id}
+                        canManage={canManage}
+                        onTest={testConnector}
+                        onRemove={unbind}
+                        removeTitle={
+                          inboundBound.length <= 1
+                            ? t('chat.support.inboundRequired')
+                            : t('chat.support.unbind')
+                        }
+                        removeDisabled={inboundBound.length <= 1 || supportsOutbound(connector)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-md bg-surface-2/60 px-2.5 py-2 text-[12px] text-warning">
+                    {t('chat.support.inboundRequired')}
+                  </p>
+                )}
+                {unboundInbound.length ? (
+                  <div className="mt-3">
+                    <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+                      {t('chat.support.availableConnectors')}
+                    </div>
+                    <div className="divide-y divide-border/50">
+                      {unboundInbound.map((connector) => (
+                        <div key={connector.id} className="flex items-center gap-2 py-1.5">
+                          <span className="truncate text-[12px] text-foreground">
+                            {connector.display_name || connector.provider}
+                          </span>
+                          <span className="truncate text-[11px] text-muted-foreground">
+                            {connector.account_key || connector.id}
+                          </span>
+                          {canManage ? (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              className="ml-auto text-primary-text"
+                              onClick={() => void bindExisting(connector)}
+                            >
+                              {t('chat.support.bind')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 ) : null}
               </div>
-            )}
 
-            {unbound.length ? (
-              <div className="mt-5">
-                <div className="mb-1 text-[11px] font-medium text-muted-foreground">
-                  {t('chat.support.availableConnectors')}
+              <div className="border-t border-border/50 pt-4">
+                <div className="mb-2 flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-[12px] font-semibold text-foreground">
+                      {t('chat.support.outboundMailbox')}
+                    </h4>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {t('chat.support.outboundMailboxHint')}
+                    </p>
+                  </div>
+                  {canManage ? (
+                    <Button size="sm" variant="secondary" onClick={() => setWizardDirection('outbound')}>
+                      <Plus className="h-3.5 w-3.5" />
+                      {outboundBound.length
+                        ? t('chat.support.replaceOutboundMailbox')
+                        : t('chat.support.addOutboundMailbox')}
+                    </Button>
+                  ) : null}
                 </div>
-                <div className="divide-y divide-border/50">
-                  {unbound.map((connector) => (
-                    <div key={connector.id} className="flex items-center gap-2 py-2">
-                      <span className="truncate text-[12px] text-foreground">
-                        {connector.display_name || connector.provider}
-                      </span>
-                      <span className="truncate text-[11px] text-muted-foreground">
-                        {connector.account_key || connector.id}
-                      </span>
-                      {canManage ? (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          className="ml-auto text-primary-text"
-                          onClick={() => void bindExisting(connector)}
-                        >
-                          {t('chat.support.bind')}
-                        </Button>
-                      ) : null}
+                {outboundBound.length ? (
+                  <div className="divide-y divide-border/50">
+                    {outboundBound.map((connector) => (
+                      <ConnectorRow
+                        key={`out-${connector.id}`}
+                        connector={connector}
+                        testing={testingId === connector.id}
+                        canManage={canManage}
+                        onTest={testConnector}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-md bg-surface-2/60 px-2.5 py-2 text-[12px] text-warning">
+                    {t('chat.support.outboundRequired')}
+                  </p>
+                )}
+                {unboundOutbound.length ? (
+                  <div className="mt-3">
+                    <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+                      {t('chat.support.availableOutboundConnectors')}
                     </div>
-                  ))}
-                </div>
+                    <div className="divide-y divide-border/50">
+                      {unboundOutbound.map((connector) => (
+                        <div key={connector.id} className="flex items-center gap-2 py-1.5">
+                          <span className="truncate text-[12px] text-foreground">
+                            {connector.display_name || connector.provider}
+                          </span>
+                          <span className="truncate text-[11px] text-muted-foreground">
+                            {connector.account_key || connector.id}
+                          </span>
+                          {canManage ? (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              className="ml-auto text-primary-text"
+                              onClick={() => void bindExisting(connector)}
+                            >
+                              {outboundBound.length
+                                ? t('chat.support.replace')
+                                : t('chat.support.bind')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
+            </div>
           </Section>
 
           <Section
@@ -551,8 +639,9 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
       ) : null}
 
       <ConnectorWizardDialog
-        open={wizardOpen}
-        onClose={() => setWizardOpen(false)}
+        open={Boolean(wizardDirection)}
+        direction={wizardDirection || 'inbound'}
+        onClose={() => setWizardDirection(null)}
         onSubmit={addConnector}
       />
     </div>

@@ -262,6 +262,10 @@ mod tests {
 
         // Reverse order, newest first: each layer references the one below it,
         // and dropping a parent while a child still points at it fails.
+        sqlx::raw_sql(include_str!("../../migrations/0011_connector_direction.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::raw_sql(include_str!("../../migrations/0008_channel_connectors.down.sql"))
             .execute(&pool)
             .await
