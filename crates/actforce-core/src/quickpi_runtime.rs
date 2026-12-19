@@ -158,24 +158,27 @@ impl QuickPiManager {
     /// Get the conversation's session, creating and hydrating it if needed.
     ///
     /// `model` overrides the process-level fallback for this conversation.
-    /// `fingerprint` identifies the resolved provider/model configuration; when
-    /// it differs from the cached session, the old harness is dropped and the
-    /// transcript is rehydrated from SQLite.
+    /// `fingerprint` identifies the resolved provider/model configuration;
+    /// `workspace` is the effective tool cwd (project root or default project
+    /// root). When fingerprint or workspace changes the cached harness is
+    /// dropped and the transcript is rehydrated from SQLite.
     pub async fn get_or_create(
         &self,
         conversation_id: &str,
         history: &[HistoryMessage],
         model: Option<ModelConfig>,
         fingerprint: Option<String>,
+        workspace: PathBuf,
     ) -> anyhow::Result<Arc<QuickPiSession>> {
-        let fingerprint = fingerprint.unwrap_or_default();
+        let workspace_key = workspace.to_string_lossy().into_owned();
+        let fingerprint = format!("{}|workspace={}", fingerprint.unwrap_or_default(), workspace_key);
         if let Some(session) = self.get(conversation_id).await {
             if session.model_fingerprint == fingerprint {
                 session.touch().await;
                 return Ok(session);
             }
             if session.is_running() || session.in_flight().await > 0 {
-                anyhow::bail!("conversation is running; model cannot change yet");
+                anyhow::bail!("conversation is running; project/model cannot change yet");
             }
             self.remove(conversation_id).await;
         }
@@ -184,6 +187,7 @@ impl QuickPiManager {
         if let Some(model) = model {
             config.model = model;
         }
+        config.workspace_override = Some(workspace);
         let runtime = QuickPiRuntime::create(conversation_id, config, history).await?;
         let session = Arc::new(QuickPiSession::new(runtime, fingerprint));
         let mut guard = self.sessions.write().await;

@@ -13,6 +13,9 @@ const defaultThread = {
   startedAt: null,
   isLoading: false,
   initialized: false,
+  projectId: null,
+  projectName: null,
+  cwd: null,
   llmModelId: null,
   effectiveModelId: null,
   effectiveModelName: null,
@@ -531,7 +534,7 @@ export const useThreadStore = create((set, get) => ({
   },
 
   // ========== 发送消息 ==========
-  sendMessage: async (threadId, { text, identityId, attachments, onThreadCreated, onClearAttach, onFillToInput, inferenceReady, modelId }) => {
+  sendMessage: async (threadId, { text, identityId, attachments, onThreadCreated, onClearAttach, onFillToInput, inferenceReady, modelId, cwd }) => {
     if (!text) return
 
     const store = get()
@@ -557,13 +560,16 @@ export const useThreadStore = create((set, get) => ({
     if (!currentThreadId) {
       store.setThreadRunning(threadId || 'pending', true)
       try {
-        const newConversation = await createConversation(null, modelId)
+        const newConversation = await createConversation(null, modelId, cwd)
         currentThreadId = String(newConversation.id)
         onThreadCreated?.({
           id: currentThreadId,
           title: newConversation.title || '新会话',
           createdAt: newConversation.created_at,
           updatedAt: newConversation.updated_at,
+          projectId: newConversation.project_id || null,
+          projectName: newConversation.project_name || null,
+          cwd: newConversation.cwd || cwd || null,
           llmModelId: newConversation.llm_model_id || null,
           effectiveModelId: newConversation.effective_model_id || null,
           effectiveModelName: newConversation.effective_model_name || null,

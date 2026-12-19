@@ -89,6 +89,26 @@ pub async fn create_conversation_with_model(
     owner_identity_id: &str,
     llm_model_id: Option<&str>,
 ) -> anyhow::Result<String> {
+    create_conversation_with_model_and_cwd(
+        pool,
+        title,
+        owner_identity_id,
+        llm_model_id,
+        None,
+    )
+    .await
+}
+
+/// Create a conversation from a directory (cwd). The directory is resolved to
+/// a user-private project by the backend (auto-created when needed); callers
+/// never pass a project id.
+pub async fn create_conversation_with_model_and_cwd(
+    pool: &DbPool,
+    title: Option<String>,
+    owner_identity_id: &str,
+    llm_model_id: Option<&str>,
+    cwd: Option<&str>,
+) -> anyhow::Result<String> {
     let id = gen_prefix_time_random_id("cv", 4);
     // Snapshot the engine choice so a future default change does not silently
     // switch an existing conversation to another runtime.
@@ -97,21 +117,45 @@ pub async fn create_conversation_with_model(
         Some(value) if !value.trim().is_empty() => Some(value.to_string()),
         _ => default_llm_model_id(pool).await?,
     };
+    let project = crate::projects::resolve_or_create_project_for_cwd(pool, owner_identity_id, cwd)
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     sqlx::query(
         r#"
-        INSERT INTO conversations (id, title, owner_identity_id, agent_backend, llm_model_id, updated_at)
-        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        INSERT INTO conversations
+            (id, title, owner_identity_id, project_id, cwd, agent_backend, llm_model_id, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         "#,
     )
     .bind(&id)
     .bind(title)
     .bind(owner_identity_id)
+    .bind(&project.id)
+    .bind(&project.root_dir)
     .bind(agent_backend)
     .bind(model_id)
     .execute(pool)
     .await?;
     
     Ok(id)
+}
+
+/// Record the directory and its resolved project for a conversation.
+pub async fn set_conversation_cwd_and_project(
+    pool: &DbPool,
+    conversation_id: &str,
+    cwd: &str,
+    project_id: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE conversations SET cwd = ?, project_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+    .bind(cwd)
+    .bind(project_id)
+    .bind(conversation_id)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Model recorded for a conversation, if any.
@@ -222,7 +266,7 @@ pub async fn get_conversations_by_identity(
         
         sqlx::query_as::<_, crate::models::Conversation>(
             r#"
-            SELECT id, title, owner_identity_id, llm_model_id, created_at, updated_at
+            SELECT id, title, owner_identity_id, project_id, cwd, llm_model_id, created_at, updated_at
             FROM conversations
             WHERE owner_identity_id = ? AND updated_at >= datetime(?, 'unixepoch')
             ORDER BY updated_at DESC
@@ -236,7 +280,7 @@ pub async fn get_conversations_by_identity(
         // No retention limit, get all conversations
         sqlx::query_as::<_, crate::models::Conversation>(
             r#"
-            SELECT id, title, owner_identity_id, llm_model_id, created_at, updated_at
+            SELECT id, title, owner_identity_id, project_id, cwd, llm_model_id, created_at, updated_at
             FROM conversations
             WHERE owner_identity_id = ?
             ORDER BY updated_at DESC
@@ -367,7 +411,7 @@ pub async fn get_conversation_by_id_any(
     // Build IN clause with placeholders
     let placeholders: Vec<String> = owner_identity_ids.iter().map(|_| "?".to_string()).collect();
     let query = format!(
-        "SELECT id, title, owner_identity_id, llm_model_id, created_at, updated_at FROM conversations WHERE id = ? AND owner_identity_id IN ({})",
+        "SELECT id, title, owner_identity_id, project_id, cwd, llm_model_id, created_at, updated_at FROM conversations WHERE id = ? AND owner_identity_id IN ({})",
         placeholders.join(",")
     );
     let mut q = sqlx::query_as::<_, crate::models::Conversation>(&query)
@@ -397,7 +441,7 @@ pub async fn auto_name_conversation_if_empty(
     // Check if title is NULL or empty
     let conv = sqlx::query_as::<_, crate::models::Conversation>(
         r#"
-        SELECT id, title, owner_identity_id, llm_model_id, created_at, updated_at
+        SELECT id, title, owner_identity_id, project_id, cwd, llm_model_id, created_at, updated_at
         FROM conversations
         WHERE id = ?
         "#,

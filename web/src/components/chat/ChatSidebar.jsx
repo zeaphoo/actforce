@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Folder,
   Hash,
   MessageSquare,
   Pencil,
@@ -31,6 +32,7 @@ import { useAppConfig } from '../../lib/AppConfigContext'
 import { useAuth } from '../../lib/AuthContext'
 import { useThreadIsRunning } from '../../lib/threadStore'
 import { useI18n } from '../../lib/i18n'
+import { projectBaseName } from '../../lib/projects'
 import { cn } from '../../lib/utils'
 
 const PREFS_KEY = 'actforce:chat-sidebar:prefs'
@@ -38,7 +40,7 @@ const PREFS_KEY = 'actforce:chat-sidebar:prefs'
 const DEFAULT_PREFS = {
   channels: { sort: 'default', unreadOnly: false },
   dms: { sort: 'default', unreadOnly: false },
-  ai: { sort: 'recent', groupBy: 'time', showTime: true },
+  ai: { sort: 'recent', groupBy: 'time', showTime: true, projectFilter: 'all' },
 }
 
 function readPrefs() {
@@ -197,6 +199,7 @@ export function ChatSidebar({
   unread = { channels: new Map(), threads: new Map() },
   identities = [],
   aiThreads = [],
+  projects = [],
   loadingAi = false,
   activeChannelId,
   activeChannelThreadId,
@@ -316,8 +319,41 @@ export function ChatSidebar({
     return sorted
   }, [dmSection, q, prefs.dms, unreadForChannel, dmLabel])
 
+  const defaultProjectId = useMemo(
+    () => projects.find((project) => project.is_default)?.id || null,
+    [projects],
+  )
+
+  const projectKeyOf = useCallback(
+    (thread) => {
+      if (thread.projectId) return thread.projectId
+      if (thread.cwd) {
+        const matched = projects.find((project) => project.root_dir === thread.cwd)
+        if (matched) return matched.id
+        return `cwd:${thread.cwd}`
+      }
+      return defaultProjectId || 'none'
+    },
+    [defaultProjectId, projects],
+  )
+
+  const projectLabelOf = useCallback(
+    (thread) => {
+      if (thread.projectName) return thread.projectName
+      const key = projectKeyOf(thread)
+      const matched = projects.find((project) => project.id === key)
+      if (matched) return matched.name
+      if (thread.cwd) return projectBaseName(thread.cwd) || thread.cwd
+      return t('chat.project.none')
+    },
+    [projectKeyOf, projects, t],
+  )
+
   const sortedAi = useMemo(() => {
-    const list = aiThreads.filter((thread) => match(titleOf(thread)))
+    let list = aiThreads.filter((thread) => match(titleOf(thread)))
+    if (prefs.ai.projectFilter && prefs.ai.projectFilter !== 'all') {
+      list = list.filter((thread) => projectKeyOf(thread) === prefs.ai.projectFilter)
+    }
     const sorted = [...list]
     if (prefs.ai.sort === 'created') {
       sorted.sort((a, b) => timestampOf(b.createdAt) - timestampOf(a.createdAt))
@@ -330,9 +366,20 @@ export function ChatSidebar({
       )
     }
     return sorted
-  }, [aiThreads, q, prefs.ai.sort, t])
+  }, [aiThreads, q, prefs.ai.sort, prefs.ai.projectFilter, projectKeyOf, t])
 
   const aiGroups = useMemo(() => {
+    if (prefs.ai.groupBy === 'project') {
+      const groups = new Map()
+      for (const thread of sortedAi) {
+        const key = projectKeyOf(thread)
+        if (!groups.has(key)) {
+          groups.set(key, { key, label: projectLabelOf(thread), items: [] })
+        }
+        groups.get(key).items.push(thread)
+      }
+      return Array.from(groups.values())
+    }
     if (prefs.ai.groupBy !== 'time') return [{ key: 'all', label: null, items: sortedAi }]
     const now = new Date()
     const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
@@ -351,7 +398,7 @@ export function ChatSidebar({
       { key: 'week', label: t('chat.sidebar.groupWeek'), items: week },
       { key: 'earlier', label: t('chat.sidebar.groupEarlier'), items: earlier },
     ].filter((group) => group.items.length)
-  }, [sortedAi, prefs.ai.groupBy, t])
+  }, [sortedAi, prefs.ai.groupBy, projectKeyOf, projectLabelOf, t])
 
   const channelSortOptions = [
     { value: 'default', label: t('chat.sidebar.sortDefault') },
@@ -578,6 +625,30 @@ export function ChatSidebar({
                   <DropdownMenuRadioItem value="none" className="h-8 cursor-pointer">
                     {t('chat.sidebar.groupNone')}
                   </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="project" className="h-8 cursor-pointer">
+                    {t('chat.sidebar.groupProject')}
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-muted-foreground/80">
+                  {t('chat.sidebar.filterProject')}
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={prefs.ai.projectFilter || 'all'}
+                  onValueChange={(value) => updatePref('ai', { projectFilter: value })}
+                >
+                  <DropdownMenuRadioItem value="all" className="h-8 cursor-pointer">
+                    {t('chat.sidebar.allProjects')}
+                  </DropdownMenuRadioItem>
+                  {projects.map((project) => (
+                    <DropdownMenuRadioItem
+                      key={project.id}
+                      value={project.id}
+                      className="h-8 cursor-pointer"
+                    >
+                      {project.name}
+                    </DropdownMenuRadioItem>
+                  ))}
                 </DropdownMenuRadioGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuCheckboxItem
@@ -678,7 +749,18 @@ export function ChatSidebar({
                             className="h-6 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-[12px] outline-none focus:border-primary"
                           />
                         ) : (
-                          <span className="min-w-0 flex-1 truncate">{titleOf(thread)}</span>
+                          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className="min-w-0 flex-1 truncate">{titleOf(thread)}</span>
+                            {projectLabelOf(thread) ? (
+                              <span
+                                title={projectLabelOf(thread)}
+                                className="flex max-w-[72px] shrink-0 items-center gap-0.5 truncate rounded bg-surface-2 px-1 py-0.5 text-[10px] leading-none text-muted-foreground"
+                              >
+                                <Folder className="h-2.5 w-2.5 shrink-0" />
+                                <span className="truncate">{projectLabelOf(thread)}</span>
+                              </span>
+                            ) : null}
+                          </span>
                         )}
                       </Row>
                     )

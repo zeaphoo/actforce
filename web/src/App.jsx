@@ -10,6 +10,7 @@ import SettingsLayout from './pages/settings/SettingsLayout'
 import ProfilePage from './pages/settings/ProfilePage'
 import PreferencesPage from './pages/settings/PreferencesPage'
 import ConnectorsPage from './pages/settings/ConnectorsPage'
+import ProjectsPage from './pages/settings/ProjectsPage'
 import { StatePage } from './components/StatePage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
@@ -201,6 +202,7 @@ function AuthedShell() {
                   <Route path="profile" element={<ProfilePage />} />
                   <Route path="preferences" element={<PreferencesPage />} />
                   <Route path="connectors" element={<ConnectorsPage />} />
+                  <Route path="projects" element={<ProjectsPage />} />
                   <Route path="admin" element={<Navigate to="users" replace />} />
                   <Route
                     path="admin/:section"

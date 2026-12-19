@@ -10,7 +10,7 @@ import {
   useExternalStoreRuntime,
   AssistantRuntimeProvider,
 } from '@actforce/chat-ui'
-import { Send, Bot, User, ArrowUp, ArrowDown, ArrowUpLeft, Copy, Check, ChevronDown, Paperclip, X, Image, FileText, Sparkles, Code, FileQuestion, Lightbulb, Download, Eye, Loader2, PanelRight } from 'lucide-react'
+import { Send, Bot, User, ArrowUp, ArrowDown, ArrowUpLeft, Copy, Check, ChevronDown, Paperclip, X, Image, FileText, Sparkles, Code, FileQuestion, Lightbulb, Download, Eye, Loader2, PanelRight, Folder, Plus } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback, useMemo, createContext, useContext, Component, lazy, Suspense } from 'react'
 
 // Error boundary to catch useAuiState errors gracefully
@@ -36,7 +36,7 @@ import { useI18n } from '../lib/i18n'
 import useUiStore from '../lib/uiStore'
 import { getAuthHeaders } from '../lib/auth'
 import { getModelCatalog } from '../lib/llm'
-import { updateConversationModel } from '../lib/api'
+import { updateConversationModel, updateConversationCwd } from '../lib/api'
 import { useAuth } from '../lib/AuthContext'
 import { useAppConfig } from '../lib/AppConfigContext'
 import { cn } from '../lib/utils'
@@ -85,10 +85,13 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
 import { StepStatusContainer } from './StepStatus'
 import { toast } from './Toast'
+import { DirectoryPicker } from './DirectoryPicker'
+import { projectBaseName } from '../lib/projects'
 
 /** 将秒数格式化为人类可读的耗时字符串 */
 function formatDuration(seconds) {
@@ -869,7 +872,7 @@ const AttachmentPreview = ({ attachment, onRemove, onPreview }) => {
 }
 
 // 输入框组件
-const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, disabled, modelPicker }) => {
+const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, disabled, modelPicker, projectPicker }) => {
   const { t } = useI18n()
   const [attachments, setAttachments] = useState([])
   const [previewModal, setPreviewModal] = useState({ open: false, attachment: null, content: null })
@@ -1187,8 +1190,9 @@ const Composer = ({ onAttachmentsChange, clearAttachmentsRef, fillToInputRef, di
         </div>
       )}
     </ComposerPrimitive.Root>
-    {modelPicker ? (
-      <div className="mx-auto mt-1.5 flex w-full max-w-[780px] px-1.5">
+    {modelPicker || projectPicker ? (
+      <div className="mx-auto mt-1.5 flex w-full max-w-[780px] items-center gap-1 px-1.5">
+        {projectPicker}
         {modelPicker}
       </div>
     ) : null}
@@ -1249,12 +1253,91 @@ function ModelPicker({ providers, value, effectiveName, fallback, disabled, onCh
   )
 }
 
-export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveModelId, effectiveModelName, modelFallback, onModelChanged, onModelSelected }) {
+function ProjectPicker({ projects, cwd, disabled, onChange, onCreateRequest }) {
+  const { t } = useI18n()
+  const list = projects || []
+  const current = list.find((project) => project.root_dir === cwd)
+  const label = current?.name || (cwd ? projectBaseName(cwd) : t('chat.project.none'))
+
+  return (
+    <div className="relative min-w-0 shrink-0">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            disabled={disabled}
+            title={current?.root_dir || t('chat.project.select')}
+            className="flex h-7 max-w-[220px] items-center gap-1.5 rounded-md border border-transparent bg-transparent px-2 text-[12px] leading-none text-muted-foreground transition-colors hover:border-border hover:bg-surface-2 hover:text-foreground focus-visible:border-border focus-visible:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Folder className="h-3 w-3 shrink-0" />
+            <span className="truncate">{label}</span>
+            <ChevronDown className="h-2.5 w-2.5 shrink-0" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="max-h-[360px] w-[300px] overflow-y-auto">
+          <DropdownMenuLabel className="text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
+            {t('chat.project.directories')}
+          </DropdownMenuLabel>
+          {list.map((project) => (
+            <DropdownMenuItem
+              key={project.id}
+              onSelect={() => onChange(project.root_dir)}
+              className="items-start py-1.5 text-[13px]"
+            >
+              <Folder className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-1">
+                  <span className="truncate">{project.name}</span>
+                  {project.is_default ? (
+                    <span className="shrink-0 rounded-sm bg-surface-2 px-1 py-0.5 text-[10px] text-muted-foreground">
+                      {t('projects.defaultBadge')}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground/75">
+                  {project.root_dir}
+                </span>
+              </span>
+              {project.root_dir === cwd ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : null}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() => onCreateRequest?.()}
+            className="text-[13px]"
+          >
+            <Plus className="h-3.5 w-3.5 text-muted-foreground" />
+            {t('chat.project.newProject')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
+export function ChatThread({
+  threadId,
+  onThreadCreated,
+  llmModelId,
+  effectiveModelId,
+  effectiveModelName,
+  modelFallback,
+  onModelChanged,
+  onModelSelected,
+  cwd,
+  projects = [],
+  onCwdChanged,
+  onCwdSelected,
+  onProjectsChanged,
+}) {
   const { t } = useI18n()
   const { productName } = useAppConfig()
   const [quickPrompts, setQuickPrompts] = useState([])
   const [modelProviders, setModelProviders] = useState([])
   const [selectedModelId, setSelectedModelId] = useState(llmModelId || effectiveModelId || null)
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false)
+  const [changingCwd, setChangingCwd] = useState(false)
+  const [projectPickerError, setProjectPickerError] = useState(null)
 
   useEffect(() => {
     setSelectedModelId(llmModelId || effectiveModelId || null)
@@ -1292,6 +1375,43 @@ export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveMod
       toast.error(error.message || t('chat.model.updateFailed'))
     }
   }, [onModelChanged, onModelSelected, selectedModelId, t, threadId])
+
+  const changeCwd = useCallback(async (nextCwd) => {
+    if (!nextCwd || nextCwd === cwd) return null
+    if (!threadId) {
+      onCwdSelected?.(nextCwd)
+      return null
+    }
+    const conversation = await updateConversationCwd(threadId, nextCwd)
+    onCwdChanged?.(threadId, conversation)
+    await onProjectsChanged?.()
+    return conversation
+  }, [cwd, onCwdChanged, onCwdSelected, onProjectsChanged, threadId])
+
+  const handleProjectChange = useCallback(async (nextCwd) => {
+    try {
+      await changeCwd(nextCwd)
+    } catch (error) {
+      toast.error(error.message || t('chat.project.updateFailed'))
+    }
+  }, [changeCwd, t])
+
+  const handleNewProjectDirectory = useCallback(async (path) => {
+    if (changingCwd) return
+    setChangingCwd(true)
+    setProjectPickerError(null)
+    try {
+      await changeCwd(path)
+      setProjectPickerOpen(false)
+      setProjectPickerError(null)
+    } catch (error) {
+      const message = error.message || t('chat.project.createFailed')
+      setProjectPickerError(message)
+      toast.error(message)
+    } finally {
+      setChangingCwd(false)
+    }
+  }, [changeCwd, changingCwd, t])
 
   // 从 store 读取当前 thread 的全部状态，组件销毁时数据仍在 store 中
   const defaultThread = useMemo(() => ({
@@ -1362,8 +1482,9 @@ export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveMod
       onFillToInput: (text) => fillToInputRef.current?.(text),
       inferenceReady,
       modelId: selectedModelId,
+      cwd,
     })
-  }, [threadId, identityId, onThreadCreated, inferenceReady, selectedModelId])
+  }, [threadId, identityId, onThreadCreated, inferenceReady, selectedModelId, cwd])
 
   // ========== 消息转换 ==========
   const convertMessage = useCallback((message) => {
@@ -1479,6 +1600,18 @@ export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveMod
             clearAttachmentsRef={clearAttachmentsRef}
             fillToInputRef={fillToInputRef}
             disabled={inferenceNotReady || isRunning}
+            projectPicker={
+              <ProjectPicker
+                projects={projects}
+                cwd={cwd}
+                disabled={false}
+                onChange={(nextCwd) => void handleProjectChange(nextCwd)}
+                onCreateRequest={() => {
+                  setProjectPickerError(null)
+                  setProjectPickerOpen(true)
+                }}
+              />
+            }
             modelPicker={
               <ModelPicker
                 providers={modelProviders}
@@ -1493,6 +1626,19 @@ export function ChatThread({ threadId, onThreadCreated, llmModelId, effectiveMod
         </div>
       </ThreadPrimitive.Viewport>
     </ThreadPrimitive.Root>
+    {projectPickerOpen ? (
+      <DirectoryPicker
+        initialPath={cwd || projects.find((project) => project.is_default)?.root_dir || undefined}
+        busy={changingCwd}
+        error={projectPickerError}
+        onCancel={() => {
+          if (changingCwd) return
+          setProjectPickerOpen(false)
+          setProjectPickerError(null)
+        }}
+        onSelect={(path) => void handleNewProjectDirectory(path)}
+      />
+    ) : null}
     </StreamingMessageIdContext.Provider>
     </StepStatusContext.Provider>
     </FillToInputContext.Provider>

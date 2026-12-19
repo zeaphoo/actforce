@@ -10,6 +10,9 @@ function toThread(conversation) {
     title: conversation.title || '',
     createdAt: conversation.created_at,
     updatedAt: conversation.updated_at,
+    projectId: conversation.project_id || null,
+    projectName: conversation.project_name || null,
+    cwd: conversation.cwd || null,
     llmModelId: conversation.llm_model_id || null,
     effectiveModelId: conversation.effective_model_id || null,
     effectiveModelName: conversation.effective_model_name || null,
@@ -67,8 +70,8 @@ export function useThreads(identityId) {
     return () => window.removeEventListener('thread-title-updated', onTitle)
   }, [identityId, loadThreads])
 
-  const createThread = useCallback(async (llmModelId = null) => {
-    const conversation = await createConversation(null, llmModelId)
+  const createThread = useCallback(async (llmModelId = null, cwd = null) => {
+    const conversation = await createConversation(null, llmModelId, cwd)
     const thread = toThread(conversation)
     setThreads((prev) => [thread, ...prev.filter((item) => item.id !== thread.id)])
     return thread

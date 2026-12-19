@@ -262,6 +262,18 @@ mod tests {
 
         // Reverse order, newest first: each layer references the one below it,
         // and dropping a parent while a child still points at it fails.
+        sqlx::raw_sql(include_str!("../../migrations/0014_merge_projects_by_user.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0013_conversation_cwd.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0012_projects.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::raw_sql(include_str!("../../migrations/0011_connector_direction.down.sql"))
             .execute(&pool)
             .await
@@ -290,7 +302,7 @@ mod tests {
         let tables: Vec<(String,)> = sqlx::query_as(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND (name IN \
              ('channels', 'channel_messages', 'channel_events', 'threads', 'thread_members', 'channel_reads', \
-              'connectors', 'channel_connectors', 'external_contacts', 'support_cases', 'outbox') \
+              'connectors', 'channel_connectors', 'external_contacts', 'support_cases', 'outbox', 'projects') \
              OR name LIKE 'support_%')",
         )
         .fetch_all(&pool)

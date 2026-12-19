@@ -59,8 +59,8 @@ pub fn build_system_prompt(input: &PromptInput<'_>) -> String {
          - `bash` runs in the working directory. Use it for builds, tests, git and scripts.\n\
          - Never run destructive host-level commands (privilege escalation, formatting disks, \
          killing system services). The bash guard blocks these and reports why.\n\
-         - Files outside the ActForce data root are read-only or unreachable; if a write is \
-         denied, do not retry the same path.\n\
+         - Only the working directory and its allowed roots are readable/writable; if a write \
+         is denied, do not retry the same path.\n\
          - Batch independent tool calls in one turn; the harness runs them in parallel.\n\n",
     );
 

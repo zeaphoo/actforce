@@ -14,6 +14,7 @@ import { SplitHandle, useSplitWidth } from '../components/ui/splitter'
 import { useAuth } from '../lib/AuthContext'
 import { useI18n } from '../lib/i18n'
 import { useThreadIsRunning } from '../lib/threadStore'
+import { useProjects } from '../lib/projects'
 import useUiStore from '../lib/uiStore'
 import { toast } from '../components/Toast'
 import { cn } from '../lib/utils'
@@ -23,7 +24,7 @@ export default function ChatPage() {
   const navigate = useNavigate()
   const { t } = useI18n()
   const { identityId } = useAuth()
-  const { threads, loading, createThread, addThread, updateThread, deleteThread } = useThreads(identityId)
+  const { threads, loading, addThread, updateThread, deleteThread } = useThreads(identityId)
   const isRunning = useThreadIsRunning(threadId)
   const collapsed = useUiStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useUiStore((s) => s.toggleSidebar)
@@ -31,15 +32,23 @@ export default function ChatPage() {
   const closeArtifact = useUiStore((s) => s.closeArtifact)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
-  const [creating, setCreating] = useState(false)
+  const [newDraftKey, setNewDraftKey] = useState(0)
   const [artifactVisible, setArtifactVisible] = useState(Boolean(artifact))
   // Resizable columns: conversation list (left) and artifact pane (right).
   const sidebarSplit = useSplitWidth('chat.sidebar', { initial: 280, min: 220, max: 420 })
   const artifactSplit = useSplitWidth('chat.artifact', { initial: 380, min: 300, max: 640, invert: true })
   const [pendingModelId, setPendingModelId] = useState(null)
+  const [pendingCwd, setPendingCwd] = useState(null)
+  const { projects, reload: reloadProjects } = useProjects(identityId)
   const [createChannelOpen, setCreateChannelOpen] = useState(false)
   const [createDmOpen, setCreateDmOpen] = useState(false)
   const [channelsState, channelsStore] = useChannelsStore()
+
+  useEffect(() => {
+    if (!projects.length || pendingCwd) return
+    const fallback = projects.find((project) => project.is_default) || projects[0]
+    setPendingCwd(fallback?.root_dir || null)
+  }, [projects, pendingCwd])
 
   useEffect(() => {
     if (artifact) setArtifactVisible(true)
@@ -74,23 +83,19 @@ export default function ChatPage() {
     return channel
   }
 
-  const handleCreate = async () => {
-    if (creating) return
-    setCreating(true)
-    try {
-      const thread = await createThread(pendingModelId)
-      setPendingModelId(null)
-      navigate(`/chat/ai/${thread.id}`)
-    } catch (error) {
-      toast.error(error.message || t('chat.errorSend'))
-    } finally {
-      setCreating(false)
-    }
+  const handleNewConversation = () => {
+    const fallback = projects.find((project) => project.is_default) || projects[0]
+    setPendingModelId(null)
+    setPendingCwd(fallback?.root_dir || null)
+    setNewDraftKey((key) => key + 1)
+    setMobileOpen(false)
+    if (threadId || channelId) navigate('/chat')
   }
 
   const handleThreadCreated = (thread) => {
     if (!thread?.id) return
     addThread(thread)
+    void reloadProjects()
     navigate(`/chat/ai/${thread.id}`, { replace: true })
   }
 
@@ -101,6 +106,15 @@ export default function ChatPage() {
       effectiveModelId: conversation.effective_model_id || null,
       effectiveModelName: conversation.effective_model_name || null,
       modelFallback: Boolean(conversation.model_fallback),
+    })
+  }
+
+  const handleProjectChanged = (threadId, conversation) => {
+    if (!threadId || !conversation) return
+    updateThread(threadId, {
+      projectId: conversation.project_id || null,
+      projectName: conversation.project_name || null,
+      cwd: conversation.cwd || null,
     })
   }
 
@@ -123,6 +137,7 @@ export default function ChatPage() {
         unread={channelsState.unread}
         identities={channelsState.identities}
         aiThreads={threads}
+        projects={projects}
         loadingAi={loading}
         activeChannelId={channelId}
         activeChannelThreadId={channelThreadId}
@@ -130,7 +145,7 @@ export default function ChatPage() {
         collapsed={collapsed}
         onSelectChannel={(id) => navigate(`/chat/ch/${id}`)}
         onSelectAiThread={(id) => navigate(`/chat/ai/${id}`)}
-        onCreateConversation={handleCreate}
+        onCreateConversation={handleNewConversation}
         onCreateChannel={() => setCreateChannelOpen(true)}
         onCreateDm={() => setCreateDmOpen(true)}
         onDeleteConversation={setDeleteTarget}
@@ -207,7 +222,7 @@ export default function ChatPage() {
 
           <div className="flex min-h-0 flex-1 flex-col bg-background">
             <ChatThread
-              key={threadId || 'new'}
+              key={threadId || `new-${newDraftKey}`}
               threadId={threadId}
               onThreadCreated={handleThreadCreated}
               llmModelId={activeThread?.llmModelId || null}
@@ -216,6 +231,11 @@ export default function ChatPage() {
               modelFallback={activeThread?.modelFallback || false}
               onModelChanged={handleModelChanged}
               onModelSelected={setPendingModelId}
+              cwd={activeThread ? activeThread.cwd : pendingCwd}
+              projects={projects}
+              onCwdChanged={handleProjectChanged}
+              onCwdSelected={setPendingCwd}
+              onProjectsChanged={reloadProjects}
             />
           </div>
         </div>

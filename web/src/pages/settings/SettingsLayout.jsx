@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Cable,
   Cpu,
+  Folder,
   KeyRound,
   ListChecks,
   MonitorDot,
@@ -46,6 +47,7 @@ export default function SettingsLayout() {
     { path: '/settings/profile', label: t('settings.profile'), icon: UserRound },
     { path: '/settings/preferences', label: t('settings.preferences'), icon: Palette },
     { path: '/settings/connectors', label: t('settings.connectors'), icon: Cable },
+    { path: '/settings/projects', label: t('settings.projects'), icon: Folder },
   ]
 
   const admin = isAdmin

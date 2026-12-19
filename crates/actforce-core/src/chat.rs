@@ -25,15 +25,28 @@ use crate::quickpi_runtime::to_chat_event;
 use quickpi::HistoryMessage;
 
 use crate::{
+    channels::error::ChannelsError,
     database::{
-        create_conversation, create_conversation_with_model, create_message, create_message_with_id,
-        get_messages_by_conversation, get_conversations_by_identity, get_identity_ids_for_user, DbPool,
-        update_conversation_title, get_conversation_by_id_any, auto_name_conversation_if_empty,
-        set_conversation_llm_model
+        create_conversation, create_conversation_with_model_and_cwd, create_message,
+        create_message_with_id, get_messages_by_conversation, get_conversations_by_identity,
+        get_identity_ids_for_user, DbPool, update_conversation_title, get_conversation_by_id_any,
+        auto_name_conversation_if_empty, set_conversation_llm_model,
+        set_conversation_cwd_and_project,
     },
     models::{ChatRequest, MessageResponse, ConversationResponse, ConversationCreate},
     attachment_handler::{save_single_attachment_from_base64, get_attachment_file_path},
 };
+
+fn channels_error_status(error: ChannelsError) -> StatusCode {
+    match error {
+        ChannelsError::IdentityRequired => StatusCode::UNAUTHORIZED,
+        ChannelsError::Forbidden => StatusCode::FORBIDDEN,
+        ChannelsError::NotFound(_) => StatusCode::NOT_FOUND,
+        ChannelsError::BadRequest { .. } => StatusCode::BAD_REQUEST,
+        ChannelsError::Conflict { .. } | ChannelsError::SyncExpired { .. } => StatusCode::CONFLICT,
+        ChannelsError::Database(_) | ChannelsError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
 
 /// Chat completion message (supports both text and multimodal)
 #[derive(Debug, Clone, Serialize)]
@@ -860,7 +873,7 @@ async fn conversation_agent_backend(pool: &DbPool, conversation_id: &str) -> Age
 }
 
 
-/// Fill the effective model fields used by the chat model picker.
+/// Fill the effective model/project fields used by pickers.
 async fn enrich_conversation_response(
     pool: &DbPool,
     mut response: ConversationResponse,
@@ -881,6 +894,23 @@ async fn enrich_conversation_response(
             response.model_fallback = false;
         }
     }
+    match crate::projects::resolve_conversation_directory(
+        pool,
+        &response.owner_identity_id,
+        response.project_id.as_deref(),
+        response.cwd.as_deref(),
+    )
+    .await
+    {
+        Ok(directory) => {
+            response.cwd = Some(directory.cwd);
+            response.project_id = directory.project_id;
+            response.project_name = Some(directory.project_name);
+        }
+        Err(error) => {
+            error!(conversation = %response.id, error = %error, "failed to resolve conversation directory");
+        }
+    }
     response
 }
 
@@ -894,10 +924,21 @@ async fn conversation_is_running(state: &ChatState, conversation_id: &str) -> bo
         .await
 }
 
+fn deserialize_present_json_value<'de, D>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Deserialize)]
 struct ConversationUpdate {
     title: Option<String>,
     llm_model_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_present_json_value")]
+    cwd: Option<serde_json::Value>,
 }
 
 /// Stream a QuickPI run into the websocket.
@@ -945,6 +986,14 @@ async fn run_quickpi_send(
         }
     };
 
+    let workspace = match crate::projects::conversation_workspace(&state.db_pool, cid).await {
+        Ok(path) => path,
+        Err(error) => {
+            ws_send_err(&tx, cid, &error.to_string()).await;
+            return;
+        }
+    };
+
     let session = match state
         .quickpi
         .get_or_create(
@@ -952,6 +1001,7 @@ async fn run_quickpi_send(
             &history,
             Some(selection.model.to_quickpi_config()),
             Some(selection.model.fingerprint.clone()),
+            workspace,
         )
         .await
     {
@@ -1266,12 +1316,31 @@ pub async fn call_llm(
 }
 
 /// List conversations handler (requires identity_id query param)
+#[derive(Debug, Deserialize, Default)]
+struct ConversationListQuery {
+    project_id: Option<String>,
+}
+
 async fn list_conversations(
     State(state): State<ChatState>,
     headers: HeaderMap,
+    Query(query): Query<ConversationListQuery>,
 ) -> Result<AxumJson<Vec<ConversationResponse>>, StatusCode> {
     let identity_id = extract_identity_id(&headers)
         .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    let project_filter = query
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(project_id) = project_filter {
+        match crate::projects::get_owned_project(&state.db_pool, &identity_id, project_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(StatusCode::NOT_FOUND),
+            Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    }
 
     let identity_ids = resolve_identity_ids(&state.db_pool, &headers, &identity_id).await;
 
@@ -1287,12 +1356,17 @@ async fn list_conversations(
     let mut seen = std::collections::HashSet::new();
     all_conversations.retain(|c| seen.insert(c.id.clone()));
 
-    // Check running status and resolve the effective model for each conversation.
+    // Check running status and resolve the effective model/project for each conversation.
     let mut responses = Vec::new();
     for conv in all_conversations {
         let running = conversation_is_running(&state, &conv.id).await;
         let mut resp = enrich_conversation_response(&state.db_pool, ConversationResponse::from(conv)).await;
         resp.running = running;
+        if let Some(project_id) = project_filter {
+            if resp.project_id.as_deref() != Some(project_id) {
+                continue;
+            }
+        }
         responses.push(resp);
     }
 
@@ -1317,11 +1391,20 @@ async fn create_conversation_handler(
         }
     }
 
-    let id = create_conversation_with_model(
+    let project = crate::projects::resolve_or_create_project_for_cwd(
+        &state.db_pool,
+        &identity_id,
+        request.cwd.as_deref(),
+    )
+    .await
+    .map_err(channels_error_status)?;
+
+    let id = create_conversation_with_model_and_cwd(
         &state.db_pool,
         request.title,
         &identity_id,
         requested_model.as_deref(),
+        Some(&project.root_dir),
     )
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -1446,10 +1529,11 @@ async fn update_conversation_handler(
     let body = payload.map(|Json(body)| body).unwrap_or(ConversationUpdate {
         title: None,
         llm_model_id: None,
+        cwd: None,
     });
     let title = body.title.or_else(|| params.get("title").cloned());
 
-    if title.is_none() && body.llm_model_id.is_none() {
+    if title.is_none() && body.llm_model_id.is_none() && body.cwd.is_none() {
         return Err(StatusCode::BAD_REQUEST);
     }
 
@@ -1457,6 +1541,34 @@ async fn update_conversation_handler(
         update_conversation_title(&state.db_pool, &id, title)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+
+    if let Some(value) = body.cwd {
+        let requested = match value {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(value) => {
+                let trimmed = value.trim().to_string();
+                if trimmed.is_empty() { None } else { Some(trimmed) }
+            }
+            _ => return Err(StatusCode::BAD_REQUEST),
+        };
+        let project = crate::projects::resolve_or_create_project_for_cwd(
+            &state.db_pool,
+            &conversation.owner_identity_id,
+            requested.as_deref(),
+        )
+        .await
+        .map_err(channels_error_status)?;
+        // Changing directory is not blocked while a run is active: the
+        // current run keeps its cwd and the next run picks up the new one.
+        set_conversation_cwd_and_project(
+            &state.db_pool,
+            &id,
+            &project.root_dir,
+            &project.id,
+        )
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
 
     if let Some(model_id) = body.llm_model_id {

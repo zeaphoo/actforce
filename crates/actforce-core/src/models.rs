@@ -51,6 +51,10 @@ pub struct Conversation {
     pub title: Option<String>,
     pub owner_identity_id: String,
     #[sqlx(default)]
+    pub project_id: Option<String>,
+    #[sqlx(default)]
+    pub cwd: Option<String>,
+    #[sqlx(default)]
     pub llm_model_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -159,6 +163,10 @@ pub struct ConversationCreate {
     pub title: Option<String>,
     #[serde(default)]
     pub llm_model_id: Option<String>,
+    /// Target working directory. When omitted the user's default project
+    /// directory (home) is used. Project identity is resolved by the backend.
+    #[serde(default)]
+    pub cwd: Option<String>,
 }
 
 /// Conversation response
@@ -167,6 +175,13 @@ pub struct ConversationResponse {
     pub id: String,
     pub title: Option<String>,
     pub owner_identity_id: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub project_name: Option<String>,
+    /// Effective conversation working directory (absolute local path).
+    #[serde(default)]
+    pub cwd: Option<String>,
     pub llm_model_id: Option<String>,
     #[serde(default)]
     pub effective_model_id: Option<String>,
@@ -186,6 +201,9 @@ impl From<Conversation> for ConversationResponse {
             id: conv.id,
             title: conv.title,
             owner_identity_id: conv.owner_identity_id,
+            project_id: conv.project_id,
+            project_name: None,
+            cwd: conv.cwd,
             llm_model_id: conv.llm_model_id,
             effective_model_id: None,
             effective_model_name: None,

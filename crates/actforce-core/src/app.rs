@@ -402,6 +402,8 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                     .with_state(channels_state.clone()),
             )
             .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
+            .nest("/api/projects", crate::projects::router().with_state(crate::projects::ProjectsState { db_pool: db_pool.clone() }))
+            .nest("/api/fs", crate::fs_browse::router())
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
             .nest("/api/skills", skills_router().with_state(skills_state).route_layer(axum::middleware::from_fn(crate::auth::admin_middleware)))
@@ -462,6 +464,8 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                     .with_state(channels_state.clone()),
             )
             .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
+            .nest("/api/projects", crate::projects::router().with_state(crate::projects::ProjectsState { db_pool: db_pool.clone() }))
+            .nest("/api/fs", crate::fs_browse::router())
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
             .nest("/api/skills", skills_router().with_state(skills_state).route_layer(axum::middleware::from_fn(crate::auth::admin_middleware)))

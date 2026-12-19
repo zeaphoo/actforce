@@ -54,6 +54,9 @@ pub struct QuickPiRuntimeConfig {
     /// Directories the tools may touch (workspace and skills dirs are added
     /// automatically).
     pub allowed_roots: Vec<PathBuf>,
+    /// Explicit tool working directory (e.g. a project's local root). When
+    /// `None`, the runtime falls back to the per-conversation workspace sandbox.
+    pub workspace_override: Option<PathBuf>,
     pub system_prompt_extra: Option<String>,
 }
 
@@ -66,6 +69,7 @@ impl QuickPiRuntimeConfig {
             paths,
             model,
             allowed_roots,
+            workspace_override: None,
             system_prompt_extra: std::env::var("ACTFORCE_AGENT_SYSTEM_PROMPT").ok(),
         }
     }
@@ -149,8 +153,22 @@ impl QuickPiRuntime {
             .context("QuickPI data directory is not isolated from pi")?;
         config.paths.ensure_dirs()?;
 
-        let workspace = config.paths.conversation_workspace(conversation_id);
-        std::fs::create_dir_all(&workspace)?;
+        let workspace = match config.workspace_override.clone() {
+            Some(path) => {
+                if !path.is_dir() {
+                    return Err(anyhow!(
+                        "project_root_missing: project root directory is missing or not a directory: {}",
+                        path.display()
+                    ));
+                }
+                path
+            }
+            None => {
+                let workspace = config.paths.conversation_workspace(conversation_id);
+                std::fs::create_dir_all(&workspace)?;
+                workspace
+            }
+        };
 
         let roots = AllowedRoots::with(config.allowed_roots.clone());
         roots.add(&workspace);
@@ -649,6 +667,7 @@ mod tests {
                 thinking_level_map: None,
             },
             allowed_roots: Vec::new(),
+            workspace_override: None,
             system_prompt_extra: None,
         };
 
@@ -709,4 +728,80 @@ mod tests {
         assert!(summary.contains("path=src/main.rs"));
         assert!(summary.contains("limit=2000"));
     }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn workspace_override_uses_the_project_root_and_does_not_create_internal_workspace() {
+        use quickpi_ai::providers::faux::{FauxProvider, FauxScript};
+        use quickpi_ai::types::Api;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AgentPaths::from_agent_dir(temp.path().join("agent"));
+        let project_root = temp.path().join("user-project");
+        std::fs::create_dir_all(&project_root).unwrap();
+        let model_config = || ModelConfig {
+            base_url: "http://127.0.0.1:0/v1".into(),
+            api_key: None,
+            model: "faux".into(),
+            name: "Faux".into(),
+            api: "openai-completions".into(),
+            context_window: 32768,
+            max_tokens: 4096,
+            reasoning: false,
+            input: vec!["text".into()],
+            headers: Default::default(),
+            compat: None,
+            thinking_level_map: None,
+        };
+        let config = QuickPiRuntimeConfig {
+            paths: paths.clone(),
+            model: model_config(),
+            allowed_roots: Vec::new(),
+            workspace_override: Some(project_root.clone()),
+            system_prompt_extra: None,
+        };
+        let model = quickpi_ai::Model::new("faux-1", "Faux", Api::Faux, "faux", "http://localhost:0");
+        let provider = FauxProvider::with_models(
+            FauxScript::new().with_text("ok"),
+            vec![model.clone()],
+        );
+        let runtime = QuickPiRuntime::create_with_provider(
+            "conv_project",
+            config,
+            &[],
+            model,
+            vec![provider],
+        )
+        .await
+        .unwrap();
+        assert_eq!(runtime.workspace(), project_root.as_path());
+        assert!(!paths.conversation_workspace("conv_project").exists());
+
+        // Removing the project root must fail before running instead of silently
+        // falling back to the internal workspace.
+        std::fs::remove_dir_all(&project_root).unwrap();
+        let paths2 = AgentPaths::from_agent_dir(temp.path().join("agent2"));
+        let config2 = QuickPiRuntimeConfig {
+            paths: paths2,
+            model: model_config(),
+            allowed_roots: Vec::new(),
+            workspace_override: Some(project_root),
+            system_prompt_extra: None,
+        };
+        let model2 = quickpi_ai::Model::new("faux-1", "Faux", Api::Faux, "faux", "http://localhost:0");
+        let provider2 = FauxProvider::with_models(
+            FauxScript::new().with_text("ok"),
+            vec![model2.clone()],
+        );
+        let error = QuickPiRuntime::create_with_provider(
+            "conv_project",
+            config2,
+            &[],
+            model2,
+            vec![provider2],
+        )
+        .await
+        .err()
+        .expect("missing workspace must fail");
+        assert!(error.to_string().contains("project_root_missing"), "{error}");
+    }
+
 }

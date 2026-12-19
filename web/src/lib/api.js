@@ -20,7 +20,7 @@ export async function getConversations() {
 }
 
 // 创建新对话
-export async function createConversation(title = null, llmModelId = null) {
+export async function createConversation(title = null, llmModelId = null, cwd = null) {
   const identityId = getStoredIdentity()
   if (!identityId) {
     throw new Error('No identity found')
@@ -31,10 +31,21 @@ export async function createConversation(title = null, llmModelId = null) {
       'Content-Type': 'application/json',
       ...getAuthHeaders(),
     },
-    body: JSON.stringify({ title, llm_model_id: llmModelId || undefined }),
+    body: JSON.stringify({
+      title,
+      llm_model_id: llmModelId || undefined,
+      cwd: cwd || undefined,
+    }),
   })
   if (!response.ok) {
-    throw new Error('Failed to create conversation')
+    let detail = 'Failed to create conversation'
+    try {
+      const data = await response.json()
+      detail = data.message || data.detail || detail
+    } catch {}
+    const error = new Error(detail)
+    error.status = response.status
+    throw error
   }
   return await response.json()
 }
@@ -157,6 +168,34 @@ export async function updateConversationModel(threadId, llmModelId) {
     try {
       const data = await response.json()
       detail = data.detail || detail
+    } catch {}
+    const error = new Error(detail)
+    error.status = response.status
+    throw error
+  }
+  return await response.json()
+}
+
+
+// 更新会话目录
+export async function updateConversationCwd(threadId, cwd) {
+  const identityId = getStoredIdentity()
+  if (!identityId) {
+    throw new Error('No identity found')
+  }
+  const response = await fetch(`${API_BASE_URL}/conversations/${threadId}?identity_id=${encodeURIComponent(identityId)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    },
+    body: JSON.stringify({ cwd: cwd || null }),
+  })
+  if (!response.ok) {
+    let detail = 'Failed to update conversation directory'
+    try {
+      const data = await response.json()
+      detail = data.message || data.detail || detail
     } catch {}
     const error = new Error(detail)
     error.status = response.status
