@@ -79,6 +79,22 @@ fi
 # ---------------------------------------------------------------- 暂存随包资源
 mkdir -p "$STAGE_DIR/bin"
 # 用字符串而不是数组拼缺失列表：macOS 自带 bash 3.2 在 set -u 下展开空数组会报错。
+# fodelta (optional, per-turn checkpoints): use FODELTA_BIN, the sibling
+# fodelta repo release build, or pi-star's bundled binary when available.
+FODELTA_SOURCE="${FODELTA_BIN:-}"
+if [[ -z "$FODELTA_SOURCE" ]]; then
+    for candidate in \
+        "$ROOT/../fodelta/target/release/fodelta$BIN_SUFFIX" \
+        "$ROOT/../fodelta/target/debug/fodelta$BIN_SUFFIX" \
+        "$ROOT/../pi-star/pi-star/app/pi-runtime/bin/fodelta$BIN_SUFFIX"; do
+        if [[ -f "$candidate" ]]; then FODELTA_SOURCE="$candidate"; break; fi
+    done
+fi
+if [[ -n "$FODELTA_SOURCE" && -f "$FODELTA_SOURCE" ]]; then
+    cp -f "$FODELTA_SOURCE" "$STAGE_DIR/bin/fodelta$BIN_SUFFIX"
+else
+    echo "警告：未找到 fodelta 二进制，安装包将不含每轮 checkpoint 能力" >&2
+fi
 missing=""
 for name in "${BUNDLED_BINS[@]}"; do
     source_bin="$TARGET_DIR/$PROFILE/$name$BIN_SUFFIX"

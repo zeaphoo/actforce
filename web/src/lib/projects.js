@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getAuthHeaders } from './auth'
 
 async function request(path, options = {}) {
   const response = await fetch(path, {
     ...options,
     headers: {
-      ...getAuthHeaders(),
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...(options.headers || {}),
     },
@@ -47,17 +45,12 @@ export function projectBaseName(path) {
   return parts[parts.length - 1] || trimmed
 }
 
-export function useProjects(identityId) {
+export function useProjects() {
   const [projects, setProjects] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   const reload = useCallback(async () => {
-    if (!identityId) {
-      setProjects([])
-      setLoading(false)
-      return
-    }
     setLoading(true)
     setError('')
     try {
@@ -68,7 +61,7 @@ export function useProjects(identityId) {
     } finally {
       setLoading(false)
     }
-  }, [identityId])
+  }, [])
 
   useEffect(() => {
     void reload()

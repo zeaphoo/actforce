@@ -1,0 +1,12 @@
+[package]
+name = "quickpi-codemode"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "A QuickJS sandbox for running model-written scripts that call tools"
+
+[dependencies]
+rquickjs = { version = "0.15", features = ["std"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }

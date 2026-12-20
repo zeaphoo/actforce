@@ -10,6 +10,18 @@ pub enum ChannelsError {
     IdentityRequired,
     Forbidden,
     NotFound(&'static str),
+    NotFoundCode {
+        code: &'static str,
+        message: String,
+    },
+    ForbiddenCode {
+        code: &'static str,
+        message: String,
+    },
+    PayloadTooLarge {
+        code: &'static str,
+        message: String,
+    },
     BadRequest {
         code: &'static str,
         message: String,
@@ -43,6 +55,27 @@ impl ChannelsError {
             message: message.into(),
         }
     }
+
+    pub fn not_found_code(code: &'static str, message: impl Into<String>) -> Self {
+        Self::NotFoundCode {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn forbidden_code(code: &'static str, message: impl Into<String>) -> Self {
+        Self::ForbiddenCode {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn payload_too_large(code: &'static str, message: impl Into<String>) -> Self {
+        Self::PayloadTooLarge {
+            code,
+            message: message.into(),
+        }
+    }
 }
 
 impl std::fmt::Display for ChannelsError {
@@ -51,6 +84,9 @@ impl std::fmt::Display for ChannelsError {
             Self::IdentityRequired => write!(f, "identity required"),
             Self::Forbidden => write!(f, "forbidden"),
             Self::NotFound(what) => write!(f, "{what} not found"),
+            Self::NotFoundCode { code, message } => write!(f, "{code}: {message}"),
+            Self::ForbiddenCode { code, message } => write!(f, "{code}: {message}"),
+            Self::PayloadTooLarge { code, message } => write!(f, "{code}: {message}"),
             Self::BadRequest { code, message } => write!(f, "{code}: {message}"),
             Self::Conflict { code, message } => write!(f, "{code}: {message}"),
             Self::SyncExpired { oldest_seq } => {
@@ -91,6 +127,11 @@ impl IntoResponse for ChannelsError {
                 format!("{what} not found"),
                 None,
             ),
+            Self::NotFoundCode { code, message } => (StatusCode::NOT_FOUND, code, message, None),
+            Self::ForbiddenCode { code, message } => (StatusCode::FORBIDDEN, code, message, None),
+            Self::PayloadTooLarge { code, message } => {
+                (StatusCode::PAYLOAD_TOO_LARGE, code, message, None)
+            }
             Self::BadRequest { code, message } => (StatusCode::BAD_REQUEST, code, message, None),
             Self::Conflict { code, message } => (StatusCode::CONFLICT, code, message, None),
             Self::SyncExpired { oldest_seq } => (

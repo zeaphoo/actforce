@@ -26,7 +26,14 @@ async function request(path, options = {}) {
 }
 
 export function getModelCatalog() {
-  return request('/api/llm/catalog')
+  return fetch('/api/llm/catalog')
+    .then(async (response) => {
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(data?.detail || data?.message || `HTTP ${response.status}`)
+      }
+      return data
+    })
 }
 
 export function getProviders() {

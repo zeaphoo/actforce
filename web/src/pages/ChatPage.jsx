@@ -11,9 +11,8 @@ import { useChannelsStore } from '../lib/channels/useChannels'
 import { ArtifactPane } from '../components/chat/ArtifactPane'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { SplitHandle, useSplitWidth } from '../components/ui/splitter'
-import { useAuth } from '../lib/AuthContext'
 import { useI18n } from '../lib/i18n'
-import { useThreadIsRunning } from '../lib/threadStore'
+import { useThreadIsRunning, useThreadStore } from '../lib/threadStore'
 import { useProjects } from '../lib/projects'
 import useUiStore from '../lib/uiStore'
 import { toast } from '../components/Toast'
@@ -23,9 +22,10 @@ export default function ChatPage() {
   const { threadId, channelId, channelThreadId } = useParams()
   const navigate = useNavigate()
   const { t } = useI18n()
-  const { identityId } = useAuth()
-  const { threads, loading, addThread, updateThread, deleteThread } = useThreads(identityId)
-  const isRunning = useThreadIsRunning(threadId)
+  const { threads, loading, addThread, updateThread, renameThread, deleteThread } = useThreads()
+  const storeRunning = useThreadIsRunning(threadId)
+  const draftRunning = useThreadStore((state) => state.threads.__draft__?.isRunning ?? false)
+  const isRunning = threadId ? storeRunning : draftRunning
   const collapsed = useUiStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useUiStore((s) => s.toggleSidebar)
   const artifact = useUiStore((s) => s.artifact)
@@ -39,7 +39,7 @@ export default function ChatPage() {
   const artifactSplit = useSplitWidth('chat.artifact', { initial: 380, min: 300, max: 640, invert: true })
   const [pendingModelId, setPendingModelId] = useState(null)
   const [pendingCwd, setPendingCwd] = useState(null)
-  const { projects, reload: reloadProjects } = useProjects(identityId)
+  const { projects, reload: reloadProjects } = useProjects()
   const [createChannelOpen, setCreateChannelOpen] = useState(false)
   const [createDmOpen, setCreateDmOpen] = useState(false)
   const [channelsState, channelsStore] = useChannelsStore()
@@ -87,6 +87,7 @@ export default function ChatPage() {
     const fallback = projects.find((project) => project.is_default) || projects[0]
     setPendingModelId(null)
     setPendingCwd(fallback?.root_dir || null)
+    useThreadStore.getState().clearDraft()
     setNewDraftKey((key) => key + 1)
     setMobileOpen(false)
     if (threadId || channelId) navigate('/chat')
@@ -99,22 +100,20 @@ export default function ChatPage() {
     navigate(`/chat/ai/${thread.id}`, { replace: true })
   }
 
-  const handleModelChanged = (threadId, conversation) => {
-    if (!threadId || !conversation) return
+  const handleModelChanged = (threadId, patch) => {
+    if (!threadId || !patch) return
     updateThread(threadId, {
-      llmModelId: conversation.llm_model_id || null,
-      effectiveModelId: conversation.effective_model_id || null,
-      effectiveModelName: conversation.effective_model_name || null,
-      modelFallback: Boolean(conversation.model_fallback),
+      llmModelId: patch.llmModelId ?? null,
+      effectiveModelName: patch.effectiveModelName ?? null,
     })
   }
 
-  const handleProjectChanged = (threadId, conversation) => {
-    if (!threadId || !conversation) return
+  const handleProjectChanged = (threadId, patch) => {
+    if (!threadId || !patch) return
     updateThread(threadId, {
-      projectId: conversation.project_id || null,
-      projectName: conversation.project_name || null,
-      cwd: conversation.cwd || null,
+      projectId: patch.projectId ?? null,
+      projectName: patch.projectName ?? null,
+      cwd: patch.cwd ?? null,
     })
   }
 
@@ -149,6 +148,7 @@ export default function ChatPage() {
         onCreateChannel={() => setCreateChannelOpen(true)}
         onCreateDm={() => setCreateDmOpen(true)}
         onDeleteConversation={setDeleteTarget}
+        onRenameConversation={renameThread}
         onExpand={toggleSidebar}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
@@ -249,6 +249,7 @@ export default function ChatPage() {
               onReset={artifactSplit.reset}
             />
             <ArtifactPane
+              sessionId={threadId}
               onHide={() => setArtifactVisible(false)}
               width={artifactSplit.width}
             />
@@ -275,9 +276,9 @@ export default function ChatPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={confirmDelete}
         title={t('chat.deleteTitle')}
-        message={t('chat.deleteMessage', {
+        message={`${t('chat.deleteMessage', {
           title: !deleteTarget?.title || deleteTarget.title === '新会话' ? t('chat.untitled') : deleteTarget.title,
-        })}
+        })}${(deleteTarget?.running || (deleteTarget?.id && useThreadStore.getState().threads[deleteTarget.id]?.isRunning)) ? ` ${t('chat.deleteRunningHint')}` : ''}`}
         confirmText={t('common.delete')}
         cancelText={t('common.cancel')}
       />

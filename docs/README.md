@@ -5,5 +5,6 @@
 - [产品命名](product-naming.md)
 - [项目（Project）](projects.md)
 - [在线大模型](online-llm-models.md)
+- [AI 会话与运行时（v3 JSONL）](chat-sessions.md)
 - [用 tokio-console 调试卡死](tokio-console.md)
 - [桌面应用（Tauri）](../app/README.md)

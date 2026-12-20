@@ -72,10 +72,10 @@ function channelOrder(a, b) {
 const SECTION_BUTTON =
   'grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground'
 
-function RunningDot({ threadId }) {
+function RunningDot({ threadId, running = false }) {
   const { t } = useI18n()
-  const isRunning = useThreadIsRunning(threadId)
-  if (!isRunning) return null
+  const storeRunning = useThreadIsRunning(threadId)
+  if (!running && !storeRunning) return null
   return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title={t('chat.running')} />
 }
 
@@ -211,6 +211,7 @@ export function ChatSidebar({
   onCreateChannel,
   onCreateDm,
   onDeleteConversation,
+  onRenameConversation,
   onSelectChannel,
   onSelectAiThread,
   onExpand,
@@ -441,10 +442,11 @@ export function ChatSidebar({
     setEditingId(null)
     if (!title || title === thread.title) return
     try {
-      await updateConversationTitle(thread.id, title)
-      window.dispatchEvent(
-        new CustomEvent('thread-title-updated', { detail: { threadId: thread.id, title } }),
-      )
+      if (onRenameConversation) {
+        await onRenameConversation(thread.id, title)
+      } else {
+        await updateConversationTitle(thread.id, title)
+      }
     } catch (error) {
       console.error('Rename failed:', error)
     }
@@ -732,7 +734,7 @@ export function ChatSidebar({
                                 </button>
                               </span>
                             )}
-                            <RunningDot threadId={thread.id} />
+                            <RunningDot threadId={thread.id} running={thread.running} />
                           </>
                         }
                       >

@@ -1,0 +1,107 @@
+# AI 会话与运行时（v3 JSONL）
+
+AI 对话以 pi v3 JSONL 会话文件为唯一事实来源，不再使用 SQLite `conversations` /
+`messages` 表。
+
+## 目录布局
+
+```text
+<ACTFORCE_DATA_ROOT>/agent/sessions/<encoded-cwd>/<timestamp>_<sessionId>.jsonl
+<ACTFORCE_DATA_ROOT>/agent/skills/                 SKILL.md 目录
+<ACTFORCE_DATA_ROOT>/agent/AGENTS.md               全局指令
+<ACTFORCE_DATA_ROOT>/files/chat/<sessionId>/       用户上传附件
+<ACTFORCE_DATA_ROOT>/cache/session-index.json      会话列表缓存（可删）
+<project-root>/.fodelta/                           每 cwd 共享的 checkpoint 仓库（marker: actforce.json）
+```
+
+- 会话 id 为 UUID v7，即 header `id`，也是 API 的 `{id}`。会话归属不由数据库保存：
+  会话项目根据 header `cwd` 与单用户 `projects.root_dir` 解析；找不到时按 `cwd` 兜底。
+- 会话头部：`{"type":"session","version":3,"id","timestamp","cwd","parentSession"?}`。
+  Entry 使用标准 v3 形状（message / model_change / thinking_level_change / compaction /
+  branch_summary / custom / raw），消息是结构化 `AgentMessage`（text/image/thinking/
+  toolCall/toolResult/custom）。
+- ActForce custom entries（`customType` + `data.version`）：
+  - `actforce:backend` — `{"version":1,"backend":"quickpi"|"agentcore"}`
+  - `actforce:tool-selection` — `{"version":1,"preset":?,"tools":[...]}`
+  - `actforce:checkpoints` — 每轮 checkpoint 记录（`format/kind/turn/oid/parent/afterEntryId/files`）
+  - `actforce:process` — agent-core 步骤过程消息（`custom_message`）
+  - `actforce:subagent-status` / `actforce:subagent-result` / `actforce:subagent-meta`
+- 改名写 `session_info` entry；标题可由首条消息自动生成。模型、思考等级、工具选择也写 entry，
+  重开会话时恢复；运行中不允许切换模型/思考等级/工具/引擎。
+
+## 引擎
+
+- **QuickPI**（默认）：进程内 `quickpi-harness` 直接绑定持久化 `V3SessionRepo`，支持
+  prompt/steer/followUp/abort/compact/重试/自动压缩/断线恢复/中断工具修复；不再有
+  `InMemorySessionRepo` 与从 SQLite 回灌历史。
+- **AgentCore**（兼容）：通过适配层把技能/步骤引擎接入同一 v3 会话与结构化事件；步骤过程在
+  历史中保存为 `actforce:process`，前端归入简化「处理过程」折叠区。`POST /api/agent/{id}/command
+  {type:"setBackend"}` 可在空闲时切换，下一次 prompt 生效。
+
+## HTTP API（单用户，无 identity/JWT）
+
+```text
+GET    /api/sessions?details=1
+GET    /api/sessions/{id}?tail=&before=&tree=&deferThinking=&deferMedia=
+PATCH  /api/sessions/{id}                 {name}
+DELETE /api/sessions/{id}                 级联删除子会话文件与附件目录，不删项目目录/.fodelta
+GET    /api/sessions/{id}/entries?after=&limit=&previewChars=
+GET    /api/sessions/{id}/context?leafId=&tail=&before=&deferThinking=&deferMedia=
+GET    /api/sessions/{id}/artifacts?leafId=
+GET    /api/sessions/{id}/checkpoints     只读列表，不提供 diff/blob
+POST   /api/sessions/{id}/files           multipart 上传，存 <files/chat>/<sessionId>/
+GET    /api/sessions/{id}/files/{filename}
+GET    /api/fs/file?path=<abs>&download=0|1   仅 allowed roots 内文件
+POST   /api/agent/new                     {cwd?,llm_model_id?,backend?,name?,thinking_level?,tool_names?,message?}
+POST   /api/agent/{id}/command            {type: prompt|steer|followUp|abort|compact|abortCompaction|
+                                            setModel|setThinkingLevel|setTools|setAutoCompaction|
+                                            setSessionName|setBackend|getState|getTools|clearQueue}
+GET    /api/agent/running
+GET    /stream                            WebSocket 通道总线
+```
+
+- `/api/projects`、`/api/fs/browse`、`/api/fs/file`、`/api/llm/catalog`（只读模型目录）同样为
+  单用户本地接口，不需要 `X-Identity-Id` / JWT；频道、客服、连接器、管理接口保持原身份体系。
+- 错误响应统一 `{"code","message","details"?}`；主要错误码：`session_not_found`、
+  `invalid_argument`、`invalid_thinking_level`、`session_busy`、`invalid_cwd`、
+  `project_not_found`、`project_conflict`、`path_outside_allowed_roots`、`file_not_found`、
+  `payload_too_large`、`runtime_unavailable`。
+
+## 结构化事件与流总线
+
+`GET /stream` 帧：`{"op":"ready"}`、`{"op":"sub","id":1,"channel":"agent:<id>","cursor":17}`、
+`sub_ok` / `sub_err`、`ev {channel,seq,data}`、`gap`、`ping`/`pong`。channel 仅
+`agent:<sessionId>` 与 `sessions:status`；每个 channel 独立 `seq`，内存环形缓冲（agent 8 MiB /
+2048 条），游标过期返回 `gap`，客户端重新 `GET /api/sessions/{id}` 拉快照；服务重启后 seq 归零，
+客户端重连一律先快照。
+
+`ev.data.type`：`agent_start`、`message_start`、`message_update`（`assistantMessageEvent`：
+`text_start/delta/end`、`thinking_start/delta/end`、`toolcall_start/delta/end`、`done/error`）、
+`message_end`、`tool_execution_start/update/end`、`retry_scheduled`、`compaction_start/end`、
+`queue_update`、`turn_checkpoint`、`error`，以及 agent-core 的 `process_update/process_end`。
+服务端按 Pi Star 规则裁剪：丢弃 `turn_start/turn_end/entry_appended` 与 system 消息，
+嵌套 codemode 调用瘦身、`details.calls` 上限 200、`tool_execution_end` 不带 result，
+超大字段/事件截断到 64 KiB / 512 KiB。
+
+## Checkpoint 与 Artifact
+
+- fodelta 发现顺序：`FODELTA_BIN` → 可执行同目录 `bin/`、`pi-runtime/bin/`、`resources/bin/`
+  → 调试候选 → `PATH`。仅允许 `init/commit/diff/log/show/status`，禁止 `restore/rollback`，
+  不回写工作区文件；`.fodelta` 必须带 `actforce.json` marker，外来源/祖先仓库拒绝操作。
+- 首次 prompt 前建立 baseline；每次 run 结算（含 abort）后 `commit_turn` 记录当轮改动文件到
+  `actforce:checkpoints`，成功后推送 `turn_checkpoint` 事件；启动/读取时 reconcile 补写
+  commit 成功但 entry 未落的记录。缺失 fodelta 时 checkpoint 关闭，会话与工具来源 artifact 仍可用。
+- Artifact 聚合：`GET /api/sessions/{id}/artifacts?leafId=` 合并成功 `write/edit/apply_patch`
+  工具写入、checkpoint 每轮文件、附件/引擎产出。规则：失败工具调用忽略；删除不新增行；
+  先前记录但磁盘不存在的文件保留并 `missing:true`；rename 保留 `originalPath`；`sources`
+  为 `tool/checkpoint/engine` 并集；按会话文件 revision 缓存并轻量刷新 missing。
+  前端回答下方显示当轮文件 chips，右侧面板列出会话 artifact 并复用现有 `FilePreviewPane`
+  预览；**不展示 diff**。
+
+## 前端展示
+
+- 保留 ActForce 现有布局/主题/组件风格；用户消息与附件沿用现有渲染；助手最终回答保留 Markdown。
+- 思考与工具调用合并为单一「处理过程」折叠区：流式显示紧凑状态行（步骤/工具数/耗时），
+  结束后默认折叠摘要，展开显示简略步骤（工具名、参数/结果摘要、状态、thinking 预览）。
+- 历史按 `tail/before` 分页；新建会话点击只进草稿态，首次发送才创建会话文件；断线重连以
+  `/api/sessions/{id}` 快照为准，按 seq 应用增量。

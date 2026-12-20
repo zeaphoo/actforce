@@ -253,6 +253,13 @@ mod tests {
             .await
             .unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        // Newest migration first restores the pre-single-user schema shape
+        // (including conversations/messages) for the older migrations below.
+        sqlx::raw_sql(include_str!("../../migrations/0015_single_user_chat.down.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query(
             "INSERT INTO conversations (id, title, owner_identity_id) VALUES ('cv1', 't', 'ui1')",
         )

@@ -9,6 +9,22 @@ English first, then 中文（见每节末尾）。
 
 ### Added
 
+- **Session-based AI chat runtime**: AI conversations are stored as pi v3 JSONL session
+  entries (structured messages, tool calls/results, thinking, settings, checkpoints) under
+  the data root instead of SQLite messages; QuickPI drives the persisted harness directly
+  and AgentCore stays available as a compatible engine. The chat API moves to
+  `/api/sessions/*`, `/api/agent/*` and the `/stream` WebSocket bus, with history paging,
+  reconnect snapshots, queues/compaction/retry/abort and interrupted-tool repair.
+- **Single-user local chat APIs**: sessions, projects, directory browsing, file preview,
+  uploads, artifacts and the model catalog no longer require identity/JWT; channels,
+  support and connectors keep their existing identity model.
+- **Session artifacts and per-turn checkpoints**: successful file-tool writes, fodelta
+  checkpoint changes for each run and engine outputs are merged into a session artifact
+  list and per-answer file chips; the right panel previews files (no diff view).
+- **Simplified processing fold and structured transcript UI**: thinking and tool steps are
+  shown in one collapsible processing block while the existing chat layout, attachments,
+  Markdown answer rendering and theme are preserved.
+
 - The desktop shell speaks English and Simplified Chinese (following the system language;
   中文界面见下). The splash page and all failure diagnostics are translated, and the
   "still running, quit anyway?" dialog follows the language you picked inside the app.
@@ -32,6 +48,18 @@ English first, then 中文（见每节末尾）。
   are ignored and disappear on the next write.
 
 ### 新增
+
+- **基于会话文件的 AI 对话运行时**：AI 会话改为存放在数据目录下的 pi v3 JSONL 会话
+  （结构化消息、工具调用/结果、思考、设置与 checkpoint），不再使用 SQLite 消息表；QuickPI
+  直接绑定持久化 harness，AgentCore 保留为兼容引擎。对话接口迁移到 `/api/sessions/*`、
+  `/api/agent/*` 与 `/stream` WebSocket 总线，支持历史分页、断线重连快照、队列/压缩/重试/
+  中止以及中断工具修复。
+- **单用户本地对话接口**：会话、项目、目录浏览、文件预览、上传、artifact 与模型目录无需
+  identity/JWT；频道、客服与连接器保持原有身份模型。
+- **会话 artifact 与每轮 checkpoint**：合并成功的文件工具写入、每轮 fodelta checkpoint
+  改动与引擎产出，生成会话 artifact 列表和回答下方文件 chips；右侧面板预览文件（不展示 diff）。
+- **简化的处理过程与结构化 transcript UI**：思考与工具步骤收拢在一个可折叠处理过程块中，
+  保留原有聊天布局、附件、Markdown 回答渲染与主题。
 
 - 桌面壳支持英文和简体中文（跟随系统语言），splash 页和全部失败提示都会翻译；
   「还有会话在跑，仍要退出？」的确认框跟随你在界面里选的语言。

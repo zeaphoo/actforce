@@ -1,85 +1,104 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { createConversation, deleteThreadMessages, getConversations } from './api'
-import { getStoredIdentity } from './auth'
-import { awaitSharedWSOpen, openSharedWS, sendSharedWS, useThreadStore } from './threadStore'
+import { deleteSession, getSessions, renameSession } from './api'
+import { subscribeSessionStatus } from './agent/connection'
+import { sessionsResponseToThreads } from './agent/session-client'
+import { useThreadStore } from './threadStore'
 
-function toThread(conversation) {
-  return {
-    id: String(conversation.id),
-    title: conversation.title || '',
-    createdAt: conversation.created_at,
-    updatedAt: conversation.updated_at,
-    projectId: conversation.project_id || null,
-    projectName: conversation.project_name || null,
-    cwd: conversation.cwd || null,
-    llmModelId: conversation.llm_model_id || null,
-    effectiveModelId: conversation.effective_model_id || null,
-    effectiveModelName: conversation.effective_model_name || null,
-    modelFallback: Boolean(conversation.model_fallback),
+/**
+ * Single-user AI session list. Sessions come from `/api/sessions?details=1`
+ * and are kept in sync through the `sessions:status` stream channel.
+ */
+function syncStoreRunning(runningIds) {
+  const running = new Set(runningIds.map(String))
+  const store = useThreadStore.getState()
+  for (const [id, thread] of Object.entries(store.threads)) {
+    if (id === '__draft__') continue
+    const shouldRun = running.has(String(id))
+    if (Boolean(thread.isRunning) !== shouldRun) {
+      useThreadStore.getState().setThreadPatch(id, { isRunning: shouldRun, ...(shouldRun ? {} : { startedAt: null }) })
+    }
   }
 }
 
-/**
- * AI conversations ("threads" in the existing API). Kept separate from the
- * channel store: they use a different socket and a different identity scope.
- */
-export function useThreads(identityId) {
+export function useThreads() {
   const [threads, setThreads] = useState([])
   const [loading, setLoading] = useState(true)
+  const [sessionListVersion, setSessionListVersion] = useState(null)
+  const runningIdsRef = useRef([])
+  const firstLoadRef = useRef(true)
+  const timerRef = useRef(null)
+  const loadSeqRef = useRef(0)
 
-  const loadThreads = useCallback(async () => {
-    setLoading(true)
+  const loadThreads = useCallback(async (options = {}) => {
+    const seq = ++loadSeqRef.current
+    if (firstLoadRef.current && !options.background) setLoading(true)
     try {
-      const conversations = await getConversations()
-      const mapped = (conversations || []).map(toThread)
+      const response = await getSessions({ details: true })
+      if (seq !== loadSeqRef.current) return
+      const mapped = sessionsResponseToThreads(response)
+      const runningIds = Array.isArray(response?.runningSessionIds)
+        ? response.runningSessionIds.map(String)
+        : []
+      runningIdsRef.current = runningIds
       setThreads(mapped)
-
-      const running = (conversations || []).filter((conversation) => conversation.running)
-      if (running.length > 0) {
-        const identity = getStoredIdentity() || ''
-        openSharedWS(identity)
-        try {
-          await awaitSharedWSOpen()
-          for (const conversation of running) {
-            const threadId = String(conversation.id)
-            useThreadStore.getState().setThreadRunning(threadId, true, null)
-            sendSharedWS({ type: 'sync', conversation_id: threadId })
-          }
-        } catch {
-          // Reconnect retries on the next visibility change.
-        }
-      }
+      setSessionListVersion(response?.sessionListVersion ?? null)
+      firstLoadRef.current = false
+      // Keep live store threads' running state aligned with the runtime.
+      syncStoreRunning(runningIds)
     } catch (error) {
-      console.error('Failed to load conversations:', error)
+      if (!options.silent) console.error('Failed to load sessions:', error)
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) setLoading(false)
     }
   }, [])
+
+  const scheduleReload = useCallback(() => {
+    if (timerRef.current) return
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
+      void loadThreads({ background: true, silent: true })
+    }, 250)
+  }, [loadThreads])
 
   useEffect(() => {
-    loadThreads()
-    const onTitle = (event) => {
-      const { threadId, title } = event.detail || {}
-      if (!threadId) return
-      setThreads((prev) =>
-        prev.map((thread) => (thread.id === threadId ? { ...thread, title } : thread)),
-      )
+    void loadThreads()
+    const unsubscribe = subscribeSessionStatus({
+      onEvent: (data) => {
+        if (!data || typeof data !== 'object') return
+        const version = data.sessionListVersion ?? null
+        setSessionListVersion((previous) => (previous === version ? previous : version))
+        if (Array.isArray(data.runningSessionIds)) {
+          const nextRunning = data.runningSessionIds.map(String)
+          const previous = runningIdsRef.current
+          const changed = previous.length !== nextRunning.length
+            || nextRunning.some((id) => !previous.includes(id))
+          if (changed) {
+            runningIdsRef.current = nextRunning
+            setThreads((prev) =>
+              prev.map((thread) => ({ ...thread, running: nextRunning.includes(String(thread.id)) })),
+            )
+            syncStoreRunning(nextRunning)
+          }
+        }
+        scheduleReload()
+      },
+      onResync: () => {
+        scheduleReload()
+      },
+    })
+    return () => {
+      unsubscribe()
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
     }
-    window.addEventListener('thread-title-updated', onTitle)
-    return () => window.removeEventListener('thread-title-updated', onTitle)
-  }, [identityId, loadThreads])
-
-  const createThread = useCallback(async (llmModelId = null, cwd = null) => {
-    const conversation = await createConversation(null, llmModelId, cwd)
-    const thread = toThread(conversation)
-    setThreads((prev) => [thread, ...prev.filter((item) => item.id !== thread.id)])
-    return thread
-  }, [])
+  }, [loadThreads, scheduleReload])
 
   const addThread = useCallback((thread) => {
     if (!thread?.id) return
-    setThreads((prev) => [thread, ...prev.filter((item) => item.id !== String(thread.id))])
+    setThreads((prev) => [thread, ...prev.filter((item) => String(item.id) !== String(thread.id))])
   }, [])
 
   const updateThread = useCallback((threadId, patch) => {
@@ -90,10 +109,33 @@ export function useThreads(identityId) {
     )
   }, [])
 
-  const deleteThread = useCallback(async (threadId) => {
-    await deleteThreadMessages(threadId)
-    setThreads((prev) => prev.filter((thread) => thread.id !== threadId))
+  const renameThread = useCallback(async (threadId, name) => {
+    const result = await renameSession(threadId, name)
+    const nextName = result?.name || name
+    setThreads((prev) =>
+      prev.map((thread) =>
+        String(thread.id) === String(threadId) ? { ...thread, title: nextName } : thread,
+      ),
+    )
+    useThreadStore.getState().setThreadPatch(threadId, { title: nextName })
+    return result
   }, [])
 
-  return { threads, loading, reload: loadThreads, createThread, addThread, updateThread, deleteThread }
+  const deleteThread = useCallback(async (threadId) => {
+    const result = await deleteSession(threadId)
+    setThreads((prev) => prev.filter((thread) => String(thread.id) !== String(threadId)))
+    useThreadStore.getState().clearThread(threadId)
+    return result
+  }, [])
+
+  return {
+    threads,
+    loading,
+    sessionListVersion,
+    reload: loadThreads,
+    addThread,
+    updateThread,
+    renameThread,
+    deleteThread,
+  }
 }

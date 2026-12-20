@@ -1,0 +1,4 @@
+ActForce includes vendored and adapted open-source components. See
+crates/quickpi/NOTICE for QuickPI (pi-star / pi-rust) attribution and the
+additional pi-star ports used by actforce-core, plus bundled tool licenses
+in desktop installers.

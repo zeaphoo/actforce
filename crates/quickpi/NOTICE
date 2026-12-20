@@ -44,3 +44,29 @@ Merged at rpi 0.14.0, commit.id 534bcbffb7e1e7551d9ee3572dfeb278e203e493.
 The vendored engine is distributed under "MIT OR Apache-2.0": the Apache-2.0
 text comes from pi-star, the MIT text from the rpi sources it is derived from.
 Both texts are reproduced in this directory.
+
+-- Additional Pi Star ports (actforce-core) ---------------------------------
+
+The following ActForce modules are adapted from pi-star (Apache-2.0,
+https://github.com/zeaphoo/pi-star) and modified for ActForce's data layout,
+single-user model and `actforce:*` custom entry namespaces:
+
+  crates/actforce-core/src/sessions/       (pi-star-core: session.rs,
+                                            agent/session_store.rs,
+                                            session_index.rs)
+  crates/actforce-core/src/agent_runtime/  (pi-star-core: agent/harness_backend.rs,
+                                            agent/mod.rs, event wire projection)
+  crates/actforce-core/src/checkpoints/    (pi-star-core: checkpoints/*)
+  crates/actforce-core/src/artifacts.rs    (pi-star-core: artifacts.rs)
+  crates/actforce-core/src/stream.rs       (pi-star: stream/*)
+  crates/actforce-core/src/agent_features/ (pi-star-core: agent/codemode_tool.rs,
+                                            mcp_runtime.rs, subagents.rs,
+                                            subagent_runtime.rs)
+  crates/quickpi-codemode/                 (pi-star-codemode)
+  web/src/lib/agent/                       (pi-star ui/src/lib: types, wire,
+                                            streaming-message, session-state,
+                                            message-keys, message-display,
+                                            session-artifacts)
+
+The bundled fodelta binary (if present in desktop installers) is distributed
+under its upstream license; run `fodelta --version` for the exact version.

@@ -5,7 +5,6 @@ import { Input } from '../../components/ui/input'
 import { Modal } from '../../components/ui/modal'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { DirectoryPicker } from '../../components/DirectoryPicker'
-import { useAuth } from '../../lib/AuthContext'
 import { useI18n } from '../../lib/i18n'
 import { useProjects, createProject, updateProject, deleteProject, projectBaseName } from '../../lib/projects'
 import { toast } from '../../components/Toast'
@@ -21,8 +20,7 @@ const EMPTY_FORM = { id: null, name: '', rootDir: '' }
 
 export default function ProjectsPage() {
   const { t } = useI18n()
-  const { identityId } = useAuth()
-  const { projects, loading, error, reload } = useProjects(identityId)
+  const { projects, loading, error, reload } = useProjects()
   const [modalOpen, setModalOpen] = useState(false)
   const [form, setForm] = useState(EMPTY_FORM)
   const [pickerOpen, setPickerOpen] = useState(false)

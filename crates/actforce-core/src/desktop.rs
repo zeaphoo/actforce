@@ -19,7 +19,13 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::chat::ChatState;
+use crate::agent_runtime::AgentRegistry;
+
+#[derive(Clone)]
+pub struct DesktopState {
+    pub beats: Beats,
+    pub registry: Arc<AgentRegistry>,
+}
 
 const DEFAULT_CLIENT: &str = "main";
 const MAX_CLIENT_LEN: usize = 64;
@@ -81,13 +87,13 @@ fn bad_request(message: &str) -> Response {
 }
 
 /// `POST /api/desktop/alive?client=main`：记一次渲染器心跳。
-pub async fn beat(State(state): State<ChatState>, Query(query): Query<AliveQuery>) -> Response {
+pub async fn beat(State(state): State<DesktopState>, Query(query): Query<AliveQuery>) -> Response {
     let client = match client_name(&query) {
         Ok(client) => client,
         Err(response) => return response,
     };
     {
-        let mut beats = state.desktop_beats.lock().unwrap_or_else(|p| p.into_inner());
+        let mut beats = state.beats.lock().unwrap_or_else(|p| p.into_inner());
         if beats.len() >= MAX_CLIENTS && !beats.contains_key(&client) {
             beats.clear();
         }
@@ -104,7 +110,7 @@ pub async fn beat(State(state): State<ChatState>, Query(query): Query<AliveQuery
 
 /// `GET /api/desktop/alive?client=main`：渲染器多久之前心跳过。
 pub async fn status(
-    State(state): State<ChatState>,
+    State(state): State<DesktopState>,
     Query(query): Query<AliveQuery>,
 ) -> Response {
     let client = match client_name(&query) {
@@ -112,7 +118,7 @@ pub async fn status(
         Err(response) => return response,
     };
     let age_ms = state
-        .desktop_beats
+        .beats
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .get(&client)
@@ -128,13 +134,12 @@ pub async fn status(
 ///
 /// 响应里只有会话 id，不含标题、提示词或路径。`lang` 是主窗口最近上报的语言，
 /// 壳据此本地化关窗确认框（用户可能在界面里改过语言）。
-pub async fn running(State(state): State<ChatState>) -> Response {
-    let mut sessions = state.quickpi.running_ids().await;
-    sessions.extend(state.loop_manager.running_subjects().await);
+pub async fn running(State(state): State<DesktopState>) -> Response {
+    let mut sessions = state.registry.running_ids();
     sessions.sort();
     sessions.dedup();
     let lang = state
-        .desktop_beats
+        .beats
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .get(DEFAULT_CLIENT)

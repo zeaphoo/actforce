@@ -1295,15 +1295,21 @@ async fn enabled_model_join(
 /// Resolve the model for a conversation (or the default when `None`).
 pub async fn resolve_model(
     pool: &DbPool,
-    conversation_id: Option<&str>,
+    _conversation_id: Option<&str>,
 ) -> anyhow::Result<ResolvedSelection> {
-    let requested = match conversation_id {
-        Some(id) => crate::database::get_conversation_llm_model(pool, id).await,
-        None => None,
-    };
-    if let Some((provider, model)) = enabled_model_join(pool, requested.as_deref()).await? {
+    resolve_model_choice(pool, None).await
+}
+
+/// Resolve a model by explicit `llm_models.id` row id (or the default when
+/// `None`). Used by the v3 session runtime; falls back to the `LLM_*`
+/// environment model when no database model is configured.
+pub async fn resolve_model_choice(
+    pool: &DbPool,
+    requested: Option<&str>,
+) -> anyhow::Result<ResolvedSelection> {
+    if let Some((provider, model)) = enabled_model_join(pool, requested).await? {
         let row = resolved_from_rows(provider, model)?;
-        let fallback = requested.is_some() && Some(&row.model_row_id) != requested.as_ref();
+        let fallback = requested.is_some() && Some(row.model_row_id.as_str()) != requested;
         return Ok(ResolvedSelection { model: row, fallback });
     }
     if let Some(model) = env_model() {
@@ -1313,6 +1319,68 @@ pub async fn resolve_model(
         });
     }
     anyhow::bail!("no model configured")
+}
+
+/// Resolve a model from a session's `model_change` entry (`provider` id +
+/// provider model id, or an ActForce model row id), then fall back to default.
+pub async fn resolve_session_model(
+    pool: &DbPool,
+    provider: Option<&str>,
+    model_id: Option<&str>,
+) -> anyhow::Result<ResolvedSelection> {
+    if let Some(model_id) = model_id.filter(|value| !value.trim().is_empty()) {
+        // First try the model as stored in a session entry: provider + model id.
+        if let Some((p, m)) = lookup_model_by_provider_and_id(pool, provider, model_id).await? {
+            let row = resolved_from_rows(p, m)?;
+            return Ok(ResolvedSelection { model: row, fallback: false });
+        }
+        // Otherwise treat it as an ActForce llm_models row id.
+        if let Ok(selection) = resolve_model_choice(pool, Some(model_id)).await {
+            if !selection.fallback {
+                return Ok(selection);
+            }
+        }
+    }
+    resolve_model_choice(pool, None).await
+}
+
+async fn lookup_model_by_provider_and_id(
+    pool: &DbPool,
+    provider: Option<&str>,
+    model_id: &str,
+) -> anyhow::Result<Option<(LlmProviderRow, LlmModelRow)>> {
+    let row: Option<LlmModelRow> = if let Some(provider) = provider {
+        sqlx::query_as(
+            "SELECT id, provider_id, model_id, name, api, base_url, reasoning, input_json, \
+             input_limits_json, context_window, max_tokens, cost_input, cost_output, \
+             cost_cache_read, cost_cache_write, cost_tiers_json, headers_json, compat_json, \
+             thinking_level_map_json, is_enabled, is_default, sort_order \
+             FROM llm_models WHERE model_id = ? AND provider_id = ? AND is_enabled = 1 LIMIT 1",
+        )
+        .bind(model_id)
+        .bind(provider)
+        .fetch_optional(pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT id, provider_id, model_id, name, api, base_url, reasoning, input_json, \
+             input_limits_json, context_window, max_tokens, cost_input, cost_output, \
+             cost_cache_read, cost_cache_write, cost_tiers_json, headers_json, compat_json, \
+             thinking_level_map_json, is_enabled, is_default, sort_order \
+             FROM llm_models WHERE model_id = ? AND is_enabled = 1 LIMIT 1",
+        )
+        .bind(model_id)
+        .fetch_optional(pool)
+        .await?
+    };
+    let Some(model) = row else { return Ok(None) };
+    let Some(provider_row) = get_provider_row(pool, &model.provider_id).await? else {
+        return Ok(None);
+    };
+    if !provider_row.is_enabled {
+        return Ok(None);
+    }
+    Ok(Some((provider_row, model)))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1569,9 +1637,7 @@ async fn set_default_handler(
 
 async fn catalog_handler(
     State(state): State<LlmState>,
-    headers: HeaderMap,
 ) -> ApiResult<Json<CatalogResponse>> {
-    require_user(&headers)?;
     let catalog = catalog(&state.db_pool).await.map_err(internal_error)?;
     Ok(Json(catalog))
 }
@@ -2109,7 +2175,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn conversation_resolves_its_model_and_falls_back_when_it_is_deleted() {
+    async fn session_model_resolves_explicit_choice_and_falls_back_when_deleted() {
         let pool = test_pool().await;
         let provider = create_provider(&pool, provider_input("OpenAI", Some("sk-test")), "admin")
             .await
@@ -2117,26 +2183,15 @@ mod tests {
         let model = create_model(&pool, &provider.id, model_input("gpt-a", false), "admin")
             .await
             .unwrap();
-        sqlx::query(
-            "INSERT INTO conversations (id, title, owner_identity_id, llm_model_id) VALUES ('cv1', 't', 'id1', ?)",
-        )
-        .bind(&model.id)
-        .execute(&pool)
-        .await
-        .unwrap();
 
-        let selection = resolve_model(&pool, Some("cv1")).await.unwrap();
+        let selection = resolve_session_model(&pool, None, Some(&model.model_id))
+            .await
+            .unwrap();
         assert_eq!(selection.model.model_row_id, model.id);
         assert!(!selection.fallback);
 
         delete_model(&pool, &model.id).await.unwrap();
-        let stored: Option<String> =
-            sqlx::query_scalar("SELECT llm_model_id FROM conversations WHERE id = 'cv1'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(stored, None);
-        assert!(resolve_model(&pool, Some("cv1")).await.is_ok()); // env fallback remains
+        assert!(resolve_session_model(&pool, None, Some("gpt-a")).await.is_ok());
     }
 
     #[tokio::test]

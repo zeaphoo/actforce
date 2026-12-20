@@ -109,15 +109,26 @@ ACTFORCE_DATA_ROOT=./data \
 cargo run -p actforce
 ```
 
-Agent 引擎是**会话级**的：记录在 `conversations.agent_backend`，新建会话默认
-**QuickPI**（vendored 工具调用引擎）；内置的 **AgentCore** 可按会话切换（暂无 UI/环境变量）。
+AI 会话以 **pi v3 JSONL 会话文件**为唯一事实来源（`$ACTFORCE_DATA_ROOT/agent/sessions/`），
+不再使用 SQLite `conversations`/`messages` 表；消息为结构化 `AgentMessage`（文本/思考/工具
+调用与结果/附件），模型/思考等级/工具选择/引擎选择写入会话 entry。前端通过 REST 快照 +
+`/stream` WebSocket 通道（`agent:<id>`、`sessions:status`）实时更新，支持历史分页、断线重连、
+队列/压缩/中断恢复与每轮状态展示。
 
-在线大模型也是**会话级**的：管理员在「设置 → 系统管理 → 模型」配置 provider/model，
-每个会话通过 `conversations.llm_model_id` 保留自己的选择。没有数据库模型时回退到
-`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`。详见 [docs/online-llm-models.md](docs/online-llm-models.md)。
+Agent 引擎是**会话级**的：新建会话默认 **QuickPI**（vendored 工具调用引擎，直接绑定持久化
+v3 会话）；内置的 **AgentCore** 作为兼容引擎可通过 `POST /api/agent/{id}/command` 切换。
+AI 会话、项目、文件/上传、artifact 与模型目录为**单用户本地接口**，不需要 identity/JWT
+（频道、客服、连接器等仍保留原身份体系）。
 
-QuickPI 的状态固定写在 `$ACTFORCE_DATA_ROOT/agent`（`ACTFORCE_AGENT_DIR` 可覆盖），
-不会触碰 pi 的 `~/.pi`；详见 [crates/quickpi/README.md](crates/quickpi/README.md)。
+在线大模型配置在「设置 → 系统管理 → 模型」，每个会话在会话文件中保留自己的模型选择；
+没有数据库模型时回退到 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`。详见
+[docs/online-llm-models.md](docs/online-llm-models.md)。
+
+每轮 fodelta checkpoint 记录当轮改动文件，配合工具写入与附件产出聚合为会话 artifact（右侧面板
+预览、回答下方文件 chips，不展示 diff）；`fodelta` 随桌面安装包分发（`FODELTA_BIN` 可覆盖），
+缺失时自动关闭 checkpoint。统计数据固定在 `$ACTFORCE_DATA_ROOT/agent`（`ACTFORCE_AGENT_DIR`
+可覆盖），不会触碰 pi 的 `~/.pi`；详见 [docs/chat-sessions.md](docs/chat-sessions.md) 与
+[crates/quickpi/README.md](crates/quickpi/README.md)。
 
 ### 前端
 

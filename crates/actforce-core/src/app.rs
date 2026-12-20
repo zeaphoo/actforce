@@ -15,21 +15,21 @@ use crate::process::ProcessManager;
 use entitlement::{CommunityProvider, EntitlementProvider, EntitlementService};
 
 use crate::{
-    admin_bootstrap, app_config, auto_start, chat, cli, disks, file_processing, system_metrics,
+    admin_bootstrap, app_config, auto_start, cli, disks, file_processing, system_metrics,
 };
 
 use crate::{
     auth::{auth_router, AuthState, decode_jwt, extract_token_from_headers, init_desktop_login_token},
-    chat::{chat_router, ChatState},
     config::{CONFIG, VERSION},
     database::{init_db, DbPool},
     file_ops::file_ops_router,
     file_ops::FileOpsState,
     inference::{inference_router, InferenceState},
     quick_prompts::QuickPromptsState,
-    quickpi_runtime::QuickPiManager,
     skills::{skills_router, SkillsState, init_skills_index_schema, load_builtin_skills},
 };
+use crate::agent_runtime::AgentRegistry;
+use crate::chat_api::ChatApiState;
 use agent_core::{ChatLoopManager, SkillDef};
 use agent_core::builtin_knowledge::create_builtin_knowledge_store;
 use crate::builtin_knowledge::register_builtin_knowledge;
@@ -254,26 +254,21 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
     ));
     agent_core::core::set_global_llm_limit(global_llm).await;
 
-    // QuickPI keeps its state under `<data_root>/agent`; tools may read the
-    // chat attachments and the disks tree, nothing else.
-    let quickpi_manager = Arc::new(QuickPiManager::new(
-        CONFIG.data_root.clone(),
-        vec![
-            CONFIG.chat_attachments_dir.clone(),
-            CONFIG.disks_dir.clone(),
-        ],
-    ));
     info!(
-        "Agent backends: per conversation (new conversations default to QuickPI); agent dir: {}",
+        "Agent backends: per session (new sessions default to QuickPI); agent dir: {}",
         CONFIG.agent_paths.agent_dir.display()
     );
-
-    let chat_state = ChatState {
-        db_pool: db_pool.clone(),
-        loop_manager: loop_manager.clone(),
-        quickpi: quickpi_manager.clone(),
-        desktop_beats: crate::desktop::new_beats(),
+    let agent_registry = AgentRegistry::from_global(db_pool.clone());
+    agent_registry.spawn_reaper();
+    let desktop_state = crate::desktop::DesktopState {
+        beats: crate::desktop::new_beats(),
+        registry: agent_registry.clone(),
     };
+    let chat_api_state = ChatApiState::new(
+        db_pool.clone(),
+        crate::sessions::SessionConfig::from_global(),
+        agent_registry.clone(),
+    );
 
     // Team channels run in-process against the same SQLite pool. Membership /
     // visibility is a seam (v1: workspace-wide); see channels/visibility.rs.
@@ -360,21 +355,19 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/config", app_config::app_config_router().with_state(app_config::AppConfigState { db_pool: db_pool.clone(), loop_manager: loop_manager.clone() }))
             .nest("/api/quick-prompts", crate::quick_prompts::router().with_state(QuickPromptsState { db_pool: db_pool.clone() }))
             .nest("/api/quick-prompts/", crate::quick_prompts::trailing_root_router().with_state(QuickPromptsState { db_pool: db_pool.clone() }))
+            .route("/api/chat", axum::routing::any(legacy_chat_gone))
+            .route("/api/chat/{*rest}", axum::routing::any(legacy_chat_gone))
             .nest("/api/auth", auth_router().with_state(auth_state))
-            .nest("/api/chat", chat_router().with_state(chat_state.clone()))
-            // The frontend posts to /api/chat/ (trailing slash); register a
-            // root-only router at /api/chat/ too (agentlite 307-redirects it).
-            .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
             // 桌面壳：渲染器心跳 + 退出前的“还有会话在跑吗”（见 desktop.rs）。
             .route(
                 "/api/desktop/alive",
                 get(crate::desktop::status)
                     .post(crate::desktop::beat)
-                    .with_state(chat_state.clone()),
+                    .with_state(desktop_state.clone()),
             )
             .route(
                 "/api/desktop/running",
-                get(crate::desktop::running).with_state(chat_state.clone()),
+                get(crate::desktop::running).with_state(desktop_state.clone()),
             )
             .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
             .nest(
@@ -403,7 +396,15 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             )
             .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
             .nest("/api/projects", crate::projects::router().with_state(crate::projects::ProjectsState { db_pool: db_pool.clone() }))
-            .nest("/api/fs", crate::fs_browse::router())
+            .nest(
+                "/api/sessions",
+                crate::session_routes::router()
+                    .with_state(chat_api_state.clone())
+                    .merge(crate::session_files::router().with_state(crate::session_files::SessionFilesState::from_config())),
+            )
+            .nest("/api/agent", crate::agent_routes::router().with_state(chat_api_state.clone()))
+            .route("/stream", get(crate::stream::handler).with_state(chat_api_state.clone()))
+            .nest("/api/fs", crate::fs_browse::router().with_state(crate::fs_browse::FsBrowseState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
             .nest("/api/skills", skills_router().with_state(skills_state).route_layer(axum::middleware::from_fn(crate::auth::admin_middleware)))
@@ -422,21 +423,19 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/config", app_config::app_config_router().with_state(app_config::AppConfigState { db_pool: db_pool.clone(), loop_manager: loop_manager.clone() }))
             .nest("/api/quick-prompts", crate::quick_prompts::router().with_state(QuickPromptsState { db_pool: db_pool.clone() }))
             .nest("/api/quick-prompts/", crate::quick_prompts::trailing_root_router().with_state(QuickPromptsState { db_pool: db_pool.clone() }))
+            .route("/api/chat", axum::routing::any(legacy_chat_gone))
+            .route("/api/chat/{*rest}", axum::routing::any(legacy_chat_gone))
             .nest("/api/auth", auth_router().with_state(auth_state))
-            .nest("/api/chat", chat_router().with_state(chat_state.clone()))
-            // The frontend posts to /api/chat/ (trailing slash); register a
-            // root-only router at /api/chat/ too (agentlite 307-redirects it).
-            .nest("/api/chat/", chat::chat_root_trailing_router().with_state(chat_state.clone()))
             // 桌面壳：渲染器心跳 + 退出前的“还有会话在跑吗”（见 desktop.rs）。
             .route(
                 "/api/desktop/alive",
                 get(crate::desktop::status)
                     .post(crate::desktop::beat)
-                    .with_state(chat_state.clone()),
+                    .with_state(desktop_state.clone()),
             )
             .route(
                 "/api/desktop/running",
-                get(crate::desktop::running).with_state(chat_state.clone()),
+                get(crate::desktop::running).with_state(desktop_state.clone()),
             )
             .nest("/api/channels", crate::channels::router().with_state(channels_state.clone()))
             .nest(
@@ -465,7 +464,15 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             )
             .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
             .nest("/api/projects", crate::projects::router().with_state(crate::projects::ProjectsState { db_pool: db_pool.clone() }))
-            .nest("/api/fs", crate::fs_browse::router())
+            .nest(
+                "/api/sessions",
+                crate::session_routes::router()
+                    .with_state(chat_api_state.clone())
+                    .merge(crate::session_files::router().with_state(crate::session_files::SessionFilesState::from_config())),
+            )
+            .nest("/api/agent", crate::agent_routes::router().with_state(chat_api_state.clone()))
+            .route("/stream", get(crate::stream::handler).with_state(chat_api_state.clone()))
+            .nest("/api/fs", crate::fs_browse::router().with_state(crate::fs_browse::FsBrowseState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
             .nest("/api/skills", skills_router().with_state(skills_state).route_layer(axum::middleware::from_fn(crate::auth::admin_middleware)))
@@ -636,9 +643,35 @@ async fn entitlements_handler(
     axum::Json(state.entitlements.current().await)
 }
 
+/// Old chat endpoints were removed with the v3 session runtime. Keep a clear
+/// JSON 404 instead of letting the SPA fallback return index.html for them.
+async fn legacy_chat_gone() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(json!({
+            "code": "session_api_moved",
+            "message": "/api/chat endpoints were removed; use /api/sessions and /api/agent",
+        })),
+    )
+        .into_response()
+}
+
+/// Single-user local routes (AI chat/projects/files/browse/sessions/agent and
+/// the `/stream` bus) run without identity/JWT, matching the local product
+/// model. Channels, support, connectors, admin and auth endpoints keep their
+/// existing identity/protection behavior.
+fn is_local_public_api(path: &str) -> bool {
+    if path == "/stream" || path == "/api/llm/catalog" {
+        return true;
+    }
+    ["/api/chat", "/api/projects", "/api/fs", "/api/sessions", "/api/agent"]
+        .iter()
+        .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
+}
+
 /// Authentication gate: every API route requires a valid access token except
-/// the explicit public allowlist used by login, license activation, and the
-/// desktop shell heartbeat.
+/// the explicit public allowlist used by login, license activation, the
+/// desktop shell heartbeat, and single-user local AI/project/file routes.
 async fn auth_guard(request: Request<Body>, next: Next) -> Response {
     let path = request.uri().path().to_string();
     let is_public = path == "/health"
@@ -655,7 +688,8 @@ async fn auth_guard(request: Request<Body>, next: Next) -> Response {
                 | "/api/auth/me"
         )
         || path.starts_with("/api/super/license")
-        || !path.starts_with("/api/");
+        || is_local_public_api(&path)
+        || (!path.starts_with("/api/") && path != "/stream");
 
     if is_public {
         return next.run(request).await;
@@ -723,7 +757,8 @@ async fn entitlement_guard(
                 | "/api/auth/me"
         )
         || path.starts_with("/api/super/license")
-        || !path.starts_with("/api/");
+        || is_local_public_api(&path)
+        || (!path.starts_with("/api/") && path != "/stream");
 
     if is_public {
         return next.run(request).await;
@@ -1019,5 +1054,34 @@ mod entitlement_guard_tests {
         let (app, _pool) = app(EntitlementStatus::Community).await;
         let (status, _body) = call(&app, "/api/channels", Some("ui_1")).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[test]
+    fn single_user_local_routes_are_public_but_channels_stay_protected() {
+        for path in [
+            "/stream",
+            "/api/projects",
+            "/api/projects/prj_1",
+            "/api/fs/browse",
+            "/api/fs/file",
+            "/api/sessions/abc",
+            "/api/sessions/abc/files/a.txt",
+            "/api/agent/new",
+            "/api/agent/abc/command",
+        ] {
+            assert!(is_local_public_api(path), "{path} should be public");
+        }
+        for path in [
+            "/api/channels",
+            "/api/threads",
+            "/api/support",
+            "/api/connectors",
+            "/api/auth/login",
+            "/api/llm/models",
+            "/api/skills",
+            "/api/config",
+        ] {
+            assert!(!is_local_public_api(path), "{path} must stay protected");
+        }
     }
 }

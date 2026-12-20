@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronUp, Folder, HardDrive, X } from 'lucide-react'
 import { useI18n } from '../lib/i18n'
-import { getAuthHeaders } from '../lib/auth'
 import {
   directoryFilterText,
   filterDirectoryEntries,
@@ -16,9 +15,7 @@ async function loadDirectories(directory, showHidden) {
   const params = new URLSearchParams()
   if (directory) params.set('path', directory)
   params.set('showHidden', showHidden ? '1' : '0')
-  const response = await fetch(`/api/fs/browse?${params.toString()}`, {
-    headers: getAuthHeaders(),
-  })
+  const response = await fetch(`/api/fs/browse?${params.toString()}`)
   const data = await response.json().catch(() => null)
   if (!response.ok || data?.error) {
     throw new Error(data?.message || data?.error || data?.detail || `HTTP ${response.status}`)
@@ -29,7 +26,7 @@ async function loadDirectories(directory, showHidden) {
 async function createDirectory(parentPath, name) {
   const response = await fetch('/api/fs/browse', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: parentPath, name }),
   })
   const data = await response.json().catch(() => null)

@@ -1,29 +1,31 @@
-//! Local directory browsing/creation for the unified web directory picker.
-//!
-//! Modelled after Pi Star's `/api/cwd/browse`: path normalization, directory-
-//! only listing, hidden-folder filtering and single-segment creation. The real
-//! authentication layer is the application-wide `/api` guard; handlers here
-//! only touch the backend process's local filesystem.
+use std::path::{Path, PathBuf};
 
-use std::path::PathBuf;
-
-use axum::extract::Query;
+use axum::extract::{Query, State};
 use axum::http::header::CACHE_CONTROL;
-use axum::http::HeaderMap;
-use axum::http::HeaderValue;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::channels::error::ChannelsError;
+use crate::config::CONFIG;
+use crate::database::DbPool;
+use crate::file_delivery::file_response;
 use crate::projects::{
     canonical_or_simplified, expand_tilde, home_dir, lexical_normalize, normalize_local_path,
 };
 
-pub fn router() -> Router {
-    Router::new().route("/browse", get(browse).post(create_directory))
+#[derive(Clone)]
+pub struct FsBrowseState {
+    pub db_pool: DbPool,
+}
+
+pub fn router() -> Router<FsBrowseState> {
+    Router::new()
+        .route("/browse", get(browse).post(create_directory))
+        .route("/file", get(file_preview))
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -37,6 +39,12 @@ pub struct BrowseQuery {
 pub struct CreateDirBody {
     path: String,
     name: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct FileQuery {
+    path: Option<String>,
+    download: Option<String>,
 }
 
 fn no_store_json(value: Value) -> (StatusCode, HeaderMap, Json<Value>) {
@@ -87,7 +95,8 @@ pub async fn browse(
     Query(query): Query<BrowseQuery>,
 ) -> Result<(StatusCode, HeaderMap, Json<Value>), ChannelsError> {
     let resolved = resolve_browse_path(query.path.as_deref())?;
-    let home_path = home_dir().map(|path| canonical_or_simplified(&path).to_string_lossy().into_owned());
+    let home_path =
+        home_dir().map(|path| canonical_or_simplified(&path).to_string_lossy().into_owned());
     let show_hidden = query
         .show_hidden
         .as_deref()
@@ -182,19 +191,128 @@ pub async fn create_directory(
     }
 }
 
+fn path_outside_allowed_roots() -> ChannelsError {
+    ChannelsError::forbidden_code(
+        "path_outside_allowed_roots",
+        "Path is outside allowed roots",
+    )
+}
+
+fn file_not_found() -> ChannelsError {
+    ChannelsError::not_found_code("file_not_found", "File not found")
+}
+
+/// Allowed local roots: single-user project roots from SQLite plus chat
+/// attachment storage and the disks tree. Missing roots are ignored (canonical
+/// paths only).
+async fn allowed_local_roots(pool: &DbPool) -> Result<Vec<PathBuf>, ChannelsError> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(projects) = crate::projects::list_projects_all(pool).await {
+        for project in projects {
+            roots.push(PathBuf::from(project.root_dir));
+        }
+    }
+    roots.push(CONFIG.chat_attachments_dir.clone());
+    roots.push(CONFIG.chat_files_dir.clone());
+    roots.push(CONFIG.disks_dir.clone());
+
+    let mut canonical_roots = Vec::new();
+    for root in roots {
+        if let Ok(canonical) = tokio::fs::canonicalize(&root).await {
+            if !canonical_roots.iter().any(|existing| existing == &canonical) {
+                canonical_roots.push(canonical);
+            }
+        }
+    }
+    Ok(canonical_roots)
+}
+
+fn force_download(value: Option<&str>) -> bool {
+    value
+        .map(str::trim)
+        .map(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
+}
+
+pub async fn file_preview(
+    State(state): State<FsBrowseState>,
+    Query(query): Query<FileQuery>,
+) -> Result<Response, ChannelsError> {
+    let raw_path = query
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ChannelsError::bad_request("invalid_path", "path is required"))?;
+    let requested = normalize_local_path(raw_path);
+    let roots = allowed_local_roots(&state.db_pool).await?;
+    if roots.is_empty() || !roots.iter().any(|root| requested.starts_with(root)) {
+        return Err(path_outside_allowed_roots());
+    }
+
+    let canonical = match tokio::fs::canonicalize(&requested).await {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(file_not_found())
+        }
+        Err(_) => return Err(file_not_found()),
+    };
+    if !roots.iter().any(|root| canonical.starts_with(root)) {
+        return Err(path_outside_allowed_roots());
+    }
+    let metadata = tokio::fs::metadata(&canonical)
+        .await
+        .map_err(|_| file_not_found())?;
+    if !metadata.is_file() {
+        return Err(file_not_found());
+    }
+    let bytes = tokio::fs::read(&canonical)
+        .await
+        .map_err(|error| ChannelsError::internal(error.to_string()))?;
+    Ok(file_response(
+        &canonical,
+        bytes,
+        force_download(query.download.as_deref()),
+    ))
+}
+
 /// Keep normalize helpers referenced for future path normalization callers.
 #[allow(dead_code)]
 fn _normalize_helpers(path: &str) -> PathBuf {
     lexical_normalize(&expand_tilde(path))
 }
 
+/// Keep Path imported for helper signatures and tests.
+#[allow(dead_code)]
+fn _path_ref(path: &Path) -> &Path {
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::body::Body;
-    use axum::http::{Request, StatusCode};
+    use axum::http::{header, Request, StatusCode};
     use axum::Router;
+    use sqlx::sqlite::SqlitePoolOptions;
     use tower::ServiceExt;
+
+    async fn migrated_pool() -> DbPool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
+
+    fn app(pool: DbPool) -> Router {
+        Router::new().nest(
+            "/api/fs",
+            router().with_state(FsBrowseState { db_pool: pool }),
+        )
+    }
 
     async fn call(
         app: &Router,
@@ -228,13 +346,29 @@ mod tests {
         (status, headers, value)
     }
 
+    async fn call_bytes(app: &Router, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let request = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap()
+            .to_vec();
+        (status, headers, bytes)
+    }
+
     #[tokio::test]
     async fn browse_hidden_toggle_create_and_errors() {
         let dir = std::env::temp_dir().join(format!("actforce-fs-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("visible-child")).unwrap();
         std::fs::create_dir_all(dir.join(".hidden-child")).unwrap();
         std::fs::write(dir.join("a-file.txt"), "x").unwrap();
-        let app = Router::new().nest("/api/fs", router());
+        let app = app(migrated_pool().await);
 
         let path = dir.to_string_lossy();
         let (status, headers, body) = call(
@@ -306,6 +440,122 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn file_preview_allows_project_roots_and_rejects_outside_paths() {
+        let pool = migrated_pool().await;
+        let project_dir = std::env::temp_dir().join(format!(
+            "actforce-fs-project-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let outside_dir = std::env::temp_dir().join(format!(
+            "actforce-fs-outside-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        crate::projects::create_project_record(
+            &pool,
+            project_dir.to_string_lossy().as_ref(),
+            None,
+        )
+        .await
+        .unwrap();
+        let app = app(pool);
+
+        let allowed_file = project_dir.join("hello 世界.txt");
+        std::fs::write(&allowed_file, b"hello fs").unwrap();
+        let encoded = urlencoding(&allowed_file.to_string_lossy());
+        let (status, headers, bytes) =
+            call_bytes(&app, &format!("/api/fs/file?path={}", encoded)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(bytes, b"hello fs");
+        assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "text/plain");
+        let disposition = headers
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(disposition.starts_with("inline; filename*=UTF-8''"));
+        assert!(disposition.contains("hello%20%E4%B8%96%E7%95%8C.txt"));
+
+        let (status, headers, _) = call_bytes(
+            &app,
+            &format!("/api/fs/file?path={}&download=1", encoded),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(headers
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("attachment; filename*=UTF-8''"));
+
+        // Missing file inside an allowed root -> 404 file_not_found.
+        let missing = project_dir.join("missing.txt");
+        let (status, _, body) = call(
+            &app,
+            "GET",
+            &format!("/api/fs/file?path={}", urlencoding(&missing.to_string_lossy())),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["code"], "file_not_found");
+
+        // Existing file outside every allowed root -> 403.
+        let outside_file = outside_dir.join("secret.txt");
+        std::fs::write(&outside_file, b"secret").unwrap();
+        let (status, _, body) = call(
+            &app,
+            "GET",
+            &format!(
+                "/api/fs/file?path={}",
+                urlencoding(&outside_file.to_string_lossy())
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["code"], "path_outside_allowed_roots");
+
+        // Parent traversal from inside an allowed root is rejected too.
+        let traversal = PathBuf::from(format!(
+            "{}/../{}",
+            project_dir.to_string_lossy(),
+            outside_dir.file_name().unwrap().to_string_lossy()
+        ))
+        .join("secret.txt");
+        let (status, _, body) = call(
+            &app,
+            "GET",
+            &format!("/api/fs/file?path={}", urlencoding(&traversal.to_string_lossy())),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["code"], "path_outside_allowed_roots");
+
+        // Symlink inside an allowed root pointing outside is rejected.
+        #[cfg(unix)]
+        {
+            let link = project_dir.join("link-outside.txt");
+            std::os::unix::fs::symlink(&outside_file, &link).unwrap();
+            let (status, _, body) = call(
+                &app,
+                "GET",
+                &format!("/api/fs/file?path={}", urlencoding(&link.to_string_lossy())),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            assert_eq!(body["code"], "path_outside_allowed_roots");
+        }
+
+        let _ = std::fs::remove_dir_all(&project_dir);
+        let _ = std::fs::remove_dir_all(&outside_dir);
     }
 
     fn urlencoding(value: &str) -> String {
