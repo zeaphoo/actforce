@@ -42,6 +42,26 @@ test('drops omitted, system and unknown events and slims agent_end', () => {
   assert.equal(toClientAgentEvent({ type: 'message_end', message: system }), null)
 })
 
+test('client projection still drops raw turn boundary events after the P0 split', () => {
+  assert.equal(toClientAgentEvent({ type: 'turn_start', turn: 3 }), null)
+  assert.equal(
+    toClientAgentEvent({ type: 'turn_end', turn: 3, message: assistant('done') }),
+    null,
+  )
+  const projected = toClientAgentEvents([
+    { type: 'turn_start', turn: 3 },
+    { type: 'agent_start' },
+    { type: 'message_end', message: assistant('kept') },
+    { type: 'turn_end', turn: 3, message: assistant('done') },
+    { type: 'agent_end', messages: [assistant('done')] },
+  ])
+  assert.deepEqual(projected.map((event) => event.type), [
+    'agent_start',
+    'message_end',
+    'agent_end',
+  ])
+})
+
 test('preserves assistant start identity and strips signatures from message events', () => {
   const start = { type: 'message_start', message: assistant('') }
   assert.strictEqual(toClientAgentEvent(start), start)

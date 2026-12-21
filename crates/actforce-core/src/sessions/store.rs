@@ -21,8 +21,8 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::sessions::codec::{
-    append_lines, entry_id, entry_to_v3, ms_to_iso, parse_iso_ms, read_header, read_session,
-    v3_to_entry,
+    append_leaf_pointer, append_lines, entry_id, entry_to_v3, ms_to_iso, parse_iso_ms,
+    read_header, read_session, v3_to_entry,
 };
 use crate::sessions::custom::is_tool_selection_type;
 use crate::sessions::repo_ops::session_dir_for_cwd;
@@ -159,11 +159,14 @@ impl SessionRepo for V3SessionRepo {
             read_session(&source_path).map_err(|error| SessionError::storage(error.to_string()))?;
         let entries = match fork {
             ForkOptions::Tree => session.entries.clone(),
-            ForkOptions::Branch { entry_id, position } => branch_entries(
-                &session.entries,
-                entry_id.as_deref(),
-                matches!(position, Some(ForkPosition::Before)),
-            ),
+            ForkOptions::Branch { entry_id, position } => {
+                let target = entry_id.clone().or_else(|| session.leaf_id());
+                branch_entries(
+                    &session.entries,
+                    target.as_deref(),
+                    matches!(position, Some(ForkPosition::Before)),
+                )
+            }
         };
         let id = options
             .id
@@ -254,6 +257,12 @@ impl V3SessionStorage {
                 }
             }
         }
+        // Honor a persisted leaf pointer (forks/branch navigation); fall back
+        // to the last successfully loaded entry.
+        let desired_leaf = session
+            .leaf_id()
+            .filter(|id| state.get_entry(id).is_some())
+            .or(last_entry_id);
         // Always create the collapsed `main` lane, even for an empty
         // (header-only) session, so the harness can append the first entry.
         let seq = state.next_sequence();
@@ -261,7 +270,7 @@ impl V3SessionStorage {
             .apply_mutation(SessionMutation::Lane {
                 seq,
                 lane: "main".to_string(),
-                leaf_id: last_entry_id,
+                leaf_id: desired_leaf,
             })
             .map_err(|error| SessionError::storage(error.to_string()))?;
 
@@ -425,7 +434,23 @@ impl SessionStorage for V3SessionStorage {
     }
 
     async fn move_lane(&self, lane: &str, to: Option<&str>) -> SessionResult<()> {
-        self.inner.move_lane(lane, to).await
+        let _guard = self.io.lock().await;
+        let before = self.inner.snapshot_state();
+        self.inner.move_lane(lane, to).await?;
+        if lane == "main" {
+            let path = self.path.clone();
+            let target = to.map(str::to_owned);
+            let persisted = tokio::task::spawn_blocking(move || {
+                append_leaf_pointer(&path, target.as_deref())
+            })
+            .await
+            .map_err(|error| SessionError::storage(error.to_string()))?;
+            if let Err(error) = persisted {
+                self.inner.replace_state(before);
+                return Err(SessionError::storage(error.to_string()));
+            }
+        }
+        Ok(())
     }
 
     async fn append_entry(&self, entry: ProvisionedEntry, lane: &str) -> SessionResult<Entry> {

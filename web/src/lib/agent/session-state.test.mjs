@@ -59,6 +59,38 @@ test('a canonical tool result replaces the early copy and is never duplicated', 
   assert.equal(state.messages[0].content[0].text, 'replayed')
 })
 
+test('tool execution end without a wire result keeps the latest streaming snapshot', () => {
+  let state = reduce(initial(), { type: 'toolExecution/start', id: 'call-9', name: 'codemode' })
+  state = reduce(state, {
+    type: 'toolExecution/update',
+    id: 'call-9',
+    name: 'codemode',
+    result: {
+      content: [],
+      details: { calls: [{ id: 'call-9/1', name: 'read', args: '{}', status: 'ok' }], omittedCalls: 0 },
+    },
+  })
+  state = reduce(state, {
+    type: 'toolExecution/end',
+    id: 'call-9',
+    name: 'codemode',
+    isError: false,
+    durationMs: 25,
+  })
+  assert.equal(state.activeToolResults.get('call-9').details.calls[0].name, 'read')
+  assert.equal(state.activeToolResults.get('call-9').durationMs, 25)
+  assert.equal(state.activeToolResults.get('call-9').isError, false)
+  assert.deepEqual(state.agentPhase, { kind: 'waiting_model' })
+  state = reduce(state, {
+    type: 'messages/append',
+    message: toolResult('call-9', 'final', {
+      details: { calls: [{ id: 'call-9/1', name: 'read', args: '{}', status: 'ok' }] },
+    }),
+  })
+  assert.equal(state.activeToolResults.size, 0)
+  assert.equal(state.messages[0].content[0].text, 'final')
+})
+
 test('tool results without an id stay separate and late early updates cannot resurrect', () => {
   const blank = (text) => ({ role: 'toolResult', toolCallId: '', content: [{ type: 'text', text }] })
   let state = reduce(initial(), { type: 'messages/append', message: blank('one') })
@@ -149,6 +181,54 @@ test('delivering a user prompt consumes only its adjacent optimistic bubble', ()
     message: state.messages[1],
   })
   assert.equal(removed.messages.length, 1)
+})
+
+test('out-of-order queued prompt delivery replaces optimistic bubbles without duplicates', () => {
+  const first = user('queued first')
+  const second = user('queued second')
+  const secondKey = userMessageKey(second)
+  let state = reduce(initial(), { type: 'messages/append', message: first })
+  state = reduce(state, { type: 'messages/append', message: second })
+  state = reduce(state, {
+    type: 'messages/deliverUser',
+    optimisticKey: secondKey,
+    delivered: { ...user('queued first', 3), entryId: 'e1' },
+  })
+  assert.equal(state.messages.length, 2)
+  assert.deepEqual(state.messages.map((message) => message.content), ['queued first', 'queued second'])
+  assert.equal(state.messages[0].entryId, 'e1')
+
+  state = reduce(state, {
+    type: 'messages/deliverUser',
+    optimisticKey: secondKey,
+    delivered: { ...user('queued second', 4), entryId: 'e2' },
+  })
+  assert.equal(state.messages.length, 2)
+  assert.deepEqual(state.messages.map((message) => message.entryId), ['e1', 'e2'])
+})
+
+test('retry delivery reuses an existing non-adjacent user bubble and dedupes entry ids', () => {
+  const key = userMessageKey(user('retry me'))
+  let state = reduce(initial(), { type: 'messages/append', message: user('retry me') })
+  state = reduce(state, {
+    type: 'messages/append',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'failed' }], stopReason: 'error' },
+  })
+  state = reduce(state, {
+    type: 'messages/deliverUser',
+    optimisticKey: key,
+    delivered: { ...user('retry me', 2), entryId: 'e2' },
+  })
+  assert.equal(state.messages.filter((message) => message.role === 'user').length, 1)
+  assert.equal(state.messages.find((message) => message.role === 'user').entryId, 'e2')
+
+  const before = state.messages.length
+  state = reduce(state, {
+    type: 'messages/deliverUser',
+    optimisticKey: null,
+    delivered: { ...user('retry me', 3), entryId: 'e2' },
+  })
+  assert.equal(state.messages.length, before)
 })
 
 test('process updates upsert one actforce:process custom message by id', () => {

@@ -29,24 +29,37 @@ const toastManager = {
   },
 }
 
+let nextToastId = 1
+
+function pushToast(type, message, duration, action) {
+  const id = nextToastId++
+  toastManager.notify({
+    id,
+    type,
+    message,
+    duration,
+    ...(action && typeof action.onClick === 'function' ? { action } : {}),
+  })
+  return id
+}
+
 // 显示 toast 的函数
 export const toast = {
-  success(message, duration = 3000) {
-    const id = Date.now()
-    toastManager.notify({ id, type: TOAST_TYPE.SUCCESS, message, duration })
-    return id
+  success(message, duration = 3000, action = null) {
+    return pushToast(TOAST_TYPE.SUCCESS, message, duration, action)
   },
   
-  error(message, duration = 5000) {
-    const id = Date.now()
-    toastManager.notify({ id, type: TOAST_TYPE.ERROR, message, duration })
-    return id
+  error(message, duration = 5000, action = null) {
+    return pushToast(TOAST_TYPE.ERROR, message, duration, action)
   },
   
-  info(message, duration = 3000) {
-    const id = Date.now()
-    toastManager.notify({ id, type: TOAST_TYPE.INFO, message, duration })
-    return id
+  info(message, duration = 3000, action = null) {
+    return pushToast(TOAST_TYPE.INFO, message, duration, action)
+  },
+
+  undo(message, action, options = {}) {
+    const duration = Number.isFinite(options.duration) ? options.duration : 6000
+    return pushToast(TOAST_TYPE.INFO, message, duration, action)
   },
 
   dismiss(id) {
@@ -113,6 +126,21 @@ export function ToastContainer() {
         >
           <span className="mt-0.5 shrink-0">{getIcon(toastItem.type)}</span>
           <div className="flex-1 text-[13px] leading-5">{toastItem.message}</div>
+          {toastItem.action ? (
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  toastItem.action.onClick?.()
+                } finally {
+                  removeToast(toastItem.id)
+                }
+              }}
+              className="shrink-0 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-primary transition-colors hover:bg-surface-2"
+            >
+              {toastItem.action.label}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => removeToast(toastItem.id)}

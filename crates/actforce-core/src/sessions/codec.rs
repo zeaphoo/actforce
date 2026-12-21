@@ -28,6 +28,11 @@ pub use quickpi_harness::session::types::Entry;
 pub const NO_TOOLS_SENTINEL: &str = "__actforce_no_tools__";
 const LEGACY_NO_TOOLS_SENTINEL: &str = "__pi_star_no_tools__";
 
+/// Append-only control line recording the active leaf/branch of a session.
+/// It is not an entry and is filtered out by `read_session`; appends after the
+/// pointer automatically advance the active leaf (the newest entry wins).
+pub const LEAF_POINTER_TYPE: &str = "leaf_pointer";
+
 pub fn is_no_tools_sentinel(name: &str) -> bool {
     name == NO_TOOLS_SENTINEL || name == LEGACY_NO_TOOLS_SENTINEL
 }
@@ -65,6 +70,7 @@ pub fn parse_session_line(line: &[u8], path: &Path, entries: &mut Vec<Value>) {
     }
     match serde_json::from_slice::<Value>(line) {
         Ok(value) if value.get("type").and_then(Value::as_str) == Some("session") => {}
+        Ok(value) if value.get("type").and_then(Value::as_str) == Some(LEAF_POINTER_TYPE) => {}
         Ok(value) => entries.push(value),
         Err(error) => {
             tracing::warn!(path = %path.display(), %error, "skipping invalid session line");
@@ -76,16 +82,63 @@ pub fn read_session(path: &Path) -> Result<SessionFile> {
     let header = read_header(path)?;
     let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
     let reader = BufReader::new(file);
-    let mut entries = Vec::new();
+    let mut entries: Vec<Value> = Vec::new();
+    // (entry count when the pointer line was written, target leaf id)
+    let mut last_pointer: Option<(usize, Option<String>)> = None;
     for line in reader.lines() {
         let line = line?;
-        parse_session_line(line.as_bytes(), path, &mut entries);
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Value>(line.trim()) {
+            Ok(value) => match value.get("type").and_then(Value::as_str) {
+                Some("session") => {}
+                Some(LEAF_POINTER_TYPE) => {
+                    let target = value
+                        .get("leafId")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned);
+                    last_pointer = Some((entries.len(), target));
+                }
+                Some(_) => entries.push(value),
+                None => entries.push(value),
+            },
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "skipping invalid session line");
+            }
+        }
     }
+    let entry_ids: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+        .collect();
+    let leaf_id_value = match last_pointer {
+        // Entries appended after the pointer continue from that leaf, so the
+        // newest entry is the active leaf.
+        Some((pointer_entries, _)) if entries.len() > pointer_entries => {
+            entries.last().and_then(entry_id)
+        }
+        Some((_, Some(target))) if entry_ids.contains(target.as_str()) => Some(target),
+        _ => entries.last().and_then(entry_id),
+    };
     Ok(SessionFile {
         path: path.to_path_buf(),
         header,
         entries,
+        leaf_id_value,
     })
+}
+
+/// Persist the active leaf pointer as an append-only control line.
+pub fn append_leaf_pointer(path: &Path, leaf_id: Option<&str>) -> Result<()> {
+    let value = json!({
+        "type": LEAF_POINTER_TYPE,
+        "leafId": leaf_id,
+        "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+    });
+    append_lines(path, &[value])
 }
 
 pub fn read_entry(path: &Path, wanted: &str) -> Result<Option<Value>> {

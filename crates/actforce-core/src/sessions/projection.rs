@@ -103,7 +103,7 @@ fn entry_to_ui_message(
                 message = defer_message_images(message, session_id, entry_id(entry).as_deref());
             }
             if defer_thinking {
-                mask_thinking(&mut message);
+                mask_thinking(&mut message, session_id, entry_id(entry).as_deref());
             }
             Some(message)
         }
@@ -215,11 +215,11 @@ fn normalize_message(mut message: Value) -> Value {
     message
 }
 
-fn mask_thinking(message: &mut Value) {
+fn mask_thinking(message: &mut Value, session_id: &str, entry_id: Option<&str>) {
     let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
         return;
     };
-    for block in content {
+    for (index, block) in content.iter_mut().enumerate() {
         if block.get("type").and_then(Value::as_str) != Some("thinking") {
             continue;
         }
@@ -232,14 +232,25 @@ fn mask_thinking(message: &mut Value) {
             .take(240)
             .collect::<String>();
         if let Some(map) = block.as_object_mut() {
+            let deferred = !thinking.trim().is_empty();
             map.insert(
                 "thinking".into(),
                 Value::String(thinking.trim_end().to_string()),
             );
-            map.insert(
-                "deferred".into(),
-                Value::Bool(!thinking.trim().is_empty()),
-            );
+            map.insert("deferred".into(), Value::Bool(deferred));
+            if deferred {
+                if let Some(entry_id) = entry_id {
+                    map.insert(
+                        "url".into(),
+                        Value::String(format!(
+                            "/api/sessions/{}/entries/{}/thinking?blockIndex={}",
+                            urlencoding(session_id),
+                            urlencoding(entry_id),
+                            index
+                        )),
+                    );
+                }
+            }
         }
     }
 }

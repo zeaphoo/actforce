@@ -205,7 +205,7 @@ fn file_not_found() -> ChannelsError {
 /// Allowed local roots: single-user project roots from SQLite plus chat
 /// attachment storage and the disks tree. Missing roots are ignored (canonical
 /// paths only).
-async fn allowed_local_roots(pool: &DbPool) -> Result<Vec<PathBuf>, ChannelsError> {
+pub(crate) async fn allowed_local_roots(pool: &DbPool) -> Result<Vec<PathBuf>, ChannelsError> {
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(projects) = crate::projects::list_projects_all(pool).await {
         for project in projects {

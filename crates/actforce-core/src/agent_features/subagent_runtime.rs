@@ -27,9 +27,11 @@ use quickpi_harness::types::HarnessTool;
 
 use crate::agent_runtime::{AgentRegistry, SessionRuntime};
 use crate::sessions::custom::{
-    append_backend_entry, append_custom_chain, append_subagent_result, append_subagent_status,
-    normalize_subagent_status, SubagentResultData, SubagentStatusData,
-    SUBAGENT_META_CUSTOM_TYPE, SUBAGENT_RESULT_CUSTOM_TYPE, SUBAGENT_STATUS_CUSTOM_TYPE,
+    append_backend_entry, append_custom_chain, append_subagent_notification,
+    append_subagent_result, append_subagent_status, normalize_subagent_status,
+    SubagentNotificationData, SubagentResultData, SubagentStatusData,
+    SUBAGENT_META_CUSTOM_TYPE, SUBAGENT_RESULT_CUSTOM_TYPE,
+    SUBAGENT_STATUS_CUSTOM_TYPE,
 };
 use crate::sessions::repo_ops::{
     append_model_change, append_session_info, append_thinking_level_change, resolve_session_settings,
@@ -342,6 +344,9 @@ impl SubagentController {
                 stopped,
             },
         );
+        if let Ok(registry) = self.registry() {
+            registry.begin_subagent_run(&parent.id);
+        }
         let this = Arc::clone(self);
         let parent_for_task = Arc::clone(&parent);
         let info_for_task = info.clone();
@@ -427,7 +432,10 @@ impl SubagentController {
         };
         let child = match self.runs.lock().get(&info.session_id) {
             Some(run) => run.runtime.clone(),
-            None => return,
+            None => {
+                self.end_subagent_run_for(&info.parent_session_id);
+                return;
+            }
         };
         let stopped = self
             .runs
@@ -552,13 +560,14 @@ impl SubagentController {
         info.result = result;
         info.error = error;
         let path = PathBuf::from(&info.session_path);
+        let parent_path = parent.path.clone();
         let parent_id = parent.id.clone();
         let profile = info.profile.clone();
         let description = info.description.clone();
         let terminal = info.clone();
         let _ = tokio::task::spawn_blocking(move || -> Result<()> {
             let status_data = SubagentStatusData::new(terminal.status.as_str()).with_relation(
-                Some(parent_id),
+                Some(parent_id.clone()),
                 Some(profile),
                 Some(description),
             );
@@ -581,11 +590,50 @@ impl SubagentController {
                         serde_json::to_value(result_data)?,
                     ),
                 ],
-            )
+            )?;
+            let notification = SubagentNotificationData {
+                version: 1,
+                child_session_id: terminal.session_id.clone(),
+                parent_session_id: Some(parent_id),
+                profile: (!terminal.profile.is_empty()).then(|| terminal.profile.clone()),
+                description: (!terminal.description.is_empty())
+                    .then(|| terminal.description.clone()),
+                status: terminal.status.as_str().to_string(),
+                result: terminal
+                    .result
+                    .as_deref()
+                    .map(|text| summarize_notification_text(text, 4000)),
+                error: terminal
+                    .error
+                    .as_deref()
+                    .map(|text| summarize_notification_text(text, 1000)),
+                duration_ms: elapsed_ms_between(
+                    &terminal.created_at,
+                    terminal.completed_at.as_deref(),
+                ),
+                created_at: Some(terminal.created_at.clone()),
+                completed_at: terminal.completed_at.clone(),
+            };
+            if let Err(error) = append_subagent_notification(&parent_path, &notification) {
+                tracing::warn!(
+                    %error,
+                    parent = %parent_path.display(),
+                    child = %terminal.session_id,
+                    "failed to append subagent completion notification"
+                );
+            }
+            Ok(())
         })
         .await;
         self.update(&info);
         self.runs.lock().remove(&info.session_id);
+        self.end_subagent_run_for(&info.parent_session_id);
+    }
+
+    fn end_subagent_run_for(&self, parent_session_id: &str) {
+        if let Ok(registry) = self.registry() {
+            registry.end_subagent_run(parent_session_id);
+        }
     }
 
     pub async fn stop(self: &Arc<Self>, parent: &SessionRuntime, id: &str) -> Result<RunInfo> {
@@ -746,6 +794,9 @@ impl SubagentController {
                 },
             );
         }
+        if let Ok(registry) = self.registry() {
+            registry.begin_subagent_run(&parent.id);
+        }
         let this = Arc::clone(self);
         let parent_for_task = Arc::clone(&parent);
         let info_for_task = info.clone();
@@ -766,6 +817,25 @@ impl SubagentController {
 
 fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn summarize_notification_text(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn elapsed_ms_between(start: &str, end: Option<&str>) -> Option<u64> {
+    let start = chrono::DateTime::parse_from_rfc3339(start).ok()?;
+    let end_ms = end
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.timestamp_millis())
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    Some((end_ms - start.timestamp_millis()).max(0) as u64)
 }
 
 fn resolve_profile(agent_dir: &Path, name: &str) -> Result<SubagentProfile> {
@@ -1630,6 +1700,7 @@ pub fn harness_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::custom::SUBAGENT_NOTIFICATION_CUSTOM_TYPE;
     use quickpi_ai::providers::faux::{FauxProvider, FauxScript};
     use quickpi_ai::types::Api;
     use sqlx::sqlite::SqlitePoolOptions;
@@ -1848,5 +1919,149 @@ mod tests {
             .unwrap();
         assert_eq!(result.status, RunStatus::Completed);
         assert!(result.result.as_deref().unwrap_or("").contains("second reply"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn max_turns_wraps_up_aborts_and_writes_terminal_status() {
+        let temp = tempfile::tempdir().unwrap();
+        let (registry, parent) = test_registry(
+            &temp,
+            FauxScript::new()
+                .with_tool_call("ls", json!({"path": "."}))
+                .with_tool_call("ls", json!({"path": "."}))
+                .with_tool_call("ls", json!({"path": "."}))
+                .with_text("should not be used"),
+        )
+        .await;
+        let agent_dir = registry
+            .session_config
+            .sessions_dir
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let mut profile = SubagentProfile::new("limited", "Limited turns", "Be brief");
+        profile.tools = vec!["ls".into()];
+        profile.max_turns = Some(1);
+        subagents::save_profile(&agent_dir, profile).unwrap();
+        let controller = SubagentController::with_agent_dir(&registry, agent_dir);
+        let info = controller
+            .start(
+                parent.clone(),
+                StartRequest {
+                    profile: "limited".into(),
+                    task: "keep calling tools".into(),
+                    description: "Turn limit".into(),
+                    run_in_background: Some(false),
+                    model: None,
+                    wait_ms: 10_000,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(info.status, RunStatus::Failed, "{:?}", info.error);
+        assert!(
+            info.error
+                .as_deref()
+                .unwrap_or("")
+                .contains("turn limit (1)"),
+            "{:?}",
+            info.error
+        );
+        let child_path = PathBuf::from(&info.session_path);
+        let child = read_session(&child_path).unwrap();
+        let statuses: Vec<&Value> = child
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.get("customType").and_then(Value::as_str)
+                    == Some(SUBAGENT_STATUS_CUSTOM_TYPE)
+            })
+            .collect();
+        let results: Vec<&Value> = child
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.get("customType").and_then(Value::as_str)
+                    == Some(SUBAGENT_RESULT_CUSTOM_TYPE)
+            })
+            .collect();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["data"]["status"], "failed");
+        assert!(results[0]["data"]["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("turn limit (1)"));
+        assert_eq!(
+            statuses.last().and_then(|entry| entry.pointer("/data/status")),
+            Some(&json!("failed"))
+        );
+        let from_file = read_subagent_info(&child_path).unwrap();
+        assert_eq!(from_file.status, RunStatus::Failed);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn finish_appends_notification_custom_entry_to_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let (registry, parent) = test_registry(&temp, FauxScript::new().with_text("child done")).await;
+        let controller = SubagentController::new(&registry);
+        let info = controller
+            .start(
+                parent.clone(),
+                StartRequest {
+                    profile: "explore".into(),
+                    task: "inspect".into(),
+                    description: "Inspect code".into(),
+                    run_in_background: Some(false),
+                    model: None,
+                    wait_ms: 10_000,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(info.status, RunStatus::Completed, "{:?}", info.error);
+
+        let notifications = crate::sessions::custom::custom_entries(
+            &parent.path,
+            SUBAGENT_NOTIFICATION_CUSTOM_TYPE,
+        )
+        .unwrap();
+        assert_eq!(notifications.len(), 1, "{notifications:?}");
+        let entry = &notifications[0];
+        assert_eq!(entry.get("type").and_then(Value::as_str), Some("custom_message"));
+        assert_eq!(
+            entry.pointer("/details/childSessionId").and_then(Value::as_str),
+            Some(info.session_id.as_str())
+        );
+        assert_eq!(
+            entry.pointer("/details/parentSessionId").and_then(Value::as_str),
+            Some(parent.id.as_str())
+        );
+        assert_eq!(entry.pointer("/details/status"), Some(&json!("completed")));
+        assert_eq!(entry.pointer("/details/profile"), Some(&json!("explore")));
+        assert_eq!(entry.pointer("/details/description"), Some(&json!("Inspect code")));
+        assert!(entry
+            .pointer("/details/result")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .contains("child done"));
+        assert!(entry.pointer("/details/durationMs").and_then(Value::as_u64).is_some());
+        assert!(entry.get("display").and_then(Value::as_bool) == Some(true));
+
+        // The notification is part of the parent's projected transcript too.
+        let parent_session = read_session(&parent.path).unwrap();
+        let context = crate::sessions::build_context(
+            &parent.id,
+            &parent_session.entries,
+            parent_session.leaf_id().as_deref(),
+            50,
+            None,
+            true,
+            true,
+        );
+        assert!(context.messages.iter().any(|message| {
+            message.get("role").and_then(Value::as_str) == Some("custom")
+                && message.get("customType").and_then(Value::as_str)
+                    == Some(SUBAGENT_NOTIFICATION_CUSTOM_TYPE)
+        }));
     }
 }

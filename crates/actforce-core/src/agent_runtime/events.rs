@@ -170,7 +170,7 @@ pub fn text_content(text: &str) -> TextContent {
 pub fn agent_event_to_wire(event: &AgentEvent) -> Option<Value> {
     Some(match event {
         AgentEvent::AgentStart => json!({ "type": "agent_start" }),
-        AgentEvent::TurnStart => return None,
+        AgentEvent::TurnStart => json!({ "type": "turn_start" }),
         AgentEvent::TurnEnd {
             message,
             tool_results,
@@ -182,18 +182,10 @@ pub fn agent_event_to_wire(event: &AgentEvent) -> Option<Value> {
                 .map(|result| serde_json::to_value(result).unwrap_or(Value::Null))
                 .collect::<Vec<_>>(),
         }),
-        AgentEvent::MessageStart { message } => {
-            let mut value = message_to_v3(message);
-            // The browser only needs the role of non-assistant starts.
-            if value.get("role").and_then(Value::as_str) != Some("assistant") {
-                let role = value.get("role").cloned().unwrap_or(Value::Null);
-                value = json!({ "role": role });
-            }
-            json!({
-                "type": "message_start",
-                "message": value,
-            })
-        }
+        AgentEvent::MessageStart { message } => json!({
+            "type": "message_start",
+            "message": message_to_v3(message),
+        }),
         AgentEvent::MessageUpdate {
             message,
             assistant_message_event,
@@ -207,26 +199,10 @@ pub fn agent_event_to_wire(event: &AgentEvent) -> Option<Value> {
                 "assistantMessageEvent": assistant_event_json(assistant_message_event),
             })
         }
-        AgentEvent::MessageEnd { message } => {
-            let mut value = message_to_v3(message);
-            if value.get("role").and_then(Value::as_str) == Some("system") {
-                return None;
-            }
-            if value.get("role").and_then(Value::as_str) != Some("assistant") {
-                // Non-assistant message ends are delivered for identity only.
-                let role = value.get("role").cloned().unwrap_or(Value::Null);
-                // Custom/process messages still carry their content for display.
-                if value.get("role").and_then(Value::as_str) == Some("custom") {
-                    // keep structured custom message
-                } else {
-                    value = json!({ "role": role });
-                }
-            }
-            json!({
-                "type": "message_end",
-                "message": value,
-            })
-        }
+        AgentEvent::MessageEnd { message } => json!({
+            "type": "message_end",
+            "message": message_to_v3(message),
+        }),
         AgentEvent::ToolExecutionStart {
             tool_call_id,
             tool_name,
@@ -290,12 +266,30 @@ pub fn to_client_agent_event(mut event: Value) -> Option<Value> {
         return None;
     }
     if matches!(event_type, "message_start" | "message_end") {
-        if event
+        let role = event
             .pointer("/message/role")
             .and_then(Value::as_str)
-            == Some("system")
-        {
+            .unwrap_or("")
+            .to_string();
+        let custom_type = event
+            .pointer("/message/customType")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if role == "system" || (role == "custom" && custom_type == "system") {
             return None;
+        }
+        if event_type == "message_start" && role != "assistant" {
+            // The browser only needs the role of non-assistant starts.
+            if let Some(object) = event.as_object_mut() {
+                object.insert("message".into(), json!({ "role": role }));
+            }
+        } else if event_type == "message_end" && role != "assistant" && role != "custom" {
+            // Non-assistant message ends are delivered for identity only;
+            // custom/process messages still carry their content for display.
+            if let Some(object) = event.as_object_mut() {
+                object.insert("message".into(), json!({ "role": role }));
+            }
         }
     }
     if event_type == "agent_end" {
@@ -404,4 +398,55 @@ pub fn process_update(process: &Value, end: bool) -> Value {
 /// Serialize an `AgentMessage` in the wire shape used in snapshots.
 pub fn agent_message_wire(message: &AgentMessage) -> Value {
     message_to_v3(message)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quickpi_agent::message::AgentMessage;
+    use quickpi_ai::types::{UserContent, UserMessage, UserRole};
+
+    #[test]
+    fn raw_turn_events_are_kept_but_client_projection_drops_them() {
+        let start = agent_event_to_wire(&AgentEvent::TurnStart).unwrap();
+        assert_eq!(start["type"], "turn_start");
+        assert!(to_client_agent_event(start).is_none());
+
+        let end = AgentEvent::TurnEnd {
+            message: AgentMessage::User(UserMessage {
+                role: UserRole,
+                content: UserContent::Text("hello".into()),
+                timestamp: 1,
+            }),
+            tool_results: Vec::new(),
+        };
+        let end = agent_event_to_wire(&end).unwrap();
+        assert_eq!(end["type"], "turn_end");
+        assert!(to_client_agent_event(end).is_none());
+
+        // System messages stay raw for internal consumers but out of client wire.
+        let system_event = AgentEvent::MessageEnd {
+            message: AgentMessage::Custom(quickpi_agent::message::CustomMessage::new(
+                "system",
+                vec![quickpi_ai::types::Content::text("hidden")],
+                Value::Null,
+                1,
+            )),
+        };
+        let system = agent_event_to_wire(&system_event).unwrap();
+        assert_eq!(
+            system.pointer("/message/customType").and_then(Value::as_str),
+            Some("system")
+        );
+        assert!(to_client_agent_event(system).is_none());
+
+        // Non-assistant starts are reduced to their role only for clients.
+        let raw_start = json!({
+            "type": "message_start",
+            "message": {"role": "user", "content": "secret"},
+        });
+        let projected = to_client_agent_event(raw_start).unwrap();
+        assert_eq!(projected["message"], json!({"role": "user"}));
+    }
 }

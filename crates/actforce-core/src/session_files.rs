@@ -1,10 +1,12 @@
 //! Session-scoped attachment upload/download routes (single-user, no identity):
 //!
-//! * `POST /api/sessions/{id}/files` — multipart upload stored under
-//!   `<data_root>/files/chat/<sessionId>/<stem>_<8hex><ext>`.
+//! * `POST /api/sessions/{id}/files` — multipart upload stored under the
+//!   session cwd at `<cwd>/.actforce/uploads/<sessionId>/<stem>_<8hex><ext>`, so
+//!   the model's file tools can read it with a cwd-relative path.
 //! * `GET /api/sessions/{id}/files/{filename}` — single-safe filename download
-//!   with canonical containment, inline/attachment disposition and RFC 5987
-//!   filename encoding.
+//!   from the session cwd upload dir (with legacy `<data_root>/files/chat`
+//!   fallback), canonical containment, inline/attachment disposition and
+//!   RFC 5987 filename encoding.
 //!
 //! Mount `router().with_state(SessionFilesState::from_config())` under
 //! `/api/sessions` (or merge the two routes into the sessions router). Session
@@ -101,19 +103,45 @@ fn base_file_name(raw: &str) -> String {
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or("")
-        .trim_matches('\0');
-    if base.is_empty() || base == "." || base == ".." {
+        .trim_matches('\0')
+        .trim();
+    let cleaned: String = base.chars().filter(|character| !character.is_control()).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
         "file".to_string()
     } else {
-        base.to_string()
+        cleaned.to_string()
     }
 }
 
+/// Bound a filename component by characters and UTF-8 bytes without splitting
+/// a multibyte codepoint (important for Unicode attachment names).
+fn truncate_component(value: &str, max_chars: usize, max_bytes: usize) -> String {
+    let mut out = String::new();
+    let mut chars = 0usize;
+    for character in value.chars() {
+        if chars >= max_chars || out.len() + character.len_utf8() > max_bytes {
+            break;
+        }
+        out.push(character);
+        chars += 1;
+    }
+    out
+}
+
+fn upload_dir_for_cwd(cwd: &Path, session_id: &str) -> PathBuf {
+    cwd.join(".actforce").join("uploads").join(session_id)
+}
+
+fn relative_upload_path(session_id: &str, filename: &str) -> String {
+    format!(".actforce/uploads/{}/{}", session_id, filename)
+}
+
 /// Scan `<sessions_dir>/**/*.jsonl` for a v3 header whose `type` is `session`
-/// and whose `id` equals `session_id`.
-fn session_exists(sessions_dir: &Path, session_id: &str) -> bool {
+/// and whose `id` equals `session_id`, returning the session cwd.
+fn find_session_cwd(sessions_dir: &Path, session_id: &str) -> Option<PathBuf> {
     if !sessions_dir.is_dir() {
-        return false;
+        return None;
     }
     for entry in walkdir::WalkDir::new(sessions_dir)
         .max_depth(4)
@@ -141,28 +169,29 @@ fn session_exists(sessions_dir: &Path, session_id: &str) -> bool {
         if header.get("type").and_then(Value::as_str) == Some("session")
             && header.get("id").and_then(Value::as_str) == Some(session_id)
         {
-            return true;
+            let cwd = header
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())?;
+            return Some(PathBuf::from(cwd));
         }
     }
-    false
+    None
 }
 
-async fn ensure_session_exists(
+async fn ensure_session_cwd(
     sessions_dir: PathBuf,
     session_id: String,
-) -> Result<(), ChannelsError> {
+) -> Result<PathBuf, ChannelsError> {
     if !is_safe_session_id(&session_id) {
         return Err(session_not_found(&session_id));
     }
     let scan_id = session_id.clone();
-    let exists = tokio::task::spawn_blocking(move || session_exists(&sessions_dir, &scan_id))
+    let cwd = tokio::task::spawn_blocking(move || find_session_cwd(&sessions_dir, &scan_id))
         .await
         .map_err(|error| ChannelsError::internal(error.to_string()))?;
-    if exists {
-        Ok(())
-    } else {
-        Err(session_not_found(&session_id))
-    }
+    cwd.ok_or_else(|| session_not_found(&session_id))
 }
 
 fn multipart_error(error: axum::extract::multipart::MultipartError, max_size: usize) -> ChannelsError {
@@ -182,7 +211,7 @@ pub async fn upload_session_file(
     AxumPath(session_id): AxumPath<String>,
     mut multipart: Multipart,
 ) -> Result<Json<Value>, ChannelsError> {
-    ensure_session_exists(state.sessions_dir.clone(), session_id.clone()).await?;
+    let session_cwd = ensure_session_cwd(state.sessions_dir.clone(), session_id.clone()).await?;
 
     let mut original_file_name: Option<String> = None;
     let mut file_data: Vec<u8> = Vec::new();
@@ -241,8 +270,10 @@ pub async fn upload_session_file(
         .and_then(|value| value.to_str())
         .map(|value| format!(".{}", value))
         .unwrap_or_default();
+    let stem = truncate_component(stem, 80, 160);
+    let extension = truncate_component(&extension, 24, 48);
 
-    let save_dir = state.chat_files_dir.join(&session_id);
+    let save_dir = upload_dir_for_cwd(&session_cwd, &session_id);
     std::fs::create_dir_all(&save_dir)
         .map_err(|error| ChannelsError::internal(error.to_string()))?;
 
@@ -289,6 +320,7 @@ pub async fn upload_session_file(
         file_size
     );
 
+    let relative_path = relative_upload_path(&session_id, &unique_filename);
     Ok(Json(json!({
         "success": true,
         "file_id": unique_filename,
@@ -296,7 +328,8 @@ pub async fn upload_session_file(
         "file_size": file_size,
         "content_type": content_type,
         "session_id": session_id,
-        "path": format!("{}/{}", session_id, unique_filename),
+        "path": relative_path,
+        "absolute_path": saved_path.to_string_lossy(),
         "url": format!("/api/sessions/{}/files/{}", session_id, unique_filename),
     })))
 }
@@ -311,31 +344,38 @@ pub async fn serve_session_file(
     if !is_single_safe_filename(&filename) {
         return Err(path_outside());
     }
-    ensure_session_exists(state.sessions_dir.clone(), session_id.clone()).await?;
+    let session_cwd = ensure_session_cwd(state.sessions_dir.clone(), session_id.clone()).await?;
 
-    let base_dir = state.chat_files_dir.join(&session_id);
-    let canonical_base = match tokio::fs::canonicalize(&base_dir).await {
-        Ok(path) => path,
-        Err(_) => return Err(file_not_found()),
-    };
-    let candidate = base_dir.join(&filename);
-    let canonical_file = match tokio::fs::canonicalize(&candidate).await {
-        Ok(path) => path,
-        Err(_) => return Err(file_not_found()),
-    };
-    if !canonical_file.starts_with(&canonical_base) {
-        return Err(path_outside());
+    let mut base_dirs = vec![upload_dir_for_cwd(&session_cwd, &session_id)];
+    let legacy_dir = state.chat_files_dir.join(&session_id);
+    if legacy_dir != base_dirs[0] {
+        base_dirs.push(legacy_dir);
     }
-    let metadata = tokio::fs::metadata(&canonical_file)
-        .await
-        .map_err(|_| file_not_found())?;
-    if !metadata.is_file() {
-        return Err(file_not_found());
+    for base_dir in base_dirs {
+        let canonical_base = match tokio::fs::canonicalize(&base_dir).await {
+            Ok(path) => path,
+            Err(_) => continue,
+        };
+        let candidate = base_dir.join(&filename);
+        let canonical_file = match tokio::fs::canonicalize(&candidate).await {
+            Ok(path) => path,
+            Err(_) => continue,
+        };
+        if !canonical_file.starts_with(&canonical_base) {
+            return Err(path_outside());
+        }
+        let metadata = tokio::fs::metadata(&canonical_file)
+            .await
+            .map_err(|_| file_not_found())?;
+        if !metadata.is_file() {
+            continue;
+        }
+        let bytes = tokio::fs::read(&canonical_file)
+            .await
+            .map_err(|error| ChannelsError::internal(error.to_string()))?;
+        return Ok(file_response(&canonical_file, bytes, false));
     }
-    let bytes = tokio::fs::read(&canonical_file)
-        .await
-        .map_err(|error| ChannelsError::internal(error.to_string()))?;
-    Ok(file_response(&canonical_file, bytes, false))
+    Err(file_not_found())
 }
 
 /// Helper kept for tests / callers that need the response headers.
@@ -384,7 +424,18 @@ mod tests {
         TestEnv { root, state, app }
     }
 
+    fn project_cwd(state: &SessionFilesState) -> PathBuf {
+        let cwd = state
+            .sessions_dir
+            .parent()
+            .unwrap()
+            .join("project");
+        std::fs::create_dir_all(&cwd).unwrap();
+        cwd
+    }
+
     fn create_session(state: &SessionFilesState, session_id: &str) -> PathBuf {
+        let cwd = project_cwd(state);
         let dir = state.sessions_dir.join("encoded-cwd");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("20260101000000_{}.jsonl", session_id));
@@ -394,7 +445,7 @@ mod tests {
                 "{}\n",
                 serde_json::json!({
                     "type": "session", "version": 3, "id": session_id,
-                    "timestamp": "2026-01-01T00:00:00.000Z", "cwd": "/tmp"
+                    "timestamp": "2026-01-01T00:00:00.000Z", "cwd": cwd.to_string_lossy()
                 })
             ),
         )
@@ -493,14 +544,24 @@ mod tests {
         let file_id = body["file_id"].as_str().unwrap();
         assert!(file_id.starts_with("report_") && file_id.ends_with(".txt"));
         assert_eq!(file_id.len(), "report_".len() + 8 + ".txt".len());
-        assert_eq!(body["path"], format!("{}/{}", session_id, file_id));
+        assert_eq!(
+            body["path"],
+            format!(".actforce/uploads/{}/{}", session_id, file_id)
+        );
         assert_eq!(
             body["url"],
             format!("/api/sessions/{}/files/{}", session_id, file_id)
         );
 
-        let saved = env.state.chat_files_dir.join(session_id).join(file_id);
+        let cwd = project_cwd(&env.state);
+        let saved = upload_dir_for_cwd(&cwd, session_id).join(file_id);
         assert_eq!(std::fs::read(&saved).unwrap(), b"hello session");
+        let relative = body["path"].as_str().unwrap();
+        assert_eq!(std::fs::read(cwd.join(relative)).unwrap(), b"hello session");
+        assert_eq!(
+            PathBuf::from(body["absolute_path"].as_str().unwrap()),
+            saved
+        );
 
         // Uploading the same filename again yields a distinct stored file.
         let (status, second) = upload(
@@ -514,10 +575,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{second}");
         assert_ne!(second["file_id"].as_str().unwrap(), file_id);
         assert!(saved.exists());
-        assert!(env
-            .state
-            .chat_files_dir
-            .join(session_id)
+        assert!(upload_dir_for_cwd(&cwd, session_id)
             .join(second["file_id"].as_str().unwrap())
             .exists());
 
@@ -607,9 +665,11 @@ mod tests {
         std::fs::write(&outside, b"secret").unwrap();
         #[cfg(unix)]
         {
+            let upload_dir = upload_dir_for_cwd(&project_cwd(&env.state), session_id);
+            std::fs::create_dir_all(&upload_dir).unwrap();
             std::os::unix::fs::symlink(
                 &outside,
-                env.state.chat_files_dir.join(session_id).join("link.txt"),
+                upload_dir.join("link.txt"),
             )
             .unwrap();
             let (status, _, bytes) =

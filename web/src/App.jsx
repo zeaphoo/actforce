@@ -11,6 +11,8 @@ import ProfilePage from './pages/settings/ProfilePage'
 import PreferencesPage from './pages/settings/PreferencesPage'
 import ConnectorsPage from './pages/settings/ConnectorsPage'
 import ProjectsPage from './pages/settings/ProjectsPage'
+import SubagentsPage from './pages/settings/SubagentsPage'
+import DebugPage from './pages/settings/DebugPage'
 import { StatePage } from './components/StatePage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
@@ -129,7 +131,10 @@ function AuthedShell() {
 
   if (isBlocked()) {
     return (
-      <div className="flex h-screen flex-col overflow-hidden bg-background">
+      <div
+        className="flex h-screen flex-col overflow-hidden bg-background"
+        style={{ height: 'var(--app-viewport-height, 100dvh)' }}
+      >
         <TopBar />
         {accessFallback || (
           <StatePage
@@ -151,7 +156,10 @@ function AuthedShell() {
   const backgroundLocation = isSettings ? backgroundRef.current : location
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background">
+    <div
+      className="flex h-screen flex-col overflow-hidden bg-background"
+      style={{ height: 'var(--app-viewport-height, 100dvh)' }}
+    >
       <TopBar />
       {banners}
       {showSessionExpired ? (
@@ -203,6 +211,8 @@ function AuthedShell() {
                   <Route path="preferences" element={<PreferencesPage />} />
                   <Route path="connectors" element={<ConnectorsPage />} />
                   <Route path="projects" element={<ProjectsPage />} />
+                  <Route path="subagents" element={<SubagentsPage />} />
+                  <Route path="debug" element={<DebugPage />} />
                   <Route path="admin" element={<Navigate to="users" replace />} />
                   <Route
                     path="admin/:section"

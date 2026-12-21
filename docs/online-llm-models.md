@@ -16,35 +16,44 @@ ActForce 的模型配置只面向**在线大模型服务**，不包含 LangPower
 - 配置 Base URL、API Key、Headers、Compat
 - 新增/编辑/删除模型
 - 设置上下文窗口、最大输出、推理/图片能力与成本
-- 从上游 `GET {base_url}/models` 发现并批量添加模型
-- 测试 provider 或单个模型
-- 启用/停用、设置全局默认模型
+- 从离线模型目录搜索、导入模型，或在模型表单中一键填充目录信息
+- 从上游 `GET {base_url}/models` 发现并批量添加模型（自动识别上下文窗口、推理与图片能力）
+- 测试 provider 或单个模型（页面内显示结果）
+- 单个/批量启用或停用、设置全局默认模型
+- 侧栏搜索、折叠 provider 模型列表、表格化 Headers 编辑、思考等级映射与图片大小限制
 
 普通用户只会看到启用中的模型目录，看不到 API Key、认证头或 provider 连接配置。
 
-## 内置 Provider 预设
+## 内置离线模型目录
 
-点击“添加服务”时，界面先展示编译在应用内的常用 provider 预设：
+`crates/actforce-core/assets/model-catalog.json` 编译进应用，包含来自 pi-star / pi-ai 的
+聊天模型目录（过滤到 ActForce 支持的三种协议），当前规模约 **35 个 provider / 1318 个模型**。
+资产由 `scripts/generate-model-catalog.mjs` 生成，可用 `--check` 检查是否与源目录一致。
 
-```text
-OpenAI / Anthropic / DeepSeek / OpenRouter / Groq / Mistral /
-Moonshot AI / xAI / Together / Fireworks / Cerebras / Qwen / Z.AI / MiniMax
-```
-
-选择预设会自动填入：
+点击“添加服务”时，界面展示离线目录中的 provider（可搜索），选择后自动填入：
 
 - Provider 名称
 - 协议类型
 - Base URL
-- 常用模型列表
+- 模型数量；默认在保存 provider 时一并导入该服务的全部目录模型
 
-预设完全不访问网络，也不依赖 models.dev、pi-star 运行时或任何第三方目录。所有字段都可以在保存前修改；API Key 仍需管理员自行填写。
+目录中的每个模型会带上上下文窗口、最大输出、推理/图片能力、成本、思考等级映射、Compat 等元数据。
+也可以在 Provider 详情点击「从离线目录导入」选择部分模型，或在模型表单里点击「从离线目录填充」按模型 ID 自动补全空白字段。
+
+目录相关接口：
+
+```text
+GET  /api/llm/provider-presets          # 离线目录中的 provider 与模型（admin）
+GET  /api/llm/model-catalog/search      # 按 q / provider / base_url / limit 搜索目录（admin）
+```
+
+离线目录完全不访问网络，也不依赖 models.dev、pi-star 运行时或任何第三方目录服务。所有字段都可以在保存前修改；API Key 仍需管理员自行填写。
 
 它和“发现模型”不同：
 
 | 功能 | 是否访问网络 |
 | --- | --- |
-| 内置 Provider 预设 | 否，编译在应用内 |
+| 内置离线模型目录 | 否，编译在应用内 |
 | 从 provider 的 `/models` 发现模型 | 是，访问管理员配置的上游地址 |
 
 ## 支持的协议
@@ -108,6 +117,7 @@ LLM_MODEL=your-model
 GET    /api/llm/providers
 POST   /api/llm/providers
 PATCH  /api/llm/providers/{id}
+POST   /api/llm/models/batch            # {ids|provider_id, is_enabled} 批量启停
 DELETE /api/llm/providers/{id}
 POST   /api/llm/providers/{id}/test
 POST   /api/llm/providers/{id}/discover

@@ -36,6 +36,37 @@ export const ASSISTANT_BLOCK_TYPES = Object.freeze([
 
 export const BACKENDS = Object.freeze(['quickpi', 'agentcore'])
 
+/**
+ * Capabilities the UI may surface for each runtime backend. Keep this in sync
+ * with `agent_runtime/mod.rs` + `agent_runtime/agentcore.rs`: AgentCore is a
+ * legacy adapter without compaction/queue/tool-catalog support.
+ */
+export const BACKEND_CAPABILITIES = Object.freeze({
+  quickpi: Object.freeze({
+    compaction: true,
+    autoCompaction: true,
+    queue: true,
+    toolCatalog: true,
+  }),
+  agentcore: Object.freeze({
+    compaction: false,
+    autoCompaction: false,
+    queue: false,
+    toolCatalog: false,
+  }),
+})
+
+const UNAVAILABLE_BACKEND_CAPABILITIES = Object.freeze({
+  compaction: false,
+  autoCompaction: false,
+  queue: false,
+  toolCatalog: false,
+})
+
+export function getBackendCapabilities(backend) {
+  return BACKEND_CAPABILITIES[backend] || UNAVAILABLE_BACKEND_CAPABILITIES
+}
+
 export const THINKING_LEVELS = Object.freeze([
   'off',
   'minimal',
@@ -194,6 +225,9 @@ export const COMMAND_TYPES = Object.freeze([
   'getState',
   'getTools',
   'clearQueue',
+  'navigateTree',
+  'forkBranch',
+  'clone',
   'stopSubagent',
   'getSubagentResult',
   'resumeSubagent',
@@ -230,6 +264,7 @@ export const SESSION_SNAPSHOT_FIELDS = Object.freeze([
   'snapshotRevision',
   'context',
   'stats',
+  'contextUsage',
   'turnCheckpoints',
 ])
 
@@ -252,6 +287,7 @@ export const SESSION_INFO_FIELDS = Object.freeze([
   'running',
   'subagentStatus',
   'model',
+  'modelFallback',
   'thinkingLevel',
   'toolSelection',
 ])
@@ -302,6 +338,7 @@ export const ARTIFACT_REQUIRED_FIELDS = Object.freeze([
  * @property {'thinking'} type
  * @property {string} thinking
  * @property {boolean} [deferred]
+ * @property {string} [url] Deferred full-text endpoint from the snapshot.
  */
 
 /**
@@ -417,6 +454,13 @@ export const ARTIFACT_REQUIRED_FIELDS = Object.freeze([
  */
 
 /**
+ * @typedef {Object} ContextUsage
+ * @property {number} tokens
+ * @property {number} contextWindow
+ * @property {number|null} percent
+ */
+
+/**
  * @typedef {Object} SessionStats
  * @property {number} userMessages
  * @property {number} assistantMessages
@@ -439,6 +483,13 @@ export const ARTIFACT_REQUIRED_FIELDS = Object.freeze([
  */
 
 /**
+ * @typedef {Object} BackendOption
+ * @property {BackendKind|string} id
+ * @property {string} label
+ * @property {boolean} available
+ */
+
+/**
  * @typedef {Object} SessionSnapshot
  * @property {string} sessionId
  * @property {string} filePath
@@ -448,6 +499,7 @@ export const ARTIFACT_REQUIRED_FIELDS = Object.freeze([
  * @property {string} snapshotRevision
  * @property {SessionContext} context
  * @property {SessionStats} [stats]
+ * @property {ContextUsage|null} [contextUsage]
  * @property {TurnCheckpoint[]} [turnCheckpoints]
  */
 
@@ -472,9 +524,38 @@ export const ARTIFACT_REQUIRED_FIELDS = Object.freeze([
  */
 
 /**
+ * @typedef {Object} AgentState
+ * @property {boolean} [running]
+ * @property {boolean} [isStreaming]
+ * @property {boolean} [isCompacting]
+ * @property {{provider?:string,id?:string,name?:string,fallback?:boolean,contextWindow?:number}|null} [model]
+ * @property {boolean} [modelFallback]
+ * @property {ContextUsage|null} [contextUsage]
+ * @property {{preset?:string|null,tools?:string[]}} [toolSelection]
+ * @property {string} [thinkingLevel]
+ * @property {{steering?:Array<string>,followUp?:Array<string>}} [queuedMessages]
+ * @property {Array<string>} [parkedMessages]
+ * @property {{steering:Array<string>,followUp:Array<string>,parked:Array<string>}} [queued]
+ * @property {boolean} [autoCompaction]
+ * @property {Array<string>} [activeTools]
+ * @property {BackendKind} [backend]
+ */
+
+/**
+ * @typedef {Object} QueueRecall
+ * @property {Array<string>} steering
+ * @property {Array<string>} followUp
+ * @property {Array<string>} parked
+ * @property {number} cleared
+ * @property {Array<string>} texts
+ * @property {string} text
+ */
+
+/**
  * @typedef {Object} AgentCommand
  * @property {string} type One of `COMMAND_TYPES`.
  * @property {string} [message]
+ * @property {'steer'|'followUp'} [streamingBehavior]
  * @property {string} [llm_model_id]
  * @property {string} [thinking_level]
  * @property {string[]} [tool_names]

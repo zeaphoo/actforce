@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useState, useEffect } from 'react'
+import { setBaseDocumentTitle, setBaseFavicon } from './favicon-badge'
 
 const AppConfigContext = createContext(null)
 
@@ -41,17 +42,13 @@ export function AppConfigProvider({ children }) {
       const data = await response.json()
       setConfig(data)
       
-      // 更新页面标题
+      // Base title/favicon go through favicon-badge so an active unread badge
+      // or window-title marker is preserved instead of being overwritten.
       if (data.ui?.title) {
-        document.title = data.ui.title
+        setBaseDocumentTitle(data.ui.title)
       }
-      
-      // 更新 favicon
       if (data.ui?.favicon_url) {
-        const link = document.querySelector("link[rel~='icon']") || document.createElement('link')
-        link.rel = 'icon'
-        link.href = data.ui.favicon_url
-        document.head.appendChild(link)
+        setBaseFavicon(data.ui.favicon_url)
       }
       
     } catch (e) {

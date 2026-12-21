@@ -1995,6 +1995,24 @@ impl AgentHarness {
         Ok(true)
     }
 
+    /// Cancel only an active explicit compaction operation on this lane.
+    /// Never cancels a regular run. Returns `true` when a compaction signal was
+    /// cancelled.
+    pub async fn abort_compaction(&self) -> HarnessResult<bool> {
+        let inner = self.inner.lock().unwrap();
+        if inner.closed {
+            return Err(HarnessError::closed());
+        }
+        let Some(active) = &inner.active_run else {
+            return Ok(false);
+        };
+        if active.kind != OperationKind::Compaction || active.lane != self.lane {
+            return Ok(false);
+        }
+        active.signal.cancel();
+        Ok(true)
+    }
+
     /// `drive(operationId)` — drive a parked deferred operation to its next
     /// disposition. When no suspended operation matches, reports
     /// [`DriveOutcome::Idle`]. Mirrors the TS runtime `drive` step.
@@ -2444,6 +2462,20 @@ impl AgentHarness {
             return Err(HarnessError::closed());
         }
         inner.models = models;
+        Ok(())
+    }
+
+    /// `setCompactionSettings(settings)`. Replace the auto-compaction threshold
+    /// configuration; the next operation snapshots the updated settings.
+    pub async fn set_compaction_settings(
+        &self,
+        settings: CompactionSettings,
+    ) -> HarnessResult<()> {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.closed {
+            return Err(HarnessError::closed());
+        }
+        inner.compaction = settings;
         Ok(())
     }
 
@@ -4121,12 +4153,9 @@ impl AgentHarness {
                             custom_instructions: None,
                             stream_options: snap.stream_options.clone(),
                         };
-                        match {
-                            let _progress = crate::events::CompactionProgressGuard::new(
-                                &self.bus, &self.lane, false,
-                            );
-                            compact(&prep, &llm_opts).await
-                        } {
+                        let mut progress =
+                            crate::events::CompactionProgressGuard::new(&self.bus, &self.lane, false);
+                        match compact(&prep, &llm_opts).await {
                             Ok(result) => {
                                 let _ = self
                                     .persist_compaction_entry(
@@ -4139,9 +4168,30 @@ impl AgentHarness {
                                         CompactionReason::Threshold,
                                     )
                                     .await?;
+                                let tokens_after = self
+                                    .branch_context_default()
+                                    .await
+                                    .ok()
+                                    .map(|ctx| estimate_context_tokens(&ctx.messages).tokens);
+                                progress.finish(
+                                    Some(result.tokens_before),
+                                    tokens_after,
+                                    None,
+                                    false,
+                                );
                                 compaction_applied = true;
                             }
                             Err(e) => {
+                                let aborted = matches!(
+                                    e.code,
+                                    crate::compaction::compaction::CompactionErrorCode::Aborted
+                                );
+                                progress.finish(
+                                    Some(prep.tokens_before),
+                                    None,
+                                    Some(e.message.clone()),
+                                    aborted,
+                                );
                                 // Compaction failed; abort the run.
                                 let leaf = self
                                     .session
@@ -4152,7 +4202,7 @@ impl AgentHarness {
                                     .flatten()
                                     .unwrap_or_default();
                                 let err = OperationError {
-                                    code: "compaction_failed".into(),
+                                    code: if aborted { "aborted" } else { "compaction_failed" }.into(),
                                     message: e.message.clone(),
                                 };
                                 let _ = self
@@ -4337,16 +4387,26 @@ impl AgentHarness {
                                         custom_instructions: None,
                                         stream_options,
                                     };
-                                    let result = match {
-                                        let _progress = crate::events::CompactionProgressGuard::new(
-                                            &harness.bus,
-                                            &harness.lane,
-                                            false,
-                                        );
-                                        compact(&prep, &opts).await
-                                    } {
+                                    let mut progress = crate::events::CompactionProgressGuard::new(
+                                        &harness.bus,
+                                        &harness.lane,
+                                        false,
+                                    );
+                                    let result = match compact(&prep, &opts).await {
                                         Ok(r) => r,
-                                        Err(_) => return None,
+                                        Err(e) => {
+                                            let aborted = matches!(
+                                                e.code,
+                                                crate::compaction::compaction::CompactionErrorCode::Aborted
+                                            );
+                                            progress.finish(
+                                                Some(prep.tokens_before),
+                                                None,
+                                                Some(e.message),
+                                                aborted,
+                                            );
+                                            return None;
+                                        }
                                     };
                                     // Mid-loop compaction fires because the turn pushed the
                                     // context over the threshold.
@@ -4359,13 +4419,33 @@ impl AgentHarness {
                                         .await
                                         .is_err()
                                     {
+                                        progress.finish(
+                                            Some(result.tokens_before),
+                                            None,
+                                            Some("failed to persist compaction entry".into()),
+                                            false,
+                                        );
                                         return None;
                                     }
                                     cut.store(new_messages_len, Ordering::Release);
                                     let messages = match harness.branch_context_default().await {
                                         Ok(context) => context.messages,
-                                        Err(_) => return None,
+                                        Err(_) => {
+                                            progress.finish(
+                                                Some(result.tokens_before),
+                                                None,
+                                                Some("failed to rebuild context after compaction".into()),
+                                                false,
+                                            );
+                                            return None;
+                                        }
                                     };
+                                    progress.finish(
+                                        Some(result.tokens_before),
+                                        Some(estimate_context_tokens(&messages).tokens),
+                                        None,
+                                        false,
+                                    );
                                     Some(quickpi_agent::AgentLoopTurnUpdate {
                                         context: Some(AgentContext {
                                             system_prompt: context.system_prompt.clone(),
@@ -4863,12 +4943,9 @@ impl AgentHarness {
                         custom_instructions: custom_instructions.clone(),
                         stream_options: snap.stream_options.clone(),
                     };
-                    match {
-                        let _progress = crate::events::CompactionProgressGuard::new(
-                            &self.bus, &self.lane, true,
-                        );
-                        compact(&prep, &llm_opts).await
-                    } {
+                    let mut progress =
+                        crate::events::CompactionProgressGuard::new(&self.bus, &self.lane, true);
+                    match compact(&prep, &llm_opts).await {
                         Ok(result) => {
                             let entry = self
                                 .persist_compaction_entry(
@@ -4879,6 +4956,17 @@ impl AgentHarness {
                                     CompactionReason::Manual,
                                 )
                                 .await?;
+                            let tokens_after = self
+                                .branch_context_default()
+                                .await
+                                .ok()
+                                .map(|ctx| estimate_context_tokens(&ctx.messages).tokens);
+                            progress.finish(
+                                Some(result.tokens_before),
+                                tokens_after,
+                                None,
+                                false,
+                            );
                             let leaf = entry.base().id.clone();
                             let _ = self
                                 .write_operation_finished(
@@ -4893,20 +4981,40 @@ impl AgentHarness {
                             }
                         }
                         Err(e) => {
+                            let aborted = matches!(
+                                e.code,
+                                crate::compaction::compaction::CompactionErrorCode::Aborted
+                            );
+                            progress.finish(
+                                Some(prep.tokens_before),
+                                None,
+                                Some(e.message.clone()),
+                                aborted,
+                            );
                             let err = OperationError {
-                                code: "compaction_failed".into(),
+                                code: if aborted { "aborted" } else { "compaction_failed" }.into(),
                                 message: e.message.clone(),
                             };
                             let _ = self
                                 .write_operation_finished(
                                     &run_id,
-                                    OperationOutcome::Failed,
+                                    if aborted {
+                                        OperationOutcome::Aborted
+                                    } else {
+                                        OperationOutcome::Failed
+                                    },
                                     Some(err.clone()),
                                 )
                                 .await;
-                            CompactionOutcome::Failed {
-                                leaf_id: source_leaf.unwrap_or_default(),
-                                error: err,
+                            if aborted {
+                                CompactionOutcome::Aborted {
+                                    leaf_id: source_leaf.unwrap_or_default(),
+                                }
+                            } else {
+                                CompactionOutcome::Failed {
+                                    leaf_id: source_leaf.unwrap_or_default(),
+                                    error: err,
+                                }
                             }
                         }
                     }

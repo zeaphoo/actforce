@@ -212,7 +212,7 @@ export function TopBar() {
 
   return (
     <>
-      <header className="flex h-topbar shrink-0 items-center gap-3 border-b border-border bg-card px-4">
+      <header className="flex h-topbar min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-border bg-card px-2 sm:gap-3 sm:px-4">
         <Link to="/chat" className="flex shrink-0 items-center gap-2 rounded-md">
           {!logoError ? (
             <img
@@ -225,9 +225,11 @@ export function TopBar() {
           <span className="hidden max-w-[180px] truncate text-[14px] font-semibold tracking-[-0.01em] md:inline-block">{productName}</span>
         </Link>
 
-        <LocalConnectionTag productName={productName} />
+        <div className="hidden shrink-0 sm:flex">
+          <LocalConnectionTag productName={productName} />
+        </div>
 
-        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
+        <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border sm:block" />
 
         <div className="flex h-full min-w-0 flex-1 items-center gap-1">
           <nav

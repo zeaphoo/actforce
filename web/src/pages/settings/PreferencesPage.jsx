@@ -1,7 +1,14 @@
-import { Check, Languages, Monitor, Moon, Sun } from 'lucide-react'
+import { useState } from 'react'
+import { Bell, Check, Languages, Monitor, Moon, Sun, Volume2 } from 'lucide-react'
 import { useI18n } from '../../lib/i18n'
 import { useTheme } from '../../lib/theme'
 import { cn } from '../../lib/utils'
+import {
+  getNotificationsEnabled,
+  getSoundEnabled,
+  setNotificationsEnabled,
+  setSoundEnabled,
+} from '../../lib/notification-preferences'
 
 const THEMES = [
   { value: 'light', icon: Sun },
@@ -12,6 +19,29 @@ const THEMES = [
 export default function PreferencesPage() {
   const { t, lang, setLang } = useI18n()
   const { mode, setMode } = useTheme()
+  const [notificationsEnabled, setNotificationsState] = useState(() => getNotificationsEnabled())
+  const [soundEnabled, setSoundState] = useState(() => getSoundEnabled())
+
+  const toggleNotifications = () => {
+    const next = !notificationsEnabled
+    setNotificationsState(next)
+    setNotificationsEnabled(next)
+    if (next && typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        if (window.Notification.permission === 'default') {
+          void window.Notification.requestPermission?.().catch?.(() => {})
+        }
+      } catch {
+        // Permission prompts are optional; the toggle itself still saves.
+      }
+    }
+  }
+
+  const toggleSound = () => {
+    const next = !soundEnabled
+    setSoundState(next)
+    setSoundEnabled(next)
+  }
 
   return (
     <div className="mx-auto w-full max-w-2xl p-6 sm:p-8">
@@ -77,6 +107,74 @@ export default function PreferencesPage() {
                 </button>
               )
             })}
+          </div>
+        </section>
+
+        <section className="border-t border-border pt-5">
+          <h2 className="mb-3 text-[14px] font-semibold">{t('settings.notifications')}</h2>
+          <div className="space-y-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={notificationsEnabled}
+              onClick={toggleNotifications}
+              className={cn(
+                'flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150',
+                notificationsEnabled
+                  ? 'border-foreground/30 bg-surface-2'
+                  : 'border-border bg-background hover:border-border-strong hover:bg-surface-1',
+              )}
+            >
+              <Bell className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium">{t('settings.notificationBrowser')}</span>
+                <span className="block text-[12px] text-muted-foreground">{t('settings.notificationBrowserHint')}</span>
+              </span>
+              <span
+                className={cn(
+                  'relative h-5 w-9 shrink-0 rounded-full transition-colors',
+                  notificationsEnabled ? 'bg-primary' : 'bg-surface-2',
+                )}
+              >
+                <span
+                  className={cn(
+                    'absolute top-0.5 h-4 w-4 rounded-full bg-card shadow transition-transform',
+                    notificationsEnabled ? 'translate-x-[18px]' : 'translate-x-0.5',
+                  )}
+                />
+              </span>
+            </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={soundEnabled}
+              onClick={toggleSound}
+              className={cn(
+                'flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150',
+                soundEnabled
+                  ? 'border-foreground/30 bg-surface-2'
+                  : 'border-border bg-background hover:border-border-strong hover:bg-surface-1',
+              )}
+            >
+              <Volume2 className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium">{t('settings.notificationSound')}</span>
+                <span className="block text-[12px] text-muted-foreground">{t('settings.notificationSoundHint')}</span>
+              </span>
+              <span
+                className={cn(
+                  'relative h-5 w-9 shrink-0 rounded-full transition-colors',
+                  soundEnabled ? 'bg-primary' : 'bg-surface-2',
+                )}
+              >
+                <span
+                  className={cn(
+                    'absolute top-0.5 h-4 w-4 rounded-full bg-card shadow transition-transform',
+                    soundEnabled ? 'translate-x-[18px]' : 'translate-x-0.5',
+                  )}
+                />
+              </span>
+            </button>
           </div>
         </section>
       </div>

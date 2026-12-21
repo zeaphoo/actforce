@@ -4,6 +4,11 @@
 //! session entries and emitting the same structured wire events as QuickPI.
 //! Steps become `process_update`/`process_end` events and `actforce:process`
 //! custom messages at the end of each step.
+//!
+//! This adapter is intentionally legacy/limited: it supports prompt, abort,
+//! model, thinking, tool-selection, session-name, state, branch and fork
+//! commands. Commands outside that surface return an explicit
+//! `unsupported_command` error rather than faking success.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +24,8 @@ use crate::sessions::codec::{
 };
 use crate::sessions::custom::{append_custom_message_entry, append_process_entry, ProcessStatusData};
 use crate::sessions::repo_ops::{
-    append_model_change, append_session_info, append_thinking_level_change, resolve_session_settings,
+    append_model_change, append_session_info, append_thinking_level_change,
+    compute_context_usage, resolve_session_settings, DEFAULT_CONTEXT_WINDOW,
 };
 use crate::sessions::custom::{append_tool_selection_entry, ToolSelection};
 
@@ -79,21 +85,48 @@ impl AgentCoreBackend {
     }
 
     pub fn state(&self) -> Value {
-        let entries = read_session(&self.path)
-            .map(|session| session.entries)
+        let session_file = read_session(&self.path).ok();
+        let entries = session_file
+            .as_ref()
+            .map(|session| session.entries.clone())
             .unwrap_or_default();
-        let settings = resolve_session_settings(&entries, None);
+        let leaf = session_file.as_ref().and_then(|session| session.leaf_id());
+        let settings = resolve_session_settings(&entries, leaf.as_deref());
+        let context_usage = compute_context_usage(
+            &entries,
+            leaf.as_deref(),
+            Some(DEFAULT_CONTEXT_WINDOW),
+        );
+        let active_tools = settings
+            .tool_selection
+            .as_ref()
+            .map(|selection| selection.tools.clone())
+            .unwrap_or_default();
         json!({
+            "backend": "agentcore",
             "running": self.is_running(),
             "sessionId": self.id,
             "sessionFile": self.path.to_string_lossy(),
             "sessionName": crate::sessions::session_title(&entries),
-            "model": settings.model.map(|m| json!({"provider": m.provider, "id": m.model_id})),
+            "model": settings.model.map(|m| json!({"provider": m.provider, "id": m.model_id, "modelId": m.model_id, "fallback": false})),
+            "modelFallback": false,
             "thinkingLevel": settings.thinking_level,
             "isStreaming": self.is_running(),
             "isCompacting": false,
             "queuedMessages": {"steering": [], "followUp": []},
-            "activeTools": settings.tool_selection.map(|s| s.tools).unwrap_or_default(),
+            "parkedMessages": [],
+            "autoCompaction": settings.auto_compaction,
+            "activeTools": active_tools,
+            "toolSelection": settings.tool_selection,
+            "contextUsage": context_usage,
+        })
+    }
+
+    pub fn system_prompt(&self) -> Value {
+        json!({
+            "sessionId": self.id,
+            "systemPrompt": "",
+            "contextFiles": [],
         })
     }
 
@@ -106,9 +139,8 @@ impl AgentCoreBackend {
                 Ok(json!({"aborted": true}))
             }
             "steer" | "followUp" => {
-                // AgentCore runs one prompt at a time; report busy rather than
-                // silently dropping a queued message.
-                Err(RuntimeError::busy("agent-core does not queue while running"))
+                // Legacy adapter has no queue/steering support.
+                Err(RuntimeError::unsupported_command(kind, "agentcore"))
             }
             "setModel" => {
                 if self.is_running() {
@@ -128,11 +160,18 @@ impl AgentCoreBackend {
                     &selection.model.model_id,
                 )
                 .map_err(RuntimeError::from)?;
-                Ok(json!({"model": {
-                    "provider": selection.model.provider_id,
-                    "modelId": selection.model.model_id,
-                    "name": selection.model.name,
-                }}))
+                Ok(json!({
+                    "model": {
+                        "provider": selection.model.provider_id,
+                        "providerId": selection.model.provider_id,
+                        "id": selection.model.model_id,
+                        "modelId": selection.model.model_id,
+                        "name": selection.model.name,
+                        "fallback": selection.fallback,
+                        "contextWindow": selection.model.context_window,
+                    },
+                    "modelFallback": selection.fallback,
+                }))
             }
             "setThinkingLevel" => {
                 let level = command
@@ -153,7 +192,7 @@ impl AgentCoreBackend {
                     tools: tools.clone(),
                 };
                 append_tool_selection_entry(&self.path, &selection).map_err(RuntimeError::from)?;
-                Ok(json!({"tools": tools}))
+                Ok(json!({"tools": tools, "active": tools, "preset": selection.preset}))
             }
             "setSessionName" => {
                 let name = command
@@ -167,12 +206,84 @@ impl AgentCoreBackend {
                 append_session_info(&self.path, name).map_err(RuntimeError::from)?;
                 Ok(json!({"name": name}))
             }
-            "getState" => Ok(self.state()),
-            "getTools" => Ok(Value::Array(Vec::new())),
-            "compact" | "abortCompaction" | "setAutoCompaction" | "clearQueue" => {
-                Ok(json!({"ok": true}))
+            "navigateTree" | "setLeaf" => {
+                if self.is_running() {
+                    return Err(RuntimeError::busy("cannot switch branch while running"));
+                }
+                let target = command
+                    .get("leafId")
+                    .or_else(|| command.get("entryId"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| RuntimeError::bad_request("invalid_argument", "leafId is required"))?
+                    .to_string();
+                let session = read_session(&self.path)
+                    .map_err(|error| RuntimeError::internal(error.to_string()))?;
+                if !session.entries.iter().any(|entry| {
+                    crate::sessions::entry_id(entry).as_deref() == Some(target.as_str())
+                }) {
+                    return Err(RuntimeError::new(
+                        404,
+                        "entry_not_found",
+                        format!("Branch entry not found: {target}"),
+                    ));
+                }
+                crate::sessions::append_leaf_pointer(&self.path, Some(&target))
+                    .map_err(RuntimeError::from)?;
+                Ok(json!({"ok": true, "leafId": target}))
             }
-            "setBackend" => Ok(json!({"backend": "agentcore"})),
+            "forkBranch" | "clone" => {
+                if self.is_running() {
+                    return Err(RuntimeError::busy("cannot fork while running"));
+                }
+                let mode = command
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        if kind == "clone" {
+                            "tree".to_string()
+                        } else {
+                            "branch".to_string()
+                        }
+                    });
+                let mode = crate::sessions::ForkMode::parse(&mode).ok_or_else(|| {
+                    RuntimeError::bad_request("invalid_argument", "mode must be tree or branch")
+                })?;
+                let params = crate::sessions::ForkParams {
+                    mode,
+                    entry_id: command
+                        .get("entryId")
+                        .or_else(|| command.get("leafId"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    title: command.get("title").and_then(Value::as_str).map(str::to_owned),
+                    cwd: command.get("cwd").and_then(Value::as_str).map(str::to_owned),
+                };
+                let outcome = crate::sessions::fork_session_file(
+                    &self.registry.session_config,
+                    &self.path,
+                    &params,
+                )
+                .map_err(|error| RuntimeError::new(error.status, error.code, error.message))?;
+                Ok(json!({
+                    "sessionId": outcome.session_id,
+                    "filePath": outcome.file_path.to_string_lossy(),
+                    "cwd": outcome.cwd,
+                    "title": outcome.title,
+                    "name": outcome.title,
+                    "parentSessionId": outcome.parent_session_id,
+                }))
+            }
+            "getState" => Ok(self.state()),
+            "getTools" => Err(RuntimeError::unsupported_command("getTools", "agentcore")),
+            "compact" | "abortCompaction" | "setAutoCompaction" | "clearQueue" => {
+                Err(RuntimeError::unsupported_command(kind, "agentcore"))
+            }
+            "setBackend" => Err(RuntimeError::internal(
+                "setBackend must be handled by the session runtime",
+            )),
             other => Err(RuntimeError::bad_request(
                 "invalid_command",
                 format!("unknown command: {other}"),

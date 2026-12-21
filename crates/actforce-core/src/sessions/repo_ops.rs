@@ -120,6 +120,7 @@ pub struct SessionSettings {
     pub model: Option<ContextModel>,
     pub tool_selection: Option<ToolSelection>,
     pub backend: String,
+    pub auto_compaction: bool,
     pub name: Option<String>,
     pub title: Option<String>,
 }
@@ -131,6 +132,7 @@ impl Default for SessionSettings {
             model: None,
             tool_selection: None,
             backend: "quickpi".to_string(),
+            auto_compaction: true,
             name: None,
             title: None,
         }
@@ -171,6 +173,91 @@ pub struct SessionStats {
     pub cost: f64,
 }
 
+/// Fallback context window used when the active model does not declare one.
+pub const DEFAULT_CONTEXT_WINDOW: u64 = 32768;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextUsage {
+    pub tokens: u64,
+    pub context_window: u64,
+    pub percent: f64,
+}
+
+fn usage_number(usage: &Value, keys: &[&str]) -> f64 {
+    for key in keys {
+        if let Some(value) = usage.get(*key) {
+            if let Some(number) = value.as_f64() {
+                return number.max(0.0);
+            }
+            if let Some(text) = value.as_str() {
+                if let Ok(number) = text.parse::<f64>() {
+                    return number.max(0.0);
+                }
+            }
+        }
+    }
+    0.0
+}
+
+fn context_tokens_from_usage(usage: &Value) -> u64 {
+    let total = usage_number(usage, &["totalTokens", "total_tokens", "total"]);
+    if total > 0.0 {
+        return total.round() as u64;
+    }
+    let sum = usage_number(usage, &["input"])
+        + usage_number(usage, &["output"])
+        + usage_number(usage, &["cacheRead", "cache_read"])
+        + usage_number(usage, &["cacheWrite", "cache_write"]);
+    sum.round() as u64
+}
+
+/// Compute context usage from the last assistant message usage on the active
+/// branch. Falls back to a sane default context window when the model does not
+/// expose one.
+pub fn compute_context_usage(
+    entries: &[Value],
+    leaf_id: Option<&str>,
+    context_window: Option<u64>,
+) -> ContextUsage {
+    let context_window = context_window.filter(|value| *value > 0).unwrap_or(DEFAULT_CONTEXT_WINDOW);
+    let branch: Vec<&Value> = if leaf_id.is_some() {
+        walk_branch_from_leaf(entries, leaf_id)
+    } else {
+        entries.iter().collect()
+    };
+    let mut tokens = 0u64;
+    for entry in branch.into_iter().rev() {
+        if entry_type(entry) != Some("message") {
+            continue;
+        }
+        if entry.pointer("/message/role").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let stop = entry
+            .pointer("/message/stopReason")
+            .or_else(|| entry.pointer("/message/stop_reason"))
+            .and_then(Value::as_str);
+        if matches!(stop, Some("aborted" | "error")) {
+            continue;
+        }
+        let Some(usage) = entry.pointer("/message/usage") else {
+            continue;
+        };
+        let candidate = context_tokens_from_usage(usage);
+        if candidate > 0 {
+            tokens = candidate;
+            break;
+        }
+    }
+    let percent = (tokens as f64 / context_window as f64) * 100.0;
+    ContextUsage {
+        tokens,
+        context_window,
+        percent,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TreeNode {
     pub entry: Value,
@@ -193,6 +280,8 @@ pub struct SessionFile {
     pub path: PathBuf,
     pub header: crate::sessions::codec::SessionHeader,
     pub entries: Vec<Value>,
+    /// Resolved active leaf, honoring persisted `leaf_pointer` lines.
+    pub leaf_id_value: Option<String>,
 }
 
 impl SessionFile {
@@ -209,7 +298,13 @@ impl SessionFile {
     }
 
     pub fn leaf_id(&self) -> Option<String> {
-        self.entries.last().and_then(entry_id)
+        self.leaf_id_value
+            .clone()
+            .or_else(|| self.entries.last().and_then(entry_id))
+    }
+
+    pub fn set_leaf_id(&mut self, leaf_id: Option<String>) {
+        self.leaf_id_value = leaf_id;
     }
 
     pub fn first_user_text(&self) -> String {
@@ -1155,6 +1250,7 @@ pub fn resolve_session_settings(entries: &[Value], leaf_id: Option<&str>) -> Ses
     let mut response_model: Option<ContextModel> = None;
     let mut backend: Option<String> = None;
     let mut tool_selection: Option<ToolSelection> = None;
+    let mut auto_compaction: Option<bool> = None;
 
     for entry in branch.into_iter().rev() {
         match entry_type(entry) {
@@ -1221,6 +1317,10 @@ pub fn resolve_session_settings(entries: &[Value], leaf_id: Option<&str>) -> Ses
                     if let Some(data) = entry.get("data") {
                         tool_selection = ToolSelection::from_data(data);
                     }
+                } else if auto_compaction.is_none()
+                    && custom::is_compaction_settings_type(custom_type)
+                {
+                    auto_compaction = entry.pointer("/data/enabled").and_then(Value::as_bool);
                 }
             }
             _ => {}
@@ -1233,6 +1333,7 @@ pub fn resolve_session_settings(entries: &[Value], leaf_id: Option<&str>) -> Ses
         model: model_change.or(response_model),
         tool_selection,
         backend: backend.unwrap_or_else(|| "quickpi".to_string()),
+        auto_compaction: auto_compaction.unwrap_or(true),
         name: name.clone(),
         title: name,
     }
@@ -1472,6 +1573,48 @@ mod tests {
         assert_eq!(defaults.thinking_level, "off");
         assert_eq!(defaults.backend, "quickpi");
         assert!(defaults.model.is_none());
+    }
+
+    #[test]
+    fn compute_context_usage_uses_last_assistant_usage_and_default_window() {
+        let entries = vec![
+            json!({"type":"message","id":"u1","parentId":null,"message":{"role":"user","content":"hi"}}),
+            json!({
+                "type":"message","id":"a1","parentId":"u1",
+                "message":{
+                    "role":"assistant","content":[],
+                    "usage":{"input":100,"output":20,"cacheRead":300,"cacheWrite":40,"totalTokens":0}
+                }
+            }),
+            json!({
+                "type":"message","id":"a2","parentId":"a1",
+                "message":{
+                    "role":"assistant","content":[],
+                    "usage":{"input":10,"output":5,"cacheRead":20,"cacheWrite":5,"totalTokens":400}
+                }
+            }),
+            json!({
+                "type":"message","id":"a3","parentId":"a2",
+                "message":{
+                    "role":"assistant","content":[],"stopReason":"error",
+                    "usage":{"input":999,"output":1}
+                }
+            }),
+        ];
+        let usage = compute_context_usage(&entries, Some("a3"), Some(1000));
+        assert_eq!(usage.tokens, 400);
+        assert_eq!(usage.context_window, 1000);
+        assert!((usage.percent - 40.0).abs() < 1e-9);
+
+        let defaulted = compute_context_usage(&entries[..2], Some("a1"), None);
+        assert_eq!(defaulted.tokens, 460);
+        assert_eq!(defaulted.context_window, DEFAULT_CONTEXT_WINDOW);
+        assert!(defaulted.percent > 0.0);
+
+        let empty = compute_context_usage(&[], None, Some(0));
+        assert_eq!(empty.tokens, 0);
+        assert_eq!(empty.context_window, 32768);
+        assert_eq!(empty.percent, 0.0);
     }
 
     #[test]

@@ -15,6 +15,7 @@
 
 pub mod codec;
 pub mod custom;
+pub mod fork;
 pub mod index;
 pub mod projection;
 pub mod repair;
@@ -24,20 +25,21 @@ pub mod store;
 use std::path::{Component, Path, PathBuf};
 
 pub use codec::{
-    append_lines, entry_parent_id, entry_type, entry_id, format_time, message_text, ms_to_iso,
-    new_entry, parse_iso_ms, parse_timestamp, read_header, read_session, short_id, Entry,
-    SessionHeader,
+    append_leaf_pointer, append_lines, entry_parent_id, entry_type, entry_id, format_time,
+    message_text, ms_to_iso, new_entry, parse_iso_ms, parse_timestamp, read_header, read_session,
+    short_id, Entry, SessionHeader, LEAF_POINTER_TYPE,
 };
 pub use custom::{
     append_backend_entry, append_checkpoint_entry, append_custom_chain, append_custom_entry,
-    append_custom_message_entry, append_process_entry, append_subagent_result,
-    append_subagent_status, append_tool_selection_entry, backend_from_entries, checkpoint_records,
+    append_custom_message_entry, append_process_entry, append_subagent_notification,
+    append_subagent_result, append_subagent_status, append_tool_selection_entry, backend_from_entries, checkpoint_records,
     checkpoint_baseline, checkpoint_message_for, checkpoint_next_turn, custom_entries, is_backend_type, is_checkpoints_type, is_process_type,
     is_subagent_meta_type, is_subagent_notification_type, is_subagent_result_type,
     is_subagent_status_type, is_tool_selection_type, session_backend, set_session_backend,
     tool_selection_from_entries, turn_checkpoints_from_entries, CheckpointFileChange,
-    CheckpointKind, CheckpointRecord, ProcessStatusData, SubagentResultData, SubagentStatusData,
-    ToolSelection, BACKEND_CUSTOM_TYPE, CHECKPOINTS_CUSTOM_TYPE, PROCESS_CUSTOM_TYPE,
+    CheckpointKind, CheckpointRecord, ProcessStatusData, SubagentNotificationData,
+    SubagentResultData, SubagentStatusData, ToolSelection, BACKEND_CUSTOM_TYPE, CHECKPOINTS_CUSTOM_TYPE, COMPACTION_SETTINGS_CUSTOM_TYPE,
+    PROCESS_CUSTOM_TYPE,
     SUBAGENT_META_CUSTOM_TYPE, SUBAGENT_NOTIFICATION_CUSTOM_TYPE, SUBAGENT_RESULT_CUSTOM_TYPE,
     SUBAGENT_STATUS_CUSTOM_TYPE, TOOL_SELECTION_CUSTOM_TYPE,
 };
@@ -49,12 +51,15 @@ pub use repair::{
 };
 pub use repo_ops::{
     active_branch, append_model_change, append_session_info, append_thinking_level_change,
-    build_tree, compute_stats, create_session_file, create_session_file_with_parent, entry_text,
-    last_assistant_entry_id, load_session, read_header_only_info, read_session_info,
-    resolve_session_settings, scan_sessions, session_dir_for_cwd,
-    session_settings, session_title, slice_active_branch, ContextModel, ModelRef, SessionContext,
-    SessionFile, SessionInfo, SessionRelation, SessionSettings, SessionStats, TokenStats, TreeNode,
-    BranchPreview,
+    build_tree, compute_context_usage, compute_stats, create_session_file,
+    create_session_file_with_parent, entry_text, last_assistant_entry_id, load_session,
+    read_header_only_info, read_session_info, resolve_session_settings, scan_sessions,
+    session_dir_for_cwd, session_settings, session_title, slice_active_branch, ContextModel,
+    ContextUsage, ModelRef, SessionContext, SessionFile, SessionInfo, SessionRelation,
+    SessionSettings, SessionStats, TokenStats, TreeNode, BranchPreview, DEFAULT_CONTEXT_WINDOW,
+};
+pub use fork::{
+    fork_session_file, ForkError, ForkMode, ForkOutcome, ForkParams,
 };
 pub use store::{V3SessionRepo, V3SessionStorage};
 
@@ -110,6 +115,10 @@ impl SessionConfig {
 
     pub fn session_index_path(&self) -> PathBuf {
         self.cache_dir.join("session-index.json")
+    }
+
+    pub fn ui_state_path(&self) -> PathBuf {
+        self.cache_dir.join("session-ui-state.json")
     }
 }
 

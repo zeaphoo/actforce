@@ -4,6 +4,11 @@
  */
 
 import { getAuthHeaders } from './auth'
+import {
+  BusUnavailable,
+  isAgentStreamReady,
+  requestAgentCommand,
+} from './agent/connection.js'
 
 async function parseBody(response) {
   const text = await response.text()
@@ -50,6 +55,14 @@ export async function getSessions(params = {}) {
   if (params.summary !== undefined) query.set('summary', String(params.summary))
   const suffix = query.toString()
   return apiRequest(`/api/sessions${suffix ? `?${suffix}` : ''}`)
+}
+
+export async function searchSessions(query, options = {}) {
+  const q = String(query ?? '').trim()
+  if (!q) return { query: '', results: [], truncated: false }
+  return apiRequest(`/api/sessions/search?q=${encodeURIComponent(q)}`, {
+    signal: options.signal,
+  })
 }
 
 export async function getSession(sessionId, params = {}) {
@@ -103,9 +116,68 @@ export async function renameSession(sessionId, name) {
   })
 }
 
+export async function autoNameSession(sessionId, options = {}) {
+  if (!sessionId) throw new Error('sessionId is required')
+  const { dry, title } = options || {}
+  const query = new URLSearchParams()
+  if (dry) query.set('dry', '1')
+  const suffix = query.toString()
+  const body = {}
+  if (dry !== undefined) body.dry = Boolean(dry)
+  if (title !== undefined) body.title = title
+  return apiRequest(
+    `/api/sessions/${encodeURIComponent(sessionId)}/auto-name${suffix ? `?${suffix}` : ''}`,
+    {
+      method: 'POST',
+      ...(Object.keys(body).length ? { body } : {}),
+    },
+  )
+}
+
 export async function deleteSession(sessionId) {
   return apiRequest(`/api/sessions/${encodeURIComponent(sessionId)}`, {
     method: 'DELETE',
+  })
+}
+
+export async function forkSession(sessionId, payload = {}) {
+  if (!sessionId) throw new Error('sessionId is required')
+  const { mode, entryId, title, cwd } = payload || {}
+  return apiRequest(`/api/sessions/${encodeURIComponent(sessionId)}/fork`, {
+    method: 'POST',
+    body: {
+      ...(mode ? { mode } : {}),
+      ...(entryId ? { entryId } : {}),
+      ...(title ? { title } : {}),
+      ...(cwd ? { cwd } : {}),
+    },
+  })
+}
+
+export async function setSessionLeaf(sessionId, leafId) {
+  if (!sessionId) throw new Error('sessionId is required')
+  return apiRequest(`/api/sessions/${encodeURIComponent(sessionId)}/leaf`, {
+    method: 'POST',
+    body: { leafId },
+  })
+}
+
+export async function deleteSessions(ids) {
+  const list = Array.isArray(ids) ? ids : [ids]
+  return apiRequest('/api/sessions/delete', {
+    method: 'POST',
+    body: { ids: list.filter(Boolean).map(String) },
+  })
+}
+
+export async function getSessionUiState() {
+  return apiRequest('/api/sessions/ui-state')
+}
+
+export async function updateSessionUiState(payload) {
+  return apiRequest('/api/sessions/ui-state', {
+    method: 'POST',
+    body: payload,
   })
 }
 
@@ -139,16 +211,108 @@ export async function createSession(payload = {}) {
   })
 }
 
-export async function sendAgentCommand(sessionId, command) {
+function agentCommandError(status, body, fallback) {
+  const message = body?.message || body?.detail || body?.error || fallback || `HTTP ${status}`
+  const error = new Error(message)
+  error.status = status
+  error.code = body?.code
+  error.details = body?.details
+  error.body = body
+  return error
+}
+
+export async function sendAgentCommand(sessionId, command, options = {}) {
   if (!sessionId) throw new Error('sessionId is required')
+  const type = command?.type
+  const timeoutMs = options.timeoutMs ?? (
+    type === 'prompt' || type === 'compact' ? 0 : 15_000
+  )
+  if (isAgentStreamReady()) {
+    try {
+      const reply = await requestAgentCommand(sessionId, command, timeoutMs)
+      const body = reply?.body && typeof reply.body === 'object' ? reply.body : {}
+      if (reply.status >= 400 || body.error) {
+        throw agentCommandError(reply.status, body)
+      }
+      return body
+    } catch (error) {
+      if (!(error instanceof BusUnavailable)) throw error
+      // No WebSocket available: fall through to HTTP without replaying a sent command.
+    }
+  }
   return apiRequest(`/api/agent/${encodeURIComponent(sessionId)}/command`, {
     method: 'POST',
     body: command,
   })
 }
 
+export async function getAgentBackends() {
+  return apiRequest('/api/agent/backends', { cache: 'no-store' })
+}
+
 export async function getAgentRunning() {
   return apiRequest('/api/agent/running')
+}
+
+export async function getAgentDebug(options = {}) {
+  return apiRequest('/api/agent/debug', {
+    cache: 'no-store',
+    signal: options.signal,
+  })
+}
+
+export async function getAgentState(sessionId) {
+  if (!sessionId) throw new Error('sessionId is required')
+  return apiRequest(`/api/agent/${encodeURIComponent(sessionId)}/state`)
+}
+
+export async function getAgentSystemPrompt(sessionId) {
+  if (!sessionId) throw new Error('sessionId is required')
+  return apiRequest(`/api/agent/${encodeURIComponent(sessionId)}/system-prompt`)
+}
+
+export async function getAgentTools(sessionId) {
+  return sendAgentCommand(sessionId, { type: 'getTools' })
+}
+
+// ── Subagent profiles / settings ────────────────────────────────────────────
+
+export async function getSubagentProfiles() {
+  return apiRequest('/api/agent/subagents/profiles')
+}
+
+export async function saveSubagentProfile(profile) {
+  return apiRequest('/api/agent/subagents/profiles', {
+    method: 'POST',
+    body: profile,
+  })
+}
+
+export async function validateSubagentProfile(profile) {
+  return apiRequest('/api/agent/subagents/profiles/validate', {
+    method: 'POST',
+    body: profile,
+  })
+}
+
+export async function deleteSubagentProfile(name) {
+  return apiRequest(`/api/agent/subagents/profiles/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function setSubagentProfileEnabled(name, enabled) {
+  return apiRequest(`/api/agent/subagents/profiles/${encodeURIComponent(name)}`, {
+    method: 'PATCH',
+    body: { enabled: Boolean(enabled) },
+  })
+}
+
+export async function updateSubagentSettings(settings) {
+  return apiRequest('/api/agent/subagents/settings', {
+    method: 'POST',
+    body: settings,
+  })
 }
 
 // ── Session files / uploads ────────────────────────────────────────────────

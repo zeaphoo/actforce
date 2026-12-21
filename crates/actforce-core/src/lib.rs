@@ -3,6 +3,7 @@
 #![allow(unused_mut)]
 
 mod admin_bootstrap;
+mod agent_context;
 mod agent_runtime;
 mod agent_routes;
 mod app_config;
@@ -25,13 +26,20 @@ mod file_delivery;
 mod file_ops;
 mod file_processing;
 mod fs_browse;
+mod file_index;
 mod inference;
 mod llm;
+mod model_catalog;
 mod markdown_export;
 mod models;
 mod process;
 mod projects;
 mod session_routes;
+pub mod session_reference;
+mod session_search;
+pub mod session_title;
+mod subagent_routes;
+mod session_ui_state;
 mod session_files;
 mod quick_prompts;
 pub mod sessions;

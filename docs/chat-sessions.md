@@ -28,15 +28,24 @@ AI 对话以 pi v3 JSONL 会话文件为唯一事实来源，不再使用 SQLite
   - `actforce:subagent-status` / `actforce:subagent-result` / `actforce:subagent-meta`
 - 改名写 `session_info` entry；标题可由首条消息自动生成。模型、思考等级、工具选择也写 entry，
   重开会话时恢复；运行中不允许切换模型/思考等级/工具/引擎。
+- 会话文件支持多分支：切换当前 leaf 追加只追加的 `{"type":"leaf_pointer","leafId":...}` 控制行
+  （不是 entry，`session_info` 仍写标准 entry）；重开/快照按该指针与后续 entry 解析当前分支。
+  Fork 生成新 v3 文件，header `parentSession` 指向源文件；branch 模式复制 root→entry 路径，
+  tree 模式复制全部 entries，标题默认追加 ` (fork)`。
 
 ## 引擎
 
 - **QuickPI**（默认）：进程内 `quickpi-harness` 直接绑定持久化 `V3SessionRepo`，支持
   prompt/steer/followUp/abort/compact/重试/自动压缩/断线恢复/中断工具修复；不再有
   `InMemorySessionRepo` 与从 SQLite 回灌历史。
-- **AgentCore**（兼容）：通过适配层把技能/步骤引擎接入同一 v3 会话与结构化事件；步骤过程在
-  历史中保存为 `actforce:process`，前端归入简化「处理过程」折叠区。`POST /api/agent/{id}/command
-  {type:"setBackend"}` 可在空闲时切换，下一次 prompt 生效。
+- **AgentCore**（兼容，legacy）：通过适配层把技能/步骤引擎接入同一 v3 会话与结构化事件；步骤过程在
+  历史中保存为 `actforce:process`，前端归入简化「处理过程」折叠区。仅支持 prompt/abort/setModel/
+  setThinkingLevel/setTools/setSessionName/getState/navigateTree/forkBranch/clone；compact/
+  abortCompaction/setAutoCompaction/clearQueue/steer/followUp/getTools 等不支持的命令会明确返回
+  `400 {"code":"unsupported_command"}`，不再返回假成功。`POST /api/agent/{id}/command
+  {type:"setBackend",backend:"quickpi"|"agentcore"}` 仅在空闲且非压缩中时生效：写入
+  `actforce:backend` entry 并重建运行时，保留会话模型/思考级别/工具等设置；运行中返回
+  `409 session_busy` 且不写入。
 
 ## HTTP API（单用户，无 identity/JWT）
 
@@ -47,6 +56,8 @@ PATCH  /api/sessions/{id}                 {name}
 DELETE /api/sessions/{id}                 级联删除子会话文件与附件目录，不删项目目录/.fodelta
 GET    /api/sessions/{id}/entries?after=&limit=&previewChars=
 GET    /api/sessions/{id}/context?leafId=&tail=&before=&deferThinking=&deferMedia=
+POST   /api/sessions/{id}/fork            {mode?:"branch"|"tree",entryId?,title?,cwd?}
+POST   /api/sessions/{id}/leaf            {leafId}（运行中返回 409 session_busy）
 GET    /api/sessions/{id}/artifacts?leafId=
 GET    /api/sessions/{id}/checkpoints     只读列表，不提供 diff/blob
 POST   /api/sessions/{id}/files           multipart 上传，存 <files/chat>/<sessionId>/
@@ -55,7 +66,9 @@ GET    /api/fs/file?path=<abs>&download=0|1   仅 allowed roots 内文件
 POST   /api/agent/new                     {cwd?,llm_model_id?,backend?,name?,thinking_level?,tool_names?,message?}
 POST   /api/agent/{id}/command            {type: prompt|steer|followUp|abort|compact|abortCompaction|
                                             setModel|setThinkingLevel|setTools|setAutoCompaction|
-                                            setSessionName|setBackend|getState|getTools|clearQueue}
+                                            setSessionName|setBackend|getState|getTools|clearQueue|
+                                            navigateTree|forkBranch|clone}
+GET    /api/agent/backends                {default:"quickpi",backends:[{id,label,available}]}
 GET    /api/agent/running
 GET    /stream                            WebSocket 通道总线
 ```
@@ -70,10 +83,12 @@ GET    /stream                            WebSocket 通道总线
 ## 结构化事件与流总线
 
 `GET /stream` 帧：`{"op":"ready"}`、`{"op":"sub","id":1,"channel":"agent:<id>","cursor":17}`、
-`sub_ok` / `sub_err`、`ev {channel,seq,data}`、`gap`、`ping`/`pong`。channel 仅
+`sub_ok` / `sub_err`、`ev {channel,seq,data}`、`gap`、`cmd` / `cmd_result`。channel 仅
 `agent:<sessionId>` 与 `sessions:status`；每个 channel 独立 `seq`，内存环形缓冲（agent 8 MiB /
 2048 条），游标过期返回 `gap`，客户端重新 `GET /api/sessions/{id}` 拉快照；服务重启后 seq 归零，
-客户端重连一律先快照。
+客户端重连一律先快照。心跳使用 WebSocket 控制帧 Ping/Pong（25s；文本 `ping`/`pong` 仍兼容）。
+`cmd` 可在 WebSocket 上执行 agent 命令并返回 `cmd_result {channel,id,status,body}`，命令执行在独立
+任务中不阻塞事件读取；HTTP `POST /api/agent/{id}/command` 始终保留为无连接时的回退。
 
 `ev.data.type`：`agent_start`、`message_start`、`message_update`（`assistantMessageEvent`：
 `text_start/delta/end`、`thinking_start/delta/end`、`toolcall_start/delta/end`、`done/error`）、
@@ -82,6 +97,14 @@ GET    /stream                            WebSocket 通道总线
 服务端按 Pi Star 规则裁剪：丢弃 `turn_start/turn_end/entry_appended` 与 system 消息，
 嵌套 codemode 调用瘦身、`details.calls` 上限 200、`tool_execution_end` 不带 result，
 超大字段/事件截断到 64 KiB / 512 KiB。
+
+- 前端通过 SharedWorker 共享每个浏览器 profile 的一条 `/stream` 连接（不可用时回退 Web Locks
+  选主 + BroadcastChannel，再退回直连）；relay 按 channel 合并服务端订阅、映射本地/服务端订阅 id、
+  为每个标签回写 `sub_ok`/`sub_err`，并支持事件环形回放与按标签映射 `cmd` requestId。
+  每个 channel 维护 `cursor/lastSeq` 并丢弃重复或倒退的 `seq`；收到 `gap` 先触发 `onGap`
+  重拉快照，再从 live 重订；`waitForSubscription(channel)` 等待 `sub_ok`。
+- `connectionSnapshot()` 提供只读诊断快照（最近 50 条事件/gap、脱敏裁剪、channel/shared 状态），
+  供 Debug 面板展示；前端逻辑测试通过 `cd web && pnpm test` 运行（Node 20/22/24）。
 
 ## Checkpoint 与 Artifact
 
@@ -96,7 +119,7 @@ GET    /stream                            WebSocket 通道总线
   先前记录但磁盘不存在的文件保留并 `missing:true`；rename 保留 `originalPath`；`sources`
   为 `tool/checkpoint/engine` 并集；按会话文件 revision 缓存并轻量刷新 missing。
   前端回答下方显示当轮文件 chips，右侧面板列出会话 artifact 并复用现有 `FilePreviewPane`
-  预览；**不展示 diff**。
+  预览；checkpoint 可用时支持 TurnChanges 与 unified/split DiffView。
 
 ## 前端展示
 

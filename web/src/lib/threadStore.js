@@ -2,11 +2,14 @@ import { create } from 'zustand'
 import {
   createSession,
   deleteSession,
+  forkSession,
+  getAgentState,
   getInferenceHealth,
   getSession,
   getSessionArtifacts,
   renameSession,
   sendAgentCommand,
+  setSessionLeaf,
   uploadSessionFiles,
 } from './api'
 import {
@@ -16,9 +19,11 @@ import {
   userMessageKey,
 } from './agent/session-state.js'
 import { INITIAL_STREAMING_STATE, streamReducer } from './agent/streaming-message.js'
+import { sessionViewCache } from './agent/session-view-cache.js'
+import { streamingCache } from './agent/streaming-cache.js'
 import { toClientAgentEvent } from './agent/wire.js'
 import { carryMessageKeys } from './agent/message-keys.js'
-import { subscribeAgentChannel } from './agent/connection.js'
+import { subscribeAgentChannel, waitForSubscription } from './agent/connection.js'
 import {
   DRAFT_THREAD_KEY,
   buildCreateSessionPayload,
@@ -26,10 +31,29 @@ import {
   buildPromptCommand,
   createResultToThread,
   isNewerSnapshotRevision,
+  mergeQueueState,
+  normalizeClearQueueResponse,
+  normalizeSessionModel,
+  removeOptimisticQueueMessages,
+  resolveStreamingBehavior,
+  runtimeStateToThreadPatch,
+  snapshotToThreadPatch,
   uploadedToMessageAttachments,
   uploadedToPromptAttachments,
 } from './agent/session-client.js'
 import { translate } from './i18n'
+import {
+  classifyPromptError,
+  classifyPromptResponse,
+  countMatchingUserMessages,
+  findLastMatchingUserMessage,
+  recoverPromptConfirmation,
+  withTimeout,
+} from './prompt-recovery.js'
+
+function emptyQueuedState() {
+  return { steering: [], followUp: [], parked: [] }
+}
 
 function createDefaultThread(id = null) {
   return {
@@ -44,9 +68,16 @@ function createDefaultThread(id = null) {
     effectiveModelName: null,
     modelFallback: false,
     sessionModel: null,
+    contextModel: null,
+    contextThinkingLevel: null,
     backend: 'quickpi',
     thinkingLevel: null,
     toolSelection: null,
+    tree: [],
+    stats: null,
+    contextUsage: null,
+    autoCompaction: null,
+    isCompacting: false,
     sessionState: createInitialSessionState(),
     streamingState: INITIAL_STREAMING_STATE,
     aliases: new Map(),
@@ -56,13 +87,15 @@ function createDefaultThread(id = null) {
     isSending: false,
     startedAt: null,
     lastFinishedAt: null,
+    lastAbortAt: null,
+    lastRunAborted: false,
     hasMore: false,
     oldestEntryId: null,
     loadingMore: false,
     snapshotRevision: null,
     leafId: null,
     turnCheckpoints: [],
-    queued: { steering: [], followUp: [] },
+    queued: emptyQueuedState(),
     retry: null,
     error: null,
     pendingPromptKey: null,
@@ -79,6 +112,116 @@ const agentSubscriptions = new Map()
 const artifactTimers = new Map()
 
 const _store = () => useThreadStore.getState()
+
+function isCacheableThreadId(threadId) {
+  return Boolean(threadId) && threadId !== DRAFT_THREAD_KEY
+}
+
+function invalidateSessionView(threadId) {
+  if (isCacheableThreadId(threadId)) sessionViewCache.delete(threadId)
+}
+
+function rememberSessionSnapshot(threadId, snapshot) {
+  if (!isCacheableThreadId(threadId)) return
+  if (!snapshot || typeof snapshot !== 'object') return
+  const cached = sessionViewCache.getEntry(threadId)
+  if (
+    cached
+    && cached.revision
+    && snapshot.snapshotRevision
+    && cached.revision === String(snapshot.snapshotRevision)
+  ) {
+    const cachedCount = Array.isArray(cached.snapshot?.context?.messages)
+      ? cached.snapshot.context.messages.length
+      : 0
+    const nextCount = Array.isArray(snapshot.context?.messages)
+      ? snapshot.context.messages.length
+      : 0
+    // Keep a larger already-loaded window at the same revision.
+    if (cachedCount > nextCount) return
+  }
+  sessionViewCache.set(threadId, snapshot)
+}
+
+function rememberMergedThreadSnapshot(threadId, baseSnapshot) {
+  if (!isCacheableThreadId(threadId)) return
+  const thread = _store().threads[threadId]
+  if (!thread) return
+  const base = baseSnapshot && typeof baseSnapshot === 'object' ? baseSnapshot : {}
+  const context = base.context && typeof base.context === 'object' ? base.context : {}
+  sessionViewCache.set(threadId, {
+    ...base,
+    context: {
+      ...context,
+      messages: thread.sessionState.messages,
+      entryIds: thread.sessionState.entryIds,
+      hasMore: thread.hasMore,
+      oldestEntryId: thread.oldestEntryId,
+    },
+    snapshotRevision: base.snapshotRevision ?? thread.snapshotRevision ?? null,
+  })
+}
+
+function rememberStreamingState(threadId) {
+  if (!threadId) return
+  const thread = _store().threads[threadId]
+  if (!thread) return
+  const streamingState = thread.streamingState || INITIAL_STREAMING_STATE
+  const active = Boolean(
+    streamingState.isStreaming
+    || streamingState.streamingMessage
+    || thread.sessionState?.agentPhase
+    || thread.isRunning,
+  )
+  if (!active) {
+    streamingCache.delete(threadId)
+    return
+  }
+  streamingCache.set(threadId, {
+    isStreaming: Boolean(streamingState.isStreaming || thread.isRunning),
+    streamingMessage: streamingState.streamingMessage ?? null,
+    agentPhase: thread.sessionState?.agentPhase ?? null,
+  })
+}
+
+function restoreStreamingState(threadId) {
+  if (!threadId) return
+  const cached = streamingCache.get(threadId)
+  if (!cached) return
+  updateThread(threadId, (thread) => {
+    let sessionState = thread.sessionState
+    if (cached.agentPhase) {
+      sessionState = sessionStateReducer(sessionState, {
+        type: 'phase/set',
+        phase: cached.agentPhase,
+      })
+    }
+    if (cached.isStreaming && !sessionState.agentRunning) {
+      sessionState = sessionStateReducer(sessionState, {
+        type: 'run/started',
+        phase: cached.agentPhase || sessionState.agentPhase || { kind: 'waiting_model' },
+      })
+    }
+    let streamingState = thread.streamingState
+    if (cached.streamingMessage && !streamingState.streamingMessage) {
+      streamingState = {
+        isStreaming: true,
+        streamingMessage: cached.streamingMessage,
+      }
+    } else if (cached.isStreaming && !streamingState.isStreaming) {
+      streamingState = { ...streamingState, isStreaming: true }
+    }
+    if (sessionState === thread.sessionState && streamingState === thread.streamingState) {
+      return thread
+    }
+    return {
+      ...thread,
+      sessionState,
+      streamingState,
+      ...(cached.isStreaming ? { isRunning: true, startedAt: thread.startedAt || Date.now() } : {}),
+    }
+  })
+}
 
 function updateThread(threadId, updater) {
   useThreadStore.setState((state) => {
@@ -138,9 +281,11 @@ function applySnapshot(threadId, snapshot, options = {}) {
         error: null,
       }
     })
+    rememberMergedThreadSnapshot(threadId, snapshot)
     return
   }
 
+  const serverIdle = info.running === false
   updateThread(threadId, (thread) => {
     const shouldReplace = options.force
       || !thread.snapshotRevision
@@ -163,32 +308,17 @@ function applySnapshot(threadId, snapshot, options = {}) {
       })
       const keepStreaming = Boolean(info.running) && thread.streamingState.isStreaming
       streamingState = keepStreaming ? thread.streamingState : INITIAL_STREAMING_STATE
+    } else if (serverIdle && thread.streamingState.isStreaming) {
+      streamingState = INITIAL_STREAMING_STATE
     }
-    const model = info.model || context.model || thread.sessionModel || null
-    const sameModel = thread.sessionModel
-      && model
-      && thread.sessionModel.provider === model.provider
-      && thread.sessionModel.modelId === model.modelId
-    const running = info.running !== undefined ? Boolean(info.running) : thread.isRunning
+    const metadata = snapshotToThreadPatch(snapshot, thread) || {}
+    const running = metadata.isRunning
     return {
       ...thread,
-      info,
-      title: info.name || thread.title || info.firstMessage || '',
-      cwd: info.cwd || thread.cwd || null,
-      projectId: info.projectId ?? thread.projectId ?? null,
-      projectName: info.projectName ?? thread.projectName ?? null,
-      backend: info.backend || thread.backend || 'quickpi',
-      sessionModel: model,
-      effectiveModelId: model?.modelId || thread.effectiveModelId || null,
-      effectiveModelName: model?.name || thread.effectiveModelName || null,
-      llmModelId: sameModel || !model ? thread.llmModelId : null,
-      thinkingLevel: info.thinkingLevel ?? context.thinkingLevel ?? thread.thinkingLevel ?? null,
-      toolSelection: info.toolSelection ?? thread.toolSelection ?? null,
+      ...metadata,
       sessionState,
       streamingState,
       aliases,
-      snapshotRevision: snapshot.snapshotRevision || thread.snapshotRevision || null,
-      leafId: snapshot.leafId ?? thread.leafId ?? null,
       hasMore: Boolean(context.hasMore),
       oldestEntryId: context.oldestEntryId ?? thread.oldestEntryId ?? null,
       turnCheckpoints: Array.isArray(snapshot.turnCheckpoints)
@@ -197,11 +327,78 @@ function applySnapshot(threadId, snapshot, options = {}) {
       isRunning: running,
       isLoading: false,
       initialized: true,
-      startedAt: running ? (thread.startedAt || Date.now()) : (running ? thread.startedAt : null),
+      startedAt: running ? (thread.startedAt || Date.now()) : null,
       pendingPromptKey: running ? thread.pendingPromptKey : null,
       error: null,
       connectionStatus: thread.connectionStatus,
     }
+  })
+  if (!options.fromCache) {
+    if (serverIdle) streamingCache.delete(threadId)
+    rememberSessionSnapshot(threadId, snapshot)
+  }
+}
+
+async function refreshRuntimeState(threadId) {
+  if (!threadId || threadId === DRAFT_THREAD_KEY) return null
+  try {
+    const state = await getAgentState(threadId)
+    if (state) applyRuntimeState(threadId, state)
+    return state
+  } catch {
+    return null
+  }
+}
+
+function applyRuntimeState(threadId, state) {
+  if (!state || typeof state !== 'object') return
+  const runtimePatch = runtimeStateToThreadPatch(state, _store().threads[threadId] || {})
+  if (runtimePatch?.isRunning === false) streamingCache.delete(threadId)
+  updateThread(threadId, (thread) => {
+    const patch = runtimeStateToThreadPatch(state, thread)
+    if (!patch || Object.keys(patch).length === 0) return thread
+    const { activeTools, ...rest } = patch
+    let sessionState = thread.sessionState
+    let streamingState = thread.streamingState
+    if (typeof rest.isCompacting === 'boolean') {
+      sessionState = sessionStateReducer(sessionState, {
+        type: 'compaction/setActive',
+        active: rest.isCompacting,
+      })
+    }
+    if (rest.isRunning === false) {
+      sessionState = sessionStateReducer(sessionState, { type: 'run/idle' })
+      if (streamingState.isStreaming || streamingState.streamingMessage) {
+        streamingState = INITIAL_STREAMING_STATE
+      }
+    } else if (rest.isRunning === true && !sessionState.agentRunning) {
+      sessionState = sessionStateReducer(sessionState, {
+        type: 'run/started',
+        phase: sessionState.agentPhase || { kind: 'waiting_model' },
+      })
+    }
+    const next = {
+      ...thread,
+      ...rest,
+      ...(Array.isArray(activeTools)
+        ? {
+          toolSelection: {
+            ...(thread.toolSelection || {}),
+            tools: activeTools,
+          },
+        }
+        : {}),
+      sessionState,
+      streamingState,
+    }
+    if (rest.isRunning === true) {
+      next.startedAt = thread.startedAt || Date.now()
+      next.lastAbortAt = null
+      next.lastRunAborted = false
+    } else if (rest.isRunning === false) {
+      next.startedAt = null
+    }
+    return next
   })
 }
 
@@ -246,12 +443,16 @@ async function loadArtifactsForThread(threadId, options = {}) {
 }
 
 async function refreshSnapshotIntoThread(threadId, options = {}) {
-  const snapshot = await getSession(threadId, {
-    tail: 50,
-    deferThinking: true,
-    deferMedia: true,
-  })
+  const [snapshot, state] = await Promise.all([
+    getSession(threadId, {
+      tail: 50,
+      deferThinking: true,
+      deferMedia: true,
+    }),
+    getAgentState(threadId).catch(() => null),
+  ])
   applySnapshot(threadId, snapshot, { force: Boolean(options.force) })
+  if (state) applyRuntimeState(threadId, state)
   return snapshot
 }
 
@@ -323,6 +524,35 @@ function removeOptimisticMessage(threadId, optimisticKey) {
   })
 }
 
+function clearThreadQueue(threadId, recall) {
+  updateThread(threadId, (thread) => {
+    const messages = removeOptimisticQueueMessages(
+      thread.sessionState.messages,
+      recall?.texts || [],
+    )
+    let sessionState = thread.sessionState
+    if (messages !== thread.sessionState.messages) {
+      sessionState = sessionStateReducer(thread.sessionState, {
+        type: 'messages/update',
+        update: messages,
+      })
+    }
+    const pendingStillPresent = Boolean(
+      thread.pendingPromptKey
+      && messages.some((message) => (
+        message?.role === 'user'
+        && userMessageKey(message) === thread.pendingPromptKey
+      )),
+    )
+    return {
+      ...thread,
+      queued: emptyQueuedState(),
+      sessionState,
+      pendingPromptKey: pendingStillPresent ? thread.pendingPromptKey : null,
+    }
+  })
+}
+
 function setOptimisticAttachments(threadId, optimisticKey, attachments) {
   if (!Array.isArray(attachments) || attachments.length === 0) return
   updateThread(threadId, (thread) => {
@@ -372,27 +602,16 @@ async function readPromptImages(attachments) {
   return images
 }
 
-function normalizeSessionModel(model) {
-  if (!model || typeof model !== 'object') return null
-  const provider = model.provider || model.providerId || null
-  const modelId = model.modelId || model.model_id || model.id || null
-  if (!provider && !modelId) return null
-  return {
-    provider,
-    modelId,
-    ...(model.name ? { name: model.name } : {}),
-  }
-}
-
 function handleAgentEvent(threadId, rawEvent) {
   const event = toClientAgentEvent(rawEvent)
   if (!event) return
+  invalidateSessionView(threadId)
   switch (event.type) {
     case 'connected':
+      applyRuntimeState(threadId, event)
       updateThread(threadId, (thread) => ({
         ...thread,
         connectionStatus: 'open',
-        ...(event.running !== undefined ? { isRunning: Boolean(event.running) } : {}),
       }))
       break
 
@@ -405,6 +624,8 @@ function handleAgentEvent(threadId, rawEvent) {
         ...thread,
         isRunning: true,
         startedAt: thread.startedAt || Date.now(),
+        lastAbortAt: null,
+        lastRunAborted: false,
         error: null,
         retry: null,
       }))
@@ -412,18 +633,24 @@ function handleAgentEvent(threadId, rawEvent) {
         type: 'run/started',
         phase: { kind: 'waiting_model' },
       })
+      rememberStreamingState(threadId)
       break
 
     case 'message_start': {
       const role = event.message?.role
       if (role === 'assistant') {
-        dispatchStream(threadId, { type: 'start' })
+        if (event.message && typeof event.message === 'object') {
+          dispatchStream(threadId, { type: 'snapshot', message: event.message })
+        } else {
+          dispatchStream(threadId, { type: 'start' })
+        }
         updateThread(threadId, (thread) => ({
           ...thread,
           isRunning: true,
           startedAt: thread.startedAt || Date.now(),
           retry: null,
         }))
+        rememberStreamingState(threadId)
       }
       break
     }
@@ -437,6 +664,7 @@ function handleAgentEvent(threadId, rawEvent) {
         isRunning: true,
         startedAt: thread.startedAt || Date.now(),
       }))
+      rememberStreamingState(threadId)
       break
     }
 
@@ -446,6 +674,11 @@ function handleAgentEvent(threadId, rawEvent) {
       if (message.role === 'assistant') {
         dispatchSession(threadId, { type: 'messages/append', message })
         dispatchStream(threadId, { type: 'reset' })
+        streamingCache.delete(threadId)
+        updateThread(threadId, (thread) => (
+          thread.retry ? { ...thread, retry: null } : thread
+        ))
+        void refreshRuntimeState(threadId)
       } else if (message.role === 'toolResult' || message.toolCallId) {
         dispatchSession(threadId, { type: 'messages/append', message })
       } else if (message.role === 'user') {
@@ -453,16 +686,25 @@ function handleAgentEvent(threadId, rawEvent) {
           ? message.content.trim().length > 0
           : Array.isArray(message.content) && message.content.length > 0
         if (hasContent) {
+          const delivered = {
+            ...message,
+            timestamp: message.timestamp ?? Date.now(),
+          }
+          const deliveredKey = userMessageKey(delivered)
           updateThread(threadId, (thread) => {
+            const pendingMatches = Boolean(
+              thread.pendingPromptKey && thread.pendingPromptKey === deliveredKey,
+            )
             const sessionState = sessionStateReducer(thread.sessionState, {
               type: 'messages/deliverUser',
               optimisticKey: thread.pendingPromptKey,
-              delivered: {
-                ...message,
-                timestamp: message.timestamp ?? Date.now(),
-              },
+              delivered,
             })
-            return { ...thread, sessionState, pendingPromptKey: null }
+            return {
+              ...thread,
+              sessionState,
+              pendingPromptKey: pendingMatches ? null : thread.pendingPromptKey,
+            }
           })
         }
       } else if (message.role === 'custom') {
@@ -488,6 +730,7 @@ function handleAgentEvent(threadId, rawEvent) {
         isRunning: true,
         startedAt: thread.startedAt || Date.now(),
       }))
+      rememberStreamingState(threadId)
       break
 
     case 'tool_execution_update':
@@ -498,6 +741,7 @@ function handleAgentEvent(threadId, rawEvent) {
         result: event.partialResult,
         progress: event.partialResult?.details?.progress,
       })
+      rememberStreamingState(threadId)
       break
 
     case 'tool_execution_end':
@@ -508,19 +752,13 @@ function handleAgentEvent(threadId, rawEvent) {
         isError: event.isError,
         durationMs: event.durationMs,
       })
+      rememberStreamingState(threadId)
       break
 
     case 'queue_update':
       updateThread(threadId, (thread) => ({
         ...thread,
-        queued: {
-          steering: Array.isArray(event.queuedMessages?.steering)
-            ? event.queuedMessages.steering
-            : [],
-          followUp: Array.isArray(event.queuedMessages?.followUp)
-            ? event.queuedMessages.followUp
-            : [],
-        },
+        queued: mergeQueueState(thread.queued, event),
       }))
       break
 
@@ -531,6 +769,12 @@ function handleAgentEvent(threadId, rawEvent) {
         process: event.process,
         timestamp: Date.now(),
       })
+      break
+
+    case 'session_info_changed':
+      if (typeof event.name === 'string' && event.name.trim()) {
+        updateThread(threadId, (thread) => ({ ...thread, title: event.name.trim() }))
+      }
       break
 
     case 'compaction_start':
@@ -544,6 +788,7 @@ function handleAgentEvent(threadId, rawEvent) {
         error: event.errorMessage || null,
         result: event.result ?? null,
       })
+      void refreshRuntimeState(threadId)
       break
 
     case 'retry_scheduled':
@@ -567,7 +812,7 @@ function handleAgentEvent(threadId, rawEvent) {
           turn: event.turn,
           message: event.message,
           createdAt: event.createdAt,
-          files: Array.isArray(event.files) ? event.files : [],
+          ...(Array.isArray(event.files) ? { files: event.files } : {}),
         }
         const nextCheckpoints = [
           ...thread.turnCheckpoints.filter((item) => (
@@ -613,16 +858,19 @@ function handleAgentEvent(threadId, rawEvent) {
 
     case 'agent_end':
       dispatchSession(threadId, { type: 'run/settled' })
+      streamingCache.delete(threadId)
       updateThread(threadId, (thread) => ({
         ...thread,
         isRunning: false,
         isSending: false,
         startedAt: null,
         lastFinishedAt: Date.now(),
+        lastRunAborted: event.aborted === true || Boolean(thread.lastAbortAt),
         retry: null,
-        queued: { steering: [], followUp: [] },
+        queued: emptyQueuedState(),
         streamingState: INITIAL_STREAMING_STATE,
       }))
+      void refreshRuntimeState(threadId)
       scheduleArtifactsRefresh(threadId, 800)
       break
 
@@ -643,19 +891,36 @@ export const useThreadStore = create((set, get) => ({
     if (prevController) prevController.abort()
     const controller = new AbortController()
     initControllers.set(threadId, controller)
-    const isFirstLoad = !existing?.initialized
+    const hasLoadedContent = Boolean(
+      existing?.initialized && existing.sessionState?.messages?.length > 0,
+    )
+    if (!hasLoadedContent) {
+      const cached = sessionViewCache.get(threadId)
+      if (cached) {
+        applySnapshot(threadId, cached, { force: true, fromCache: true })
+      }
+    }
+    restoreStreamingState(threadId)
+    const isFirstLoad = !get().threads[threadId]?.initialized
     if (isFirstLoad) {
       updateThread(threadId, (thread) => ({ ...thread, isLoading: true }))
     }
     ;(async () => {
       try {
-        const snapshot = await getSession(threadId, {
-          tail: 50,
-          deferThinking: true,
-          deferMedia: true,
-        })
+        const [snapshot, state] = await Promise.all([
+          getSession(threadId, {
+            tail: 50,
+            deferThinking: true,
+            deferMedia: true,
+          }),
+          getAgentState(threadId).catch(() => null),
+        ])
         if (controller.signal.aborted) return
-        applySnapshot(threadId, snapshot, { force: !existing?.snapshotRevision })
+        const latestThread = get().threads[threadId]
+        applySnapshot(threadId, snapshot, {
+          force: !latestThread?.snapshotRevision,
+        })
+        if (state) applyRuntimeState(threadId, state)
         ensureSubscription(threadId)
         void loadArtifactsForThread(threadId)
       } catch (error) {
@@ -693,6 +958,8 @@ export const useThreadStore = create((set, get) => ({
     if (controller) controller.abort()
     initControllers.delete(threadId)
     removeSubscription(threadId)
+    invalidateSessionView(threadId)
+    streamingCache.delete(threadId)
     const timer = artifactTimers.get(threadId)
     if (timer) {
       clearTimeout(timer)
@@ -753,6 +1020,47 @@ export const useThreadStore = create((set, get) => ({
     return result
   },
 
+  forkThread: async (threadId, options = {}) => {
+    if (!threadId) throw new Error('sessionId is required')
+    return forkSession(threadId, {
+      mode: options.mode || 'branch',
+      ...(options.entryId ? { entryId: options.entryId } : {}),
+      ...(options.title ? { title: options.title } : {}),
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+    })
+  },
+
+  switchLeaf: async (threadId, leafId) => {
+    if (!threadId) throw new Error('sessionId is required')
+    if (!leafId) throw new Error('leafId is required')
+    const thread = get().threads[threadId]
+    if (thread?.isRunning) {
+      const error = new Error(translate('chat.branch.busy'))
+      error.code = 'session_busy'
+      error.status = 409
+      throw error
+    }
+    const result = await setSessionLeaf(threadId, leafId)
+    await refreshSnapshotIntoThread(threadId, { force: true })
+    void loadArtifactsForThread(threadId, { force: true })
+    return result
+  },
+
+  setSessionName: async (threadId, name) => {
+    const title = String(name ?? '').trim()
+    if (!title) throw new Error('name is required')
+    const result = await sendAgentCommand(threadId, {
+      type: 'setSessionName',
+      name: title,
+    })
+    updateThread(threadId, (thread) => ({
+      ...thread,
+      title: result?.data?.name || title,
+      error: null,
+    }))
+    return result
+  },
+
   deleteThreadSession: async (threadId) => {
     const result = await deleteSession(threadId)
     get().clearThread(threadId)
@@ -765,14 +1073,17 @@ export const useThreadStore = create((set, get) => ({
       llm_model_id: llmModelId,
     })
     const model = normalizeSessionModel(result?.data?.model)
+    const fallback = result?.data?.modelFallback === true || model?.fallback === true
     updateThread(threadId, (thread) => ({
       ...thread,
       llmModelId,
       sessionModel: model || thread.sessionModel,
+      modelFallback: fallback,
       effectiveModelId: model?.modelId || thread.effectiveModelId,
       effectiveModelName: model?.name || thread.effectiveModelName,
       error: null,
     }))
+    void refreshRuntimeState(threadId)
     return result
   },
 
@@ -792,22 +1103,89 @@ export const useThreadStore = create((set, get) => ({
   setTools: async (threadId, toolNames, preset) => {
     const result = await sendAgentCommand(threadId, {
       type: 'setTools',
-      tool_names: toolNames,
+      tool_names: Array.isArray(toolNames) ? toolNames : [],
       ...(preset ? { preset } : {}),
     })
+    const data = result?.data || {}
+    const active = Array.isArray(data.active)
+      ? data.active
+      : (Array.isArray(data.tools) ? data.tools : (Array.isArray(toolNames) ? toolNames : []))
     updateThread(threadId, (thread) => ({
       ...thread,
       toolSelection: {
-        preset: result?.data?.preset ?? preset ?? thread.toolSelection?.preset,
-        tools: result?.data?.tools ?? toolNames,
+        preset: data.preset ?? preset ?? thread.toolSelection?.preset ?? null,
+        tools: active,
       },
       error: null,
     }))
+    void refreshRuntimeState(threadId)
+    return result
+  },
+
+  abortCompaction: async (threadId) => {
+    const result = await sendAgentCommand(threadId, { type: 'abortCompaction' })
+    void refreshRuntimeState(threadId)
+    return result
+  },
+
+  refreshThreadState: async (threadId) => refreshRuntimeState(threadId),
+
+  setBackend: async (threadId, backend) => {
+    if (!threadId) throw new Error('sessionId is required')
+    const next = String(backend ?? '').trim()
+    if (!next) throw new Error('backend is required')
+    const current = get().threads[threadId]
+    if (current?.isRunning || current?.isCompacting || current?.sessionState?.isCompacting) {
+      const error = new Error(translate('chat.backend.busy'))
+      error.code = 'session_busy'
+      error.status = 409
+      throw error
+    }
+    const result = await sendAgentCommand(threadId, {
+      type: 'setBackend',
+      backend: next,
+    })
+    const selected = result?.data?.backend || next
+    updateThread(threadId, (thread) => ({
+      ...thread,
+      backend: selected,
+      error: null,
+    }))
+    try {
+      await refreshSnapshotIntoThread(threadId, { force: false })
+    } catch {
+      await refreshRuntimeState(threadId)
+    }
     return result
   },
 
   abort: async (threadId) => {
-    return sendAgentCommand(threadId, { type: 'abort' })
+    if (threadId) {
+      updateThread(threadId, (thread) => ({
+        ...thread,
+        lastAbortAt: Date.now(),
+        lastRunAborted: true,
+      }))
+    }
+    try {
+      const response = await sendAgentCommand(threadId, { type: 'abort' })
+      const data = response?.data && typeof response.data === 'object'
+        ? response.data
+        : response
+      if (data?.aborted) {
+        clearThreadQueue(threadId, normalizeClearQueueResponse(data))
+      }
+      return response
+    } catch (error) {
+      if (threadId) {
+        updateThread(threadId, (thread) => ({
+          ...thread,
+          lastAbortAt: null,
+          lastRunAborted: false,
+        }))
+      }
+      throw error
+    }
   },
 
   compact: async (threadId, customInstructions) => {
@@ -817,8 +1195,35 @@ export const useThreadStore = create((set, get) => ({
     })
   },
 
+  setAutoCompaction: async (threadId, enabled) => {
+    const result = await sendAgentCommand(threadId, {
+      type: 'setAutoCompaction',
+      enabled: Boolean(enabled),
+    })
+    const next = typeof result?.data?.enabled === 'boolean'
+      ? result.data.enabled
+      : Boolean(enabled)
+    updateThread(threadId, (thread) => ({
+      ...thread,
+      autoCompaction: next,
+      error: null,
+    }))
+    return result
+  },
+
   clearQueue: async (threadId) => {
-    return sendAgentCommand(threadId, { type: 'clearQueue' })
+    const response = await sendAgentCommand(threadId, { type: 'clearQueue' })
+    const recall = normalizeClearQueueResponse(response)
+    clearThreadQueue(threadId, recall)
+    return recall
+  },
+
+  recallQueued: async (threadId, options = {}) => {
+    const recall = await get().clearQueue(threadId)
+    if (recall.text && typeof options.onRecall === 'function') {
+      options.onRecall(recall.text, recall)
+    }
+    return recall
   },
 
   sendMessage: async (threadKey, options = {}) => {
@@ -836,7 +1241,27 @@ export const useThreadStore = create((set, get) => ({
       onThreadCreated,
       onClearAttach,
       onFillToInput,
+      reuseUserMessage = false,
     } = options
+    const sendCommand = options.sendAgentCommand || options.sendCommand || sendAgentCommand
+    const fetchAgentState = options.getAgentState || options.fetchAgentState || getAgentState
+    const fetchSessionSnapshot = options.getSession || options.fetchSession || getSession
+    const createSessionFn = options.createSession || createSession
+    const uploadFiles = options.uploadSessionFiles || uploadSessionFiles
+    const deleteSessionFn = options.deleteSession || deleteSession
+    const waitForSubscriptionFn = options.waitForSubscription || waitForSubscription
+    const sendTimeoutMs = Number.isFinite(options.sendTimeoutMs)
+      ? Math.max(0, options.sendTimeoutMs)
+      : (Number.isFinite(options.timeoutMs) ? Math.max(0, options.timeoutMs) : 30000)
+    const recoveryTimeoutMs = Number.isFinite(options.recoveryTimeoutMs)
+      ? Math.max(0, options.recoveryTimeoutMs)
+      : 10000
+    const recoveryAttempts = Number.isFinite(options.recoveryAttempts)
+      ? Math.max(1, options.recoveryAttempts)
+      : 2
+    const recoveryDelayMs = Number.isFinite(options.recoveryDelayMs)
+      ? Math.max(0, options.recoveryDelayMs)
+      : 150
     const trimmedText = String(text ?? '')
     if (!trimmedText.trim() && attachments.length === 0) return { ok: false }
     const isDraft = !threadKey || threadKey === DRAFT_THREAD_KEY
@@ -865,10 +1290,24 @@ export const useThreadStore = create((set, get) => ({
     const optimisticKey = userMessageKey(optimistic)
 
     const threadBefore = get().threads[targetKey] || createDefaultThread(targetKey)
-    const optimisticState = sessionStateReducer(threadBefore.sessionState, {
-      type: 'messages/append',
-      message: optimistic,
+    const baselineCount = countMatchingUserMessages(threadBefore.sessionState.messages, {
+      key: optimisticKey,
+      text: trimmedText,
     })
+    const reusedMessage = reuseUserMessage
+      ? findLastMatchingUserMessage(threadBefore.sessionState.messages, {
+        key: optimisticKey,
+        text: trimmedText,
+      })
+      : null
+    const reusedExisting = Boolean(reusedMessage)
+    const optimisticState = reusedExisting
+      ? threadBefore.sessionState
+      : sessionStateReducer(threadBefore.sessionState, {
+        type: 'messages/append',
+        message: optimistic,
+      })
+    invalidateSessionView(targetKey)
     updateThread(targetKey, (thread) => ({
       ...thread,
       sessionState: optimisticState,
@@ -878,11 +1317,29 @@ export const useThreadStore = create((set, get) => ({
       ...(isDraft ? { cwd: cwd || thread.cwd, projectId: projectId ?? thread.projectId, projectName: projectName ?? thread.projectName } : {}),
     }))
 
+    const clearOptimistic = (id) => {
+      if (reusedExisting) {
+        updateThread(id, (thread) => ({
+          ...thread,
+          pendingPromptKey: thread.pendingPromptKey === optimisticKey ? null : thread.pendingPromptKey,
+          isSending: false,
+        }))
+        return
+      }
+      removeOptimisticMessage(id, optimisticKey)
+      updateThread(id, (thread) => ({
+        ...thread,
+        pendingPromptKey: thread.pendingPromptKey === optimisticKey ? null : thread.pendingPromptKey,
+        isSending: false,
+      }))
+    }
+
     const rollbackDraft = (error) => {
-      removeOptimisticMessage(DRAFT_THREAD_KEY, optimisticKey)
+      clearOptimistic(DRAFT_THREAD_KEY)
       updateThread(DRAFT_THREAD_KEY, (thread) => ({
         ...thread,
         isSending: false,
+        pendingPromptKey: thread.pendingPromptKey === optimisticKey ? null : thread.pendingPromptKey,
         error: {
           code: error?.code || 'prompt_rejected',
           message: error?.message || translate('chat.errorSend'),
@@ -904,7 +1361,7 @@ export const useThreadStore = create((set, get) => ({
           thinkingLevel,
           type: 'ensure_session',
         })
-        created = await createSession(payload)
+        created = await createSessionFn(payload)
         sessionId = created?.sessionId || created?.session_id
         if (!sessionId) throw new Error(translate('chat.errorCreateThread'))
         createdNew = true
@@ -913,18 +1370,18 @@ export const useThreadStore = create((set, get) => ({
       let uploaded = []
       if (attachments.length > 0) {
         try {
-          uploaded = await uploadSessionFiles(sessionId, attachments)
+          uploaded = await uploadFiles(sessionId, attachments)
         } catch (error) {
           if (createdNew) {
             try {
-              await deleteSession(sessionId)
+              await deleteSessionFn(sessionId)
             } catch {
               // best-effort cleanup
             }
           }
           if (isDraft) rollbackDraft(error)
           else {
-            removeOptimisticMessage(sessionId, optimisticKey)
+            clearOptimistic(sessionId)
             updateThread(sessionId, (thread) => ({
               ...thread,
               error: { code: error?.code || 'upload_failed', message: error?.message || translate('chat.errorUpload', { name: attachments.map((item) => item.name || item.file?.name).filter(Boolean).join(', ') }) },
@@ -946,14 +1403,14 @@ export const useThreadStore = create((set, get) => ({
       } catch (error) {
         if (createdNew) {
           try {
-            await deleteSession(sessionId)
+            await deleteSessionFn(sessionId)
           } catch {
             // ignore
           }
         }
         if (isDraft) rollbackDraft(error)
         else {
-          removeOptimisticMessage(sessionId, optimisticKey)
+          clearOptimistic(sessionId)
           updateThread(sessionId, (thread) => ({
             ...thread,
             error: { code: 'attachment_read_failed', message: error?.message || translate('chat.errorUpload', { name: '' }) },
@@ -994,30 +1451,21 @@ export const useThreadStore = create((set, get) => ({
       }
 
       ensureSubscription(sessionId)
+      await waitForSubscriptionFn(`agent:${sessionId}`, 3000).catch(() => false)
       const currentThread = get().threads[sessionId] || createDefaultThread(sessionId)
       const command = buildPromptCommand({
         text: trimmedText,
         images,
         attachments: uploadedToPromptAttachments(uploaded),
-        streamingBehavior: streamingBehavior || (currentThread.isRunning ? 'followUp' : undefined),
+        streamingBehavior: resolveStreamingBehavior({
+          requested: streamingBehavior,
+          isRunning: currentThread.isRunning,
+        }),
       })
       const sentAt = Date.now()
-      const response = await sendAgentCommand(sessionId, command)
 
-      updateThread(sessionId, (thread) => {
-        const endedDuringSend = Boolean(thread.lastFinishedAt && thread.lastFinishedAt >= sentAt)
-        return {
-          ...thread,
-          isSending: false,
-          pendingPromptKey: thread.pendingPromptKey === optimisticKey ? null : thread.pendingPromptKey,
-          error: null,
-          isRunning: endedDuringSend ? thread.isRunning : true,
-          startedAt: endedDuringSend ? thread.startedAt : (thread.startedAt || sentAt),
-        }
-      })
-      onClearAttach?.()
-
-      if (createdNew) {
+      const notifyCreated = () => {
+        if (!createdNew) return
         const resultThread = createResultToThread(created, {
           text: trimmedText,
           cwd,
@@ -1033,13 +1481,108 @@ export const useThreadStore = create((set, get) => ({
           : null
         if (threadForList) onThreadCreated?.(threadForList)
       }
+
+      const rollbackRejected = async (error) => {
+        if (isDraft) {
+          if (createdNew && sessionId) {
+            try {
+              await deleteSessionFn(sessionId)
+            } catch {
+              // ignore
+            }
+            get().clearThread(sessionId)
+            rollbackDraft(error)
+          } else {
+            rollbackDraft(error)
+          }
+        } else {
+          clearOptimistic(sessionId)
+          updateThread(sessionId, (thread) => ({
+            ...thread,
+            isSending: false,
+            pendingPromptKey: thread.pendingPromptKey === optimisticKey ? null : thread.pendingPromptKey,
+            error: {
+              code: error?.code || (error?.status === 409 ? 'session_busy' : 'prompt_rejected'),
+              message: error?.message || translate('chat.errorSend'),
+            },
+          }))
+          onFillToInput?.(trimmedText)
+        }
+        return { ok: false, error, restoredText: trimmedText }
+      }
+
+      let response = null
+      let failure = null
+      let outcome = 'accepted'
+      try {
+        response = await withTimeout(
+          Promise.resolve().then(() => sendCommand(sessionId, command)),
+          sendTimeoutMs,
+        )
+        outcome = classifyPromptResponse(response)
+      } catch (error) {
+        failure = error
+        outcome = classifyPromptError(error) === 'rejected' ? 'rejected' : 'uncertain'
+      }
+
+      if (outcome !== 'accepted') {
+        const recovery = await recoverPromptConfirmation({
+          sessionId,
+          text: trimmedText,
+          optimisticKey,
+          baselineCount,
+          sentAt,
+          getState: typeof fetchAgentState === 'function' ? fetchAgentState : undefined,
+          getSession: typeof fetchSessionSnapshot === 'function' ? fetchSessionSnapshot : undefined,
+          timeoutMs: recoveryTimeoutMs,
+          attempts: outcome === 'rejected' ? 1 : recoveryAttempts,
+          delayMs: recoveryDelayMs,
+        })
+        if (recovery.confirmed) {
+          updateThread(sessionId, (thread) => {
+            const endedDuringSend = Boolean(thread.lastFinishedAt && thread.lastFinishedAt >= sentAt)
+            return {
+              ...thread,
+              isSending: false,
+              error: null,
+              isRunning: endedDuringSend ? thread.isRunning : true,
+              startedAt: endedDuringSend ? thread.startedAt : (thread.startedAt || sentAt),
+            }
+          })
+          onClearAttach?.()
+          notifyCreated()
+          return { ok: true, sessionId, recovered: true }
+        }
+        let rollbackError = failure
+        if (!rollbackError || rollbackError.code === 'prompt_timeout') {
+          rollbackError = Object.assign(
+            new Error(translate('chat.errorPromptNotConfirmed')),
+            { code: outcome === 'rejected' ? 'prompt_rejected' : 'prompt_timeout' },
+          )
+          if (failure) rollbackError.cause = failure
+        }
+        return await rollbackRejected(rollbackError)
+      }
+
+      updateThread(sessionId, (thread) => {
+        const endedDuringSend = Boolean(thread.lastFinishedAt && thread.lastFinishedAt >= sentAt)
+        return {
+          ...thread,
+          isSending: false,
+          error: null,
+          isRunning: endedDuringSend ? thread.isRunning : true,
+          startedAt: endedDuringSend ? thread.startedAt : (thread.startedAt || sentAt),
+        }
+      })
+      onClearAttach?.()
+      notifyCreated()
       void response
       return { ok: true, sessionId }
     } catch (error) {
       if (isDraft) {
         if (createdNew && sessionId) {
           try {
-            await deleteSession(sessionId)
+            await deleteSessionFn(sessionId)
           } catch {
             // ignore
           }
@@ -1049,10 +1592,11 @@ export const useThreadStore = create((set, get) => ({
           rollbackDraft(error)
         }
       } else {
-        removeOptimisticMessage(sessionId, optimisticKey)
+        clearOptimistic(sessionId)
         updateThread(sessionId, (thread) => ({
           ...thread,
           isSending: false,
+          pendingPromptKey: thread.pendingPromptKey === optimisticKey ? null : thread.pendingPromptKey,
           error: {
             code: error?.code || (error?.status === 409 ? 'session_busy' : 'prompt_rejected'),
             message: error?.message || translate('chat.errorSend'),
@@ -1060,7 +1604,7 @@ export const useThreadStore = create((set, get) => ({
         }))
         onFillToInput?.(trimmedText)
       }
-      return { ok: false, error }
+      return { ok: false, error, restoredText: trimmedText }
     }
   },
 }))

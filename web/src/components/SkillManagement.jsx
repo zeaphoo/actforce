@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { ToggleLeft, ToggleRight, Loader2 } from 'lucide-react'
 import { getAuthHeaders } from '../lib/auth'
 import { useLegacyT } from '../lib/legacy'
+import { useI18n } from '../lib/i18n'
 
 /**
  * 技能管理组件
@@ -9,6 +10,7 @@ import { useLegacyT } from '../lib/legacy'
  */
 export function SkillManagement({ onError, onSuccess }) {
   const lt = useLegacyT()
+  const { t } = useI18n()
   const [builtinSkills, setBuiltinSkills] = useState([])
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
@@ -73,6 +75,10 @@ export function SkillManagement({ onError, onSuccess }) {
           {error}
         </div>
       )}
+
+      <p className="text-[12px] leading-5 text-muted-foreground">
+        {t('admin.skillsScopeHint')}
+      </p>
 
       <BuiltinSkillsTab
         skills={builtinSkills}

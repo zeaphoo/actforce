@@ -1,6 +1,4 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { FileWarning, Loader2 } from 'lucide-react'
 const CsvPreview = lazy(() => import('../CsvPreview'))
 const ExcelPreview = lazy(() => import('../ExcelPreview'))
@@ -18,6 +16,7 @@ function PreviewFallback() {
 }
 import { getAuthHeaders } from '../../lib/auth'
 import { useI18n } from '../../lib/i18n'
+import { MarkdownBody } from '../chat/MarkdownBody'
 
 const IMAGE = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'])
 const VIDEO = new Set(['mp4', 'webm', 'ogg', 'mov', 'm4v'])
@@ -144,7 +143,7 @@ export function FilePreviewPane({ name, url, mime, className = '', compact = fal
     } else if (isMarkdown) {
       body = (
         <div className="prose prose-sm max-w-none p-4 prose-headings:font-semibold prose-h1:text-[16px] prose-h2:text-[14px] prose-h3:text-[13px] prose-p:text-[12px] prose-p:leading-5 dark:prose-invert">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+          <MarkdownBody text={text} />
         </div>
       )
     } else {

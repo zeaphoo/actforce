@@ -12,10 +12,13 @@ test('frozen contract enums cover wire events, commands and artifact fields', ()
       'abortCompaction',
       'clearQueue',
       'compact',
+      'clone',
+      'forkBranch',
       'followUp',
       'getState',
       'getSubagentResult',
       'getTools',
+      'navigateTree',
       'prompt',
       'resumeSubagent',
       'setAutoCompaction',
@@ -42,4 +45,8 @@ test('frozen contract enums cover wire events, commands and artifact fields', ()
   assert.ok(types.TURN_CHECKPOINT_FIELDS.includes('afterEntryId'))
   assert.equal(Object.isFrozen(types.COMMAND_TYPES), true)
   assert.equal(Object.isFrozen(types.CUSTOM_TYPES), true)
+  assert.equal(types.getBackendCapabilities('quickpi').compaction, true)
+  assert.equal(types.getBackendCapabilities('agentcore').compaction, false)
+  assert.equal(types.getBackendCapabilities('agentcore').toolCatalog, false)
+  assert.equal(types.getBackendCapabilities('unknown').queue, false)
 })

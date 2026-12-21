@@ -7,18 +7,79 @@
  * channel-specific stream modules under `lib/stream/` are untouched.
  */
 
+import { createSharedStream } from './shared-stream.js'
+import {
+  MAX_RECENT_EVENTS,
+  MAX_RECENT_GAPS,
+  appendRecentEvent,
+  appendRecentGap,
+  normalizeConnectionSnapshot,
+  summarizeStreamEvent,
+} from './connection-diagnostics.js'
+
 const PROTOCOL_VERSION = 1
 
+let stream = null
 let socket = null
 let socketStatus = 'idle'
 let protocolReady = false
+let transportOpen = false
 let reconnectAttempt = 0
+let reconnectCount = 0
 let reconnectTimer = null
 let nextSubId = 1
+let nextCommandId = 1
 let closing = false
 
-/** channel -> { channel, id, cursor, lastSeq, connectedOnce, listeners:Set } */
+export class BusUnavailable extends Error {
+  constructor(message = 'The stream bus is not available') {
+    super(message)
+    this.name = 'BusUnavailable'
+  }
+}
+
+/** requestId -> { resolve, reject, timer } for WebSocket agent commands. */
+const pendingCommands = new Map()
+
+/** channel -> { channel, id, cursor, lastSeq, connectedOnce, subscribed, waiters, listeners:Set } */
 const channels = new Map()
+/** Bounded, redacted diagnostics for the debug panel (read-only). */
+let recentEvents = []
+let recentGaps = []
+
+function snapshotStatus() {
+  if (closing) return 'closed'
+  if (socketStatus === 'idle') return 'closed'
+  if (reconnectTimer && socketStatus !== 'open') return 'reconnecting'
+  if (socketStatus === 'connecting' || socketStatus === 'open' || socketStatus === 'reconnecting') {
+    return socketStatus
+  }
+  return 'closed'
+}
+
+function currentSharedMode() {
+  const role = stream?.status?.().role
+  if (role === 'leader' || role === 'follower' || role === 'direct' || role === 'pending' || role === 'worker') {
+    return role
+  }
+  return 'none'
+}
+
+function recordEvent(frame) {
+  recentEvents = appendRecentEvent(
+    recentEvents,
+    summarizeStreamEvent(frame),
+    MAX_RECENT_EVENTS,
+  )
+}
+
+function recordGap(entry) {
+  recentGaps = appendRecentGap(
+    recentGaps,
+    { time: Date.now(), ...entry },
+    MAX_RECENT_GAPS,
+  )
+}
 
 function streamUrl() {
   if (typeof window === 'undefined' || !window.location) return ''
@@ -26,11 +87,60 @@ function streamUrl() {
   return `${scheme}://${window.location.host}/stream`
 }
 
-function send(frame) {
-  if (!socket || socket.readyState !== 1) return false
+function ensureStream() {
+  if (stream) return stream
+  stream = createSharedStream({
+    url: streamUrl,
+    onOpen: handleTransportOpen,
+    onMessage: handleTransportMessage,
+    onClose: handleTransportClose,
+    onError: handleTransportError,
+  })
+  return stream
+}
+
+function handleTransportOpen() {
+  if (closing) return
+  transportOpen = true
+  if (!socket) socket = ensureStream()
+  send({ op: 'hello', protocol: PROTOCOL_VERSION })
+}
+
+function handleTransportMessage(data) {
+  if (closing) return
   try {
-    socket.send(JSON.stringify(frame))
-    return true
+    handleFrame(JSON.parse(data))
+  } catch {
+    // Ignore malformed frames.
+  }
+}
+
+function handleTransportClose() {
+  if (closing) return
+  transportOpen = false
+  socket = null
+  protocolReady = false
+  setStatus('closed')
+  for (const entry of channels.values()) {
+    entry.id = 0
+    entry.cursor = null
+    entry.subscribed = false
+    settleWaiters(entry, false)
+    notify(entry, 'onDisconnected', { reason: 'closed' })
+  }
+  rejectPendingCommands('The stream bus connection closed')
+  if (channels.size > 0) scheduleReconnect()
+}
+
+function handleTransportError() {
+  // The shared transport handles closing the underlying socket; the close
+  // callback drives reconnect/resync.
+}
+
+function send(frame) {
+  if (!socket || !transportOpen || !stream) return false
+  try {
+    return stream.send(JSON.stringify(frame)) !== false
   } catch {
     return false
   }
@@ -63,8 +173,32 @@ function notify(entry, method, ...args) {
   return Promise.allSettled(callbacks)
 }
 
+function settleWaiters(entry, ok) {
+  const waiters = entry.waiters || []
+  entry.waiters = []
+  for (const waiter of waiters) {
+    try {
+      waiter(ok)
+    } catch {
+      // ignore waiter failures
+    }
+  }
+}
+
+function rejectPendingCommands(message) {
+  for (const [id, pending] of [...pendingCommands.entries()]) {
+    pendingCommands.delete(id)
+    if (pending.timer) clearTimeout(pending.timer)
+    const error = new Error(message)
+    error.code = 'bus_error'
+    error.status = 0
+    pending.reject(error)
+  }
+}
+
 function sendSub(entry, cursor) {
   entry.id = nextSubId++
+  entry.subscribed = false
   send({
     op: 'sub',
     id: entry.id,
@@ -82,6 +216,7 @@ async function resubscribeAll() {
         // page to refresh its snapshot from REST before subscribing live.
         entry.lastSeq = 0
         entry.cursor = null
+        recordGap({ kind: 'resync', channel: entry.channel, reason: 'reconnect' })
         await notify(entry, 'onResync', { reason: 'reconnect' })
       } else {
         entry.connectedOnce = true
@@ -115,6 +250,8 @@ function handleFrame(frame) {
     case 'sub_ok': {
       for (const entry of channels.values()) {
         if (entry.id === frame.id) {
+          entry.subscribed = true
+          settleWaiters(entry, true)
           notify(entry, 'onSubOk', frame)
           break
         }
@@ -124,6 +261,8 @@ function handleFrame(frame) {
     case 'sub_err': {
       for (const entry of channels.values()) {
         if (entry.id === frame.id) {
+          entry.subscribed = false
+          settleWaiters(entry, false)
           notify(entry, 'onSubError', frame)
           break
         }
@@ -139,6 +278,7 @@ function handleFrame(frame) {
         entry.lastSeq = seq
         entry.cursor = seq
       }
+      recordEvent(frame)
       for (const listener of entry.listeners) {
         try {
           listener.onEvent?.(frame.data, seq)
@@ -149,6 +289,13 @@ function handleFrame(frame) {
       break
     }
     case 'gap': {
+      recordGap({
+        kind: 'gap',
+        channel: frame.channel,
+        reason: frame.reason,
+        from: frame.from,
+        to: frame.to,
+      })
       const entry = channels.get(frame.channel)
       if (entry) void handleGap(entry, frame)
       break
@@ -158,6 +305,17 @@ function handleFrame(frame) {
       break
     case 'pong':
       break
+    case 'cmd_result': {
+      const pending = pendingCommands.get(frame.id)
+      if (!pending) break
+      pendingCommands.delete(frame.id)
+      if (pending.timer) clearTimeout(pending.timer)
+      pending.resolve({
+        status: Number(frame.status ?? 500),
+        body: frame.body,
+      })
+      break
+    }
     default:
       break
   }
@@ -167,6 +325,7 @@ function scheduleReconnect() {
   if (closing || reconnectTimer) return
   const delay = Math.min(10_000, 500 * 2 ** reconnectAttempt) + Math.random() * 250
   reconnectAttempt += 1
+  reconnectCount += 1
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null
     connect()
@@ -175,53 +334,22 @@ function scheduleReconnect() {
 
 function connect() {
   if (typeof WebSocket === 'undefined') return
-  if (socket && (socket.readyState === 0 || socket.readyState === 1)) return
+  if (socket && (socketStatus === 'connecting' || socketStatus === 'open' || transportOpen)) return
   if (!streamUrl()) return
   closing = false
   protocolReady = false
+  transportOpen = false
   setStatus('connecting')
-  let ws
+  const shared = ensureStream()
+  socket = shared
   try {
-    ws = new WebSocket(streamUrl())
+    shared.connect(streamUrl())
   } catch {
+    socket = null
+    transportOpen = false
     setStatus('closed')
     scheduleReconnect()
-    return
   }
-  socket = ws
-
-  ws.addEventListener('open', () => {
-    if (socket !== ws) return
-    send({ op: 'hello', protocol: PROTOCOL_VERSION })
-  })
-  ws.addEventListener('message', (event) => {
-    if (socket !== ws) return
-    try {
-      handleFrame(JSON.parse(event.data))
-    } catch {
-      // Ignore malformed frames.
-    }
-  })
-  ws.addEventListener('close', () => {
-    if (socket !== ws) return
-    socket = null
-    protocolReady = false
-    setStatus('closed')
-    for (const entry of channels.values()) {
-      entry.id = 0
-      entry.cursor = null
-      notify(entry, 'onDisconnected', { reason: 'closed' })
-    }
-    if (channels.size > 0) scheduleReconnect()
-  })
-  ws.addEventListener('error', () => {
-    if (socket !== ws) return
-    try {
-      ws.close()
-    } catch {
-      // close handler runs reconnect
-    }
-  })
 }
 
 function ensureChannel(channel, handler) {
@@ -233,6 +361,8 @@ function ensureChannel(channel, handler) {
       cursor: handler?.cursor ?? null,
       lastSeq: 0,
       connectedOnce: false,
+      subscribed: false,
+      waiters: [],
       listeners: new Set(),
     }
     channels.set(channel, entry)
@@ -260,6 +390,8 @@ export function subscribeChannel(channel, handler = {}) {
     entry.listeners.delete(handler)
     if (entry.listeners.size > 0) return
     if (channels.get(channel) === entry) channels.delete(channel)
+    entry.subscribed = false
+    settleWaiters(entry, false)
     if (entry.id && protocolReady) send({ op: 'unsub', id: entry.id })
   }
 }
@@ -273,8 +405,119 @@ export function subscribeSessionStatus(handler) {
   return subscribeChannel('sessions:status', handler)
 }
 
+/**
+ * Resolve once the server has acknowledged the channel subscription (the agent
+ * event bridge is attached before `sub_ok`). Call before sending a prompt so
+ * early stream events cannot be lost.
+ */
+export function waitForSubscription(channel, timeoutMs = 3000) {
+  if (!channel) return Promise.resolve(false)
+  const entry = channels.get(channel)
+  if (!entry) return Promise.resolve(false)
+  if (entry.subscribed) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (ok) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(ok)
+    }
+    const waiter = (ok) => finish(Boolean(ok))
+    entry.waiters = entry.waiters || []
+    entry.waiters.push(waiter)
+    const timer = setTimeout(() => {
+      entry.waiters = (entry.waiters || []).filter((item) => item !== waiter)
+      finish(false)
+    }, timeoutMs)
+  })
+}
+
+/** Whether the WebSocket is open and the server `ready` handshake completed. */
+export function isAgentStreamReady() {
+  return !closing && Boolean(socket && transportOpen && protocolReady)
+}
+
+/**
+ * Send an agent command over the shared WebSocket and wait for `cmd_result`.
+ * Callers should catch `BusUnavailable` to fall back to HTTP only when the
+ * command was never sent (a timeout/close after sending must not be replayed
+ * over HTTP or it could execute twice, e.g. a duplicate prompt).
+ */
+export function requestAgentCommand(sessionId, command, timeoutMs = 15_000) {
+  if (!sessionId) return Promise.reject(new BusUnavailable('sessionId is required'))
+  if (!isAgentStreamReady()) return Promise.reject(new BusUnavailable())
+  const requestId = nextCommandId++
+  return new Promise((resolve, reject) => {
+    const timer = timeoutMs > 0
+      ? setTimeout(() => {
+          pendingCommands.delete(requestId)
+          const error = new Error('The stream bus did not answer in time')
+          error.code = 'bus_error'
+          error.status = 0
+          reject(error)
+        }, timeoutMs)
+      : null
+    pendingCommands.set(requestId, { resolve, reject, timer })
+    const sent = send({
+      op: 'cmd',
+      channel: `agent:${sessionId}`,
+      payload: { ...(command || {}), requestId },
+    })
+    if (!sent) {
+      pendingCommands.delete(requestId)
+      if (timer) clearTimeout(timer)
+      reject(new BusUnavailable())
+    }
+  })
+}
+
 export function streamStatus() {
-  return { status: socketStatus, ready: protocolReady, channels: channels.size }
+  return {
+    status: snapshotStatus(),
+    ready: protocolReady,
+    channels: channels.size,
+    sharedMode: currentSharedMode(),
+    reconnectCount,
+  }
+}
+
+/**
+ * Read-only diagnostics snapshot for the debug panel. Additive API: existing
+ * subscription helpers and `streamStatus()` keep their previous contracts.
+ */
+export function connectionSnapshot() {
+  const shared = stream?.status?.() || {}
+  const channelMap = {}
+  for (const [name, entry] of [...channels.entries()].sort(([left], [right]) =>
+    left.localeCompare(right),
+  )) {
+    channelMap[name] = {
+      channel: name,
+      cursor: entry.cursor,
+      lastSeq: entry.lastSeq,
+      subscribed: entry.subscribed,
+      connectedOnce: entry.connectedOnce,
+    }
+  }
+  const now = Date.now()
+  return normalizeConnectionSnapshot(
+    {
+      at: now,
+      status: snapshotStatus(),
+      ready: protocolReady,
+      sharedMode: currentSharedMode(),
+      reconnectCount,
+      channels: channelMap,
+      events: recentEvents,
+      gaps: recentGaps,
+      shared: {
+        leaderId: shared.leaderId ?? null,
+        tabId: shared.tabId ?? null,
+      },
+    },
+    { now },
+  )
 }
 
 export function closeStream() {
@@ -289,14 +532,19 @@ export function closeStream() {
     entry.lastSeq = 0
     entry.connectedOnce = false
   }
-  if (socket) {
+  transportOpen = false
+  socket = null
+  rejectPendingCommands('The stream bus connection closed')
+  if (stream) {
+    const shared = stream
+    stream = null
     try {
-      socket.close()
+      shared.close()
     } catch {
       // ignore
     }
-    socket = null
   }
   protocolReady = false
   socketStatus = 'idle'
+  reconnectAttempt = 0
 }

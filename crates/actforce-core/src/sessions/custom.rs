@@ -23,6 +23,7 @@ pub const SUBAGENT_STATUS_CUSTOM_TYPE: &str = "actforce:subagent-status";
 pub const SUBAGENT_RESULT_CUSTOM_TYPE: &str = "actforce:subagent-result";
 pub const SUBAGENT_META_CUSTOM_TYPE: &str = "actforce:subagent-meta";
 pub const SUBAGENT_NOTIFICATION_CUSTOM_TYPE: &str = "actforce:subagent-notification";
+pub const COMPACTION_SETTINGS_CUSTOM_TYPE: &str = "actforce:compaction-settings";
 
 // ---------------------------------------------------------------------------
 // Type predicates (new writes are always `actforce:*`; reads tolerate legacy
@@ -57,6 +58,13 @@ pub fn is_checkpoints_type(custom_type: Option<&str>) -> bool {
 
 pub fn is_process_type(custom_type: Option<&str>) -> bool {
     matches!(custom_type, Some("actforce:process"))
+}
+
+pub fn is_compaction_settings_type(custom_type: Option<&str>) -> bool {
+    matches!(
+        custom_type,
+        Some("actforce:compaction-settings" | "pi-star:compaction-settings" | "pi-web:compaction-settings")
+    )
 }
 
 pub fn is_subagent_status_type(custom_type: Option<&str>) -> bool {
@@ -115,6 +123,9 @@ fn canonical_custom_type(custom_type: &str) -> Option<&'static str> {
             Some(CHECKPOINTS_CUSTOM_TYPE)
         }
         "actforce:process" => Some(PROCESS_CUSTOM_TYPE),
+        "actforce:compaction-settings" | "pi-star:compaction-settings" | "pi-web:compaction-settings" => {
+            Some(COMPACTION_SETTINGS_CUSTOM_TYPE)
+        }
         "actforce:subagent-status" | "pi-star:subagent-status" | "pi-web:subagent-status" => {
             Some(SUBAGENT_STATUS_CUSTOM_TYPE)
         }
@@ -216,9 +227,14 @@ pub fn custom_entries(path: &Path, custom_type: &str) -> Result<Vec<Value>> {
             continue;
         }
         match serde_json::from_str::<Value>(&line) {
+            // Both native `custom` entries and pi `custom_message` entries carry
+            // a `customType`; callers like subagent notifications need to find
+            // either representation.
             Ok(value)
-                if value.get("type").and_then(Value::as_str) == Some("custom")
-                    && custom_type_matches(&value, custom_type) =>
+                if matches!(
+                    value.get("type").and_then(Value::as_str),
+                    Some("custom" | "custom_message")
+                ) && custom_type_matches(&value, custom_type) =>
             {
                 entries.push(value);
             }
@@ -239,7 +255,8 @@ pub fn custom_entries_from_slice<'a>(
     entries
         .iter()
         .filter(|entry| {
-            entry_type(entry) == Some("custom") && custom_type_matches(entry, custom_type)
+            matches!(entry_type(entry), Some("custom" | "custom_message"))
+                && custom_type_matches(entry, custom_type)
         })
         .collect()
 }
@@ -398,6 +415,31 @@ pub fn tool_selection_from_entries(
         }
     }
     None
+}
+
+// ---------------------------------------------------------------------------
+// actforce:compaction-settings
+// ---------------------------------------------------------------------------
+
+/// Effective auto-compaction switch from the active branch. Defaults to on.
+pub fn auto_compaction_from_entries(entries: &[Value], leaf_id: Option<&str>) -> bool {
+    for entry in walk_branch_from(entries, leaf_id).into_iter().rev() {
+        if entry_type(entry) != Some("custom") {
+            continue;
+        }
+        let custom_type = entry.get("customType").and_then(Value::as_str);
+        if !is_compaction_settings_type(custom_type) {
+            continue;
+        }
+        if let Some(enabled) = entry.pointer("/data/enabled").and_then(Value::as_bool) {
+            return enabled;
+        }
+    }
+    true
+}
+
+pub fn compaction_settings_data(enabled: bool) -> Value {
+    json!({"version": 1, "enabled": enabled})
 }
 
 // ---------------------------------------------------------------------------
@@ -709,6 +751,64 @@ pub fn append_subagent_result(path: &Path, data: &SubagentResultData) -> Result<
     )
 }
 
+/// Terminal notification written into the *parent* session when a child
+/// subagent finishes. Stored as a displayed `custom_message` so the transcript
+/// projection exposes it as a `role: "custom"` message with `details`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentNotificationData {
+    pub version: u32,
+    pub child_session_id: String,
+    #[serde(default)]
+    pub parent_session_id: Option<String>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub status: String,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
+}
+
+impl SubagentNotificationData {
+    /// Plain-text body for the custom message. The structured fields live in
+    /// `details`; this keeps legacy text-rendering paths readable.
+    pub fn content_text(&self) -> String {
+        if let Some(result) = self.result.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+            return result.to_string();
+        }
+        if let Some(error) = self.error.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+            return error.to_string();
+        }
+        format!("Subagent {}", self.status)
+    }
+}
+
+/// Append a subagent completion notification after the parent session's
+/// current leaf. Append-only, so an explicit branch leaf pointer is preserved
+/// and extended rather than rewritten.
+pub fn append_subagent_notification(
+    path: &Path,
+    data: &SubagentNotificationData,
+) -> Result<()> {
+    let content = data.content_text();
+    append_custom_message_entry(
+        path,
+        SUBAGENT_NOTIFICATION_CUSTOM_TYPE,
+        Value::String(content),
+        true,
+        serde_json::to_value(data)?,
+    )
+}
+
 #[allow(dead_code)]
 fn _assert_anyhow_macro_available() -> Result<()> {
     if false {
@@ -866,5 +966,54 @@ mod tests {
         assert_eq!(second["data"]["result"], "found 2 issues");
         assert_eq!(normalize_subagent_status("running"), "interrupted");
         assert_eq!(normalize_subagent_status("completed"), "completed");
+    }
+
+    #[test]
+    fn subagent_notification_is_appended_as_visible_custom_message() {
+        let (_temp, path) = temp_session();
+        // Simulate a branch pointer that is not the latest physical entry.
+        let user = json!({
+            "type": "message", "id": "u1", "parentId": null,
+            "timestamp": "2026-01-01T00:00:00.000Z",
+            "message": {"role": "user", "content": "hello"}
+        });
+        let assistant = json!({
+            "type": "message", "id": "a1", "parentId": "u1",
+            "timestamp": "2026-01-01T00:00:01.000Z",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "hi"}]}
+        });
+        crate::sessions::append_lines(&path, &[user, assistant]).unwrap();
+        crate::sessions::append_leaf_pointer(&path, Some("u1")).unwrap();
+        let notification = SubagentNotificationData {
+            version: 1,
+            child_session_id: "child-1".into(),
+            parent_session_id: Some("parent-1".into()),
+            profile: Some("explore".into()),
+            description: Some("Inspect".into()),
+            status: "completed".into(),
+            result: Some("looks good".into()),
+            error: None,
+            duration_ms: Some(1234),
+            created_at: Some("2026-01-01T00:00:00.000Z".into()),
+            completed_at: Some("2026-01-01T00:00:01.234Z".into()),
+        };
+        append_subagent_notification(&path, &notification).unwrap();
+
+        let session = read_session(&path).unwrap();
+        let emitted = session.entries.last().unwrap();
+        assert_eq!(emitted["type"], "custom_message");
+        assert_eq!(emitted["customType"], SUBAGENT_NOTIFICATION_CUSTOM_TYPE);
+        assert_eq!(emitted["content"], "looks good");
+        assert_eq!(emitted["display"], true);
+        // Appended after the selected branch leaf (`u1`), not the old tip.
+        assert_eq!(entry_parent_id(emitted).as_deref(), Some("u1"));
+        assert_eq!(session.leaf_id().as_deref(), emitted["id"].as_str());
+        let found = custom_entries(&path, SUBAGENT_NOTIFICATION_CUSTOM_TYPE).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["details"]["childSessionId"], "child-1");
+        assert_eq!(found[0]["details"]["status"], "completed");
+        assert_eq!(found[0]["details"]["result"], "looks good");
+        assert_eq!(found[0]["details"]["durationMs"], 1234);
+        assert_eq!(found[0]["details"]["error"], Value::Null);
     }
 }

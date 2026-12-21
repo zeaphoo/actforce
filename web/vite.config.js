@@ -19,6 +19,19 @@ export default defineConfig({
   },
   build: {
     target: 'chrome84',
+    rollupOptions: {
+      onwarn(warning, warn) {
+        // @glideapps/glide-data-grid ships a misplaced /*#__PURE__*/ comment
+        // that Rollup strips; suppress only that upstream warning.
+        if (
+          warning.code === 'INVALID_ANNOTATION' &&
+          warning.id?.includes('@glideapps/glide-data-grid')
+        ) {
+          return
+        }
+        warn(warning)
+      },
+    },
   },
   server: {
     port: 5193,

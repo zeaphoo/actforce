@@ -5,16 +5,20 @@ import {
   collapsesProcessDetails,
   collectToolResultMap,
   countToolCallBlocks,
+  createThinkingLoader,
   extractMessageAttachments,
   getAssistantErrorMessage,
   getDisplayableAssistantBlocks,
   getThinkingPreview,
+  getToolResultImages,
+  getToolResultText,
   hasAssistantAnswer,
   isAssistantTruncated,
   isHiddenCustomMessage,
   isInterruptedToolResult,
   isMessageGroupAnchor,
   pairToolCalls,
+  resolveThinkingUrl,
   splitFinalAssistantBlocks,
   splitThinkingPieces,
   summarizeToolSteps,
@@ -142,6 +146,15 @@ test('custom message visibility and turn anchors follow transcript rules', () =>
   assert.equal(isMessageGroupAnchor({
     role: 'custom', customType: 'compaction', content: 'summary', display: false,
   }), false)
+  assert.equal(isMessageGroupAnchor({
+    role: 'custom', customType: 'actforce:subagent-notification', content: 'done', display: true,
+  }), true)
+  assert.equal(isHiddenCustomMessage({
+    role: 'custom', customType: 'actforce:subagent-status', display: true,
+  }), true)
+  assert.equal(isHiddenCustomMessage({
+    role: 'custom', customType: 'actforce:subagent-notification', display: true,
+  }), false)
 })
 
 test('pairs tool calls with results and derives running/success/error/interrupted status', () => {
@@ -201,6 +214,7 @@ test('pairs tool calls with results and derives running/success/error/interrupte
   assert.equal(steps[1].resultText, 'boom')
   assert.equal(steps[0].durationMs, 5)
   assert.equal(steps[2].result, undefined)
+  assert.equal(steps[3].durationMs, 12)
   assert.deepEqual(summarizeToolSteps(steps), {
     total: 4,
     running: 1,
@@ -249,4 +263,108 @@ test('extracts attachments from legacy arrays, image blocks and deferred media',
   assert.equal(attachments[0].size, 123)
   assert.equal(attachments[2].deferred, true)
   assert.equal(attachments[2].mime, 'image/jpeg')
+})
+
+
+test('deferred thinking loader builds/prefers URLs, caches Promises and retries failures', async () => {
+  assert.equal(
+    resolveThinkingUrl({ sessionId: 's 1', entryId: 'e/1', blockIndex: 2 }),
+    '/api/sessions/s%201/entries/e%2F1/thinking?blockIndex=2',
+  )
+  assert.equal(
+    resolveThinkingUrl({
+      sessionId: 's1',
+      entryId: 'e1',
+      blockIndex: 0,
+      url: '/api/sessions/s1/entries/e1/thinking?blockIndex=0',
+    }),
+    '/api/sessions/s1/entries/e1/thinking?blockIndex=0',
+  )
+  assert.equal(resolveThinkingUrl({ sessionId: 's1', entryId: 'e1', blockIndex: 0 }), '/api/sessions/s1/entries/e1/thinking?blockIndex=0')
+  assert.equal(resolveThinkingUrl({ sessionId: 's1' }), null)
+
+  const calls = []
+  let failNext = false
+  const loader = createThinkingLoader(async (url) => {
+    calls.push(url)
+    if (failNext) {
+      failNext = false
+      return { ok: false, status: 503, json: async () => ({ message: 'nope' }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        type: 'thinking',
+        thinking: 'full thinking text',
+        entryId: 'e1',
+        blockIndex: 0,
+        deferred: false,
+      }),
+    }
+  })
+  const target = { sessionId: 's1', entryId: 'e1', blockIndex: 0 }
+  const first = loader.load(target)
+  const second = loader.load(target)
+  assert.equal(first, second)
+  assert.equal(await first, 'full thinking text')
+  assert.equal(calls.length, 1)
+  assert.equal(await loader.load(target), 'full thinking text')
+  assert.equal(calls.length, 1)
+
+  const failingTarget = { url: '/api/sessions/s1/entries/e2/thinking?blockIndex=1' }
+  failNext = true
+  await assert.rejects(() => loader.load(failingTarget), /HTTP 503/)
+  assert.equal(loader.peek(failingTarget), null)
+  assert.equal(await loader.load(failingTarget), 'full thinking text')
+  assert.equal(calls.length, 3)
+
+  // Also accepts a nested block object response.
+  const nested = createThinkingLoader(async () => ({
+    ok: true,
+    json: async () => ({ block: { thinking: 'nested text' } }),
+  }))
+  assert.equal(await nested.load({ url: '/x' }), 'nested text')
+
+  // Missing URL rejects without calling fetch.
+  let fetchCalled = false
+  const empty = createThinkingLoader(async () => {
+    fetchCalled = true
+    throw new Error('should not fetch')
+  })
+  await assert.rejects(() => empty.load({ sessionId: 's1' }), /unavailable/)
+  assert.equal(fetchCalled, false)
+})
+
+
+test('tool result helpers keep text and image blocks side by side', () => {
+  const result = {
+    role: 'toolResult',
+    content: [
+      { type: 'text', text: 'first line\nsecond' },
+      { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+      {
+        type: 'image',
+        deferred: true,
+        mediaType: 'image/jpeg',
+        url: '/api/sessions/s/entries/t/media/2',
+      },
+      {
+        type: 'image',
+        source: { type: 'url', url: 'https://example.com/pic.webp', media_type: 'image/webp' },
+      },
+      { type: 'text', text: 'tail' },
+    ],
+  }
+  assert.equal(getToolResultText(result), 'first line\nsecond\ntail')
+  const images = getToolResultImages(result)
+  assert.equal(images.length, 3)
+  assert.equal(images[0].url, 'data:image/png;base64,aGVsbG8=')
+  assert.equal(images[0].mime, 'image/png')
+  assert.equal(images[1].url, '/api/sessions/s/entries/t/media/2')
+  assert.equal(images[1].deferred, true)
+  assert.equal(images[2].mime, 'image/webp')
+  assert.equal(images[2].name, 'pic.webp')
+  assert.deepEqual(getToolResultImages({ content: 'plain' }), [])
+  assert.deepEqual(getToolResultImages(null), [])
 })

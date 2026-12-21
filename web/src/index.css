@@ -103,6 +103,15 @@
     --syntax-type: 35 70% 34%;
     --syntax-builtin: 200 60% 36%;
     --syntax-punctuation: 30 5% 50%;
+
+    /* Updated at runtime by useViewportHeight while the soft keyboard is open. */
+    --app-viewport-height: 100vh;
+  }
+
+  @supports (height: 100dvh) {
+    :root {
+      --app-viewport-height: 100dvh;
+    }
   }
 
   .dark {
@@ -381,8 +390,18 @@
 .prose pre {
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
   background: hsl(var(--surface-1));
+}
+
+.prose table {
+  min-width: max-content;
+}
+
+.prose pre code {
+  white-space: pre;
 }
 
 .prose a {
@@ -402,4 +421,55 @@
 
 .prose th {
   font-weight: 600;
+}
+
+
+/* Transient highlight for a session-search jump target. */
+.search-locate-highlight {
+  border-radius: var(--radius-md, 0.5rem);
+  animation: af-search-locate 2.5s ease-out;
+}
+
+@keyframes af-search-locate {
+  0%,
+  35% {
+    background-color: hsl(var(--primary) / 0.22);
+    box-shadow: 0 0 0 2px hsl(var(--primary) / 0.35);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+/* Mobile/responsive polish ------------------------------------------------- */
+
+@media (max-width: 767px) {
+  /* Touch-friendly menu rows and prevent poppers overflowing narrow screens. */
+  [role="menuitem"],
+  [role="menuitemradio"],
+  [role="menuitemcheckbox"] {
+    min-height: 44px;
+  }
+
+  [data-radix-popper-content-wrapper] > * {
+    max-width: calc(100vw - 1rem);
+  }
+}
+
+/* While the mobile keyboard is open, give the conversation more room. */
+html[data-keyboard-open] .chat-composer-footer {
+  padding-top: 0.5rem;
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* KaTeX / Mermaid markdown blocks */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+.mermaid-block svg {
+  max-width: 100%;
+  height: auto;
 }

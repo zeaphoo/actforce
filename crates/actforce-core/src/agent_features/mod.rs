@@ -124,7 +124,7 @@ pub fn resolve_active_tools(available: &[String], filter: &ToolFilter) -> Vec<St
                         selection.tools.clone()
                     }
                 }
-                Some("all" | "default" | "full") => available.to_vec(),
+                Some("all" | "default" | "full" | "configured") => available.to_vec(),
                 _ => {
                     // No preset: an explicit array is the allow-list. Per the
                     // custom-entry contract an empty array means "no tools".
@@ -174,7 +174,7 @@ pub struct ToolBundle {
     pub subagents: Option<Arc<SubagentController>>,
 }
 
-fn agent_dir_for_registry(registry: &AgentRegistry) -> PathBuf {
+pub(crate) fn agent_dir_for_registry(registry: &AgentRegistry) -> PathBuf {
     registry
         .session_config
         .sessions_dir
@@ -200,18 +200,21 @@ pub async fn build_session_tools(
     event_sink: Option<NestedEventSink>,
 ) -> ToolBundle {
     // Built-in tools use the same confined environment as `quickpi::tools`.
+    // The agent dir is included as a root so materialized skill files (and
+    // other QuickPI resources) advertised in the system prompt are readable.
+    let agent_dir = agent_dir_for_registry(&registry);
     let roots = quickpi::AllowedRoots::with(
         registry
             .extra_roots
             .iter()
             .cloned()
             .chain(std::iter::once(cwd.to_path_buf()))
-            .chain(std::iter::once(session_path.to_path_buf())),
+            .chain(std::iter::once(session_path.to_path_buf()))
+            .chain(std::iter::once(agent_dir.clone())),
     );
     let env = Arc::new(quickpi::AllowedEnv::new(cwd.to_path_buf(), Arc::new(roots)));
     let builtin = quickpi::tools::build_tools(env);
     let mut all_tools = builtin.tools;
-    let agent_dir = agent_dir_for_registry(&registry);
 
     // MCP runtime: config lives in `<agent_dir>/mcp.json` (or env override).
     let config_paths = mcp_runtime::config_paths_for_agent_dir(&agent_dir);
@@ -471,6 +474,14 @@ mod tests {
         }));
         assert_eq!(
             resolve_active_tools(&available, &all),
+            names(&["read", "write", "codemode", "Agent"])
+        );
+        let configured = ToolFilter::from_selection(Some(ToolSelection {
+            preset: Some("configured".into()),
+            tools: Vec::new(),
+        }));
+        assert_eq!(
+            resolve_active_tools(&available, &configured),
             names(&["read", "write", "codemode", "Agent"])
         );
     }

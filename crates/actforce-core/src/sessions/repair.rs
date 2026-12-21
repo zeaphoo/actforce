@@ -23,9 +23,46 @@ const INTERRUPTED_TOOL_RESULT_FIELD: &str = "actforceInterrupted";
 
 static INTERRUPTED_REPAIR_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
+fn branch_refs_from_leaf<'a>(entries: &'a [Value], leaf_id: Option<&str>) -> Vec<&'a Value> {
+    let Some(leaf_id) = leaf_id else {
+        return active_branch_refs(entries);
+    };
+    let by_id: std::collections::HashMap<&str, &Value> = entries
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .get("id")
+                .and_then(Value::as_str)
+                .map(|id| (id, entry))
+        })
+        .collect();
+    let mut current = by_id.get(leaf_id).copied().or_else(|| entries.last());
+    let mut chain = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(entry) = current {
+        chain.push(entry);
+        let Some(parent) = entry_parent_id(entry) else {
+            break;
+        };
+        if !seen.insert(parent.clone()) {
+            break;
+        }
+        current = by_id.get(parent.as_str()).copied();
+    }
+    chain.reverse();
+    chain
+}
+
 /// Trailing assistant tool calls on the active branch with no matching result.
 pub fn unresolved_tool_calls(entries: &[Value]) -> Vec<(String, String)> {
-    let branch = active_branch_refs(entries);
+    unresolved_tool_calls_for_leaf(entries, None)
+}
+
+pub fn unresolved_tool_calls_for_leaf(
+    entries: &[Value],
+    leaf_id: Option<&str>,
+) -> Vec<(String, String)> {
+    let branch = branch_refs_from_leaf(entries, leaf_id);
     let mut pending: Vec<(String, String)> = Vec::new();
     for entry in branch {
         match entry_type(entry) {
@@ -81,11 +118,21 @@ pub fn unresolved_tool_calls(entries: &[Value]) -> Vec<(String, String)> {
 /// Append one synthetic error toolResult per unresolved call at the current
 /// leaf. Returns the number of entries appended.
 pub fn repair_interrupted_tool_calls(path: &Path, entries: &mut Vec<Value>) -> Result<usize> {
-    let unresolved = unresolved_tool_calls(entries);
+    repair_interrupted_tool_calls_at(path, entries, None)
+}
+
+fn repair_interrupted_tool_calls_at(
+    path: &Path,
+    entries: &mut Vec<Value>,
+    leaf_id: Option<&str>,
+) -> Result<usize> {
+    let unresolved = unresolved_tool_calls_for_leaf(entries, leaf_id);
     if unresolved.is_empty() {
         return Ok(0);
     }
-    let mut parent = entries.last().and_then(entry_id);
+    let mut parent = leaf_id
+        .map(str::to_owned)
+        .or_else(|| entries.last().and_then(entry_id));
     let mut appended = Vec::with_capacity(unresolved.len());
     for (tool_call_id, tool_name) in &unresolved {
         let timestamp = Utc::now().timestamp_millis();
@@ -119,15 +166,20 @@ pub fn repair_interrupted_tool_calls(path: &Path, entries: &mut Vec<Value>) -> R
 /// returned.
 pub fn read_session_repairing_interruptions(path: &Path) -> Result<SessionFile> {
     let session = read_session(path)?;
-    if unresolved_tool_calls(&session.entries).is_empty() {
+    let leaf = session.leaf_id();
+    if unresolved_tool_calls_for_leaf(&session.entries, leaf.as_deref()).is_empty() {
         return Ok(session);
     }
     let _guard = INTERRUPTED_REPAIR_LOCK.lock();
     let mut latest = read_session(path)?;
-    if unresolved_tool_calls(&latest.entries).is_empty() {
+    let leaf = latest.leaf_id();
+    if unresolved_tool_calls_for_leaf(&latest.entries, leaf.as_deref()).is_empty() {
         return Ok(latest);
     }
-    repair_interrupted_tool_calls(path, &mut latest.entries)?;
+    let repaired = repair_interrupted_tool_calls_at(path, &mut latest.entries, leaf.as_deref())?;
+    if repaired > 0 {
+        latest.set_leaf_id(latest.entries.last().and_then(entry_id));
+    }
     Ok(latest)
 }
 

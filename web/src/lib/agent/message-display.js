@@ -60,8 +60,97 @@ export function splitThinkingPieces(thinking) {
   return pieces
 }
 
+// ── Deferred thinking loading ───────────────────────────────────────────────
+
+/** Resolve the full-thinking endpoint, preferring the server-provided url. */
+export function resolveThinkingUrl(target = {}) {
+  if (!isObject(target)) return null
+  if (typeof target.url === 'string' && target.url.trim()) return target.url.trim()
+  const { sessionId, entryId, blockIndex } = target
+  if (!sessionId || !entryId || !Number.isInteger(blockIndex) || blockIndex < 0) return null
+  return `/api/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryId)}/thinking?blockIndex=${blockIndex}`
+}
+
+function extractThinkingText(data) {
+  if (typeof data === 'string') return data
+  if (!isObject(data)) return null
+  if (typeof data.thinking === 'string') return data.thinking
+  if (isObject(data.block) && typeof data.block.thinking === 'string') return data.block.thinking
+  if (typeof data.text === 'string') return data.text
+  return null
+}
+
+/**
+ * Create a Promise-cached thinking loader. Failed requests are evicted from
+ * the cache so callers can retry.
+ */
+export function createThinkingLoader(fetchImpl = (url, options) => fetch(url, options)) {
+  const cache = new Map()
+  function load(target) {
+    const url = resolveThinkingUrl(target)
+    if (!url) return Promise.reject(new Error('thinking url unavailable'))
+    const cached = cache.get(url)
+    if (cached) return cached
+    const promise = Promise.resolve()
+      .then(() => fetchImpl(url))
+      .then(async (response) => {
+        if (!response) throw new Error('thinking request failed')
+        if (typeof response.ok === 'boolean' && !response.ok) {
+          const error = new Error(`HTTP ${response.status}`)
+          error.status = response.status
+          throw error
+        }
+        const data = typeof response.json === 'function' ? await response.json() : response
+        const text = extractThinkingText(data)
+        if (text === null) throw new Error('thinking content unavailable')
+        return text
+      })
+      .catch((error) => {
+        cache.delete(url)
+        throw error
+      })
+    cache.set(url, promise)
+    return promise
+  }
+  return {
+    load,
+    peek(target) {
+      const url = resolveThinkingUrl(target)
+      return url ? cache.get(url) ?? null : null
+    },
+    clear(target) {
+      if (target === undefined) {
+        cache.clear()
+        return
+      }
+      const url = resolveThinkingUrl(target)
+      if (url) cache.delete(url)
+    },
+  }
+}
+
+export const defaultThinkingLoader = createThinkingLoader()
+
+const INTERNAL_CUSTOM_MESSAGE_TYPES = new Set([
+  'actforce:backend',
+  'actforce:tool-selection',
+  'actforce:checkpoints',
+  'actforce:compaction-settings',
+  'actforce:subagent-status',
+  'actforce:subagent-result',
+  'actforce:subagent-meta',
+  'pi-star:subagent-status',
+  'pi-star:subagent-result',
+  'pi-star:subagent',
+  'pi-web:subagent-status',
+  'pi-web:subagent-result',
+  'pi-web:subagent',
+])
+
 export function isHiddenCustomMessage(message) {
-  return isObject(message) && message.role === 'custom' && !message.display
+  if (!isObject(message) || message.role !== 'custom') return false
+  if (!message.display) return true
+  return INTERNAL_CUSTOM_MESSAGE_TYPES.has(message.customType)
 }
 
 export function isMessageGroupAnchor(message) {
@@ -72,6 +161,7 @@ export function isMessageGroupAnchor(message) {
       && !isHiddenCustomMessage(message)
       && (
         message.customType === 'compaction'
+        || message.customType === 'actforce:subagent-notification'
         || message.customType === 'pi-star:subagent-notification'
         || message.customType === 'pi-web:subagent-notification'
         || message.customType === 'subagent-notification'
@@ -183,6 +273,51 @@ export function getToolResultText(result) {
     .join('\n')
 }
 
+function toolResultImage(block) {
+  if (!isObject(block) || block.type !== 'image') return null
+  const source = isObject(block.source) ? block.source : null
+  const mime = source?.media_type
+    ?? source?.mediaType
+    ?? source?.mimeType
+    ?? block.mimeType
+    ?? block.mediaType
+    ?? block.mime_type
+    ?? block.media_type
+    ?? 'image/png'
+  const directUrl = typeof block.url === 'string' ? block.url : null
+  const sourceUrl = typeof source?.url === 'string' ? source.url : null
+  const data = typeof source?.data === 'string'
+    ? source.data
+    : (typeof block.data === 'string' ? block.data : null)
+  const url = directUrl || sourceUrl || (data ? `data:${mime};base64,${data}` : null)
+  if (!url) return null
+  return {
+    kind: 'image',
+    name: typeof block.name === 'string' && block.name
+      ? block.name
+      : (directUrl || sourceUrl ? (fileNameFromUrl(directUrl || sourceUrl) ?? 'image') : 'image'),
+    mime,
+    type: mime,
+    url,
+    deferred: block.deferred === true,
+  }
+}
+
+/** Image blocks from a tool result, in order, normalized for preview/render. */
+export function getToolResultImages(result) {
+  if (!isObject(result) || !Array.isArray(result.content)) return []
+  return result.content
+    .map(toolResultImage)
+    .filter(Boolean)
+}
+
+/** True when a tool result has at least one renderable content block. */
+export function hasToolResultContent(result) {
+  if (!isObject(result)) return false
+  if (typeof result.content === 'string') return result.content.length > 0
+  return Array.isArray(result.content) && result.content.length > 0
+}
+
 export function collectToolResultMap(messages) {
   const map = new Map()
   if (!Array.isArray(messages)) return map
@@ -236,6 +371,14 @@ export function pairToolCalls(messages, toolResults) {
         ? lookupToolResult(toolResultsArg, toolCallId)
         : undefined
       const status = toolResultStatus(result)
+      const explicitDuration = Number.isFinite(result?.durationMs) ? result.durationMs : undefined
+      const derivedDuration = Number.isFinite(result?.timestamp) && Number.isFinite(message.timestamp)
+        ? result.timestamp - message.timestamp
+        : undefined
+      const durationMs = explicitDuration
+        ?? (derivedDuration !== undefined && derivedDuration >= 0 && derivedDuration < 24 * 60 * 60 * 1000
+          ? derivedDuration
+          : undefined)
       steps.push({
         kind: 'tool',
         toolCallId,
@@ -249,9 +392,10 @@ export function pairToolCalls(messages, toolResults) {
         status,
         result,
         resultText: getToolResultText(result),
+        resultImages: getToolResultImages(result),
         isError: Boolean(result?.isError),
         interrupted: isInterruptedToolResult(result),
-        durationMs: result?.durationMs,
+        durationMs,
         timestamp: result?.timestamp ?? message.timestamp,
         assistantTimestamp: message.timestamp,
         index: steps.length,

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, patch, post},
     Json, Router,
@@ -125,7 +125,7 @@ fn models_endpoint(api: &str, base_url: &str) -> String {
     }
 }
 
-fn messages_endpoint(api: &str, base_url: &str) -> String {
+pub(crate) fn messages_endpoint(api: &str, base_url: &str) -> String {
     let base = normalize_base_url(api, base_url);
     match api {
         "anthropic-messages" => format!("{base}/v1/messages"),
@@ -253,6 +253,8 @@ pub struct CatalogModelView {
     pub max_tokens: Option<i64>,
     pub reasoning: bool,
     pub input: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_level_map: Option<Value>,
     pub is_default: bool,
 }
 
@@ -1033,6 +1035,10 @@ pub async fn catalog(pool: &DbPool) -> anyhow::Result<CatalogResponse> {
     for row in &models {
         let input = serde_json::from_str::<Vec<String>>(&row.input_json)
             .unwrap_or_else(|_| vec!["text".to_string()]);
+        let thinking_level_map = row
+            .thinking_level_map_json
+            .as_deref()
+            .and_then(parse_optional_json);
         grouped.entry(row.provider_id.clone()).or_default().push(CatalogModelView {
             id: row.id.clone(),
             model_id: row.model_id.clone(),
@@ -1041,6 +1047,7 @@ pub async fn catalog(pool: &DbPool) -> anyhow::Result<CatalogResponse> {
             max_tokens: row.max_tokens,
             reasoning: row.reasoning,
             input,
+            thinking_level_map,
             is_default: row.is_default,
         });
     }
@@ -1328,7 +1335,8 @@ pub async fn resolve_session_model(
     provider: Option<&str>,
     model_id: Option<&str>,
 ) -> anyhow::Result<ResolvedSelection> {
-    if let Some(model_id) = model_id.filter(|value| !value.trim().is_empty()) {
+    let requested = model_id.filter(|value| !value.trim().is_empty());
+    if let Some(model_id) = requested {
         // First try the model as stored in a session entry: provider + model id.
         if let Some((p, m)) = lookup_model_by_provider_and_id(pool, provider, model_id).await? {
             let row = resolved_from_rows(p, m)?;
@@ -1341,7 +1349,13 @@ pub async fn resolve_session_model(
             }
         }
     }
-    resolve_model_choice(pool, None).await
+    // A requested model that could not be resolved silently falls back to the
+    // default model; keep the flag so clients can show a warning.
+    let mut selection = resolve_model_choice(pool, None).await?;
+    if requested.is_some() {
+        selection.fallback = true;
+    }
+    Ok(selection)
 }
 
 async fn lookup_model_by_provider_and_id(
@@ -1383,128 +1397,14 @@ async fn lookup_model_by_provider_and_id(
     Ok(Some((provider_row, model)))
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ProviderPresetModel {
-    pub model_id: String,
-    pub name: String,
-    pub context_window: Option<i64>,
-    pub max_tokens: Option<i64>,
-    pub reasoning: bool,
-    pub input: Vec<String>,
-}
+pub use crate::model_catalog::CatalogProvider as ProviderPreset;
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ProviderPreset {
-    pub id: String,
-    pub name: String,
-    pub api: String,
-    pub base_url: String,
-    pub models: Vec<ProviderPresetModel>,
-}
-
-fn preset_model(
-    model_id: &str,
-    name: &str,
-    context_window: i64,
-    max_tokens: i64,
-    reasoning: bool,
-    image: bool,
-) -> ProviderPresetModel {
-    ProviderPresetModel {
-        model_id: model_id.to_string(),
-        name: name.to_string(),
-        context_window: Some(context_window),
-        max_tokens: Some(max_tokens),
-        reasoning,
-        input: if image {
-            vec!["text".to_string(), "image".to_string()]
-        } else {
-            vec!["text".to_string()]
-        },
-    }
-}
-
-/// Offline, curated provider presets.
+/// Offline provider presets backed by the bundled model catalog.
 ///
-/// These are starting points for the "Add provider" picker. They never fetch
-/// anything: base URLs, protocols and common model ids are compiled in, and the
-/// admin can edit every field after selecting one.
+/// No network or third-party directory is contacted; the admin can edit every
+/// field after selecting one.
 pub fn provider_presets() -> Vec<ProviderPreset> {
-    fn p(
-        id: &str,
-        name: &str,
-        api: &str,
-        base_url: &str,
-        models: Vec<ProviderPresetModel>,
-    ) -> ProviderPreset {
-        ProviderPreset {
-            id: id.to_string(),
-            name: name.to_string(),
-            api: api.to_string(),
-            base_url: base_url.to_string(),
-            models,
-        }
-    }
-
-    vec![
-        p("openai", "OpenAI", "openai-completions", "https://api.openai.com/v1", vec![
-            preset_model("gpt-4.1", "GPT-4.1", 1_047_576, 32_768, false, true),
-            preset_model("gpt-4.1-mini", "GPT-4.1 mini", 1_047_576, 32_768, false, true),
-            preset_model("o3", "o3", 200_000, 100_000, true, true),
-            preset_model("o4-mini", "o4-mini", 200_000, 100_000, true, true),
-        ]),
-        p("anthropic", "Anthropic", "anthropic-messages", "https://api.anthropic.com", vec![
-            preset_model("claude-sonnet-4-5", "Claude Sonnet 4.5", 200_000, 64_000, true, true),
-            preset_model("claude-opus-4-1", "Claude Opus 4.1", 200_000, 32_000, true, true),
-            preset_model("claude-haiku-4-5", "Claude Haiku 4.5", 200_000, 64_000, true, true),
-        ]),
-        p("deepseek", "DeepSeek", "openai-completions", "https://api.deepseek.com/v1", vec![
-            preset_model("deepseek-chat", "DeepSeek Chat", 128_000, 8_192, false, false),
-            preset_model("deepseek-reasoner", "DeepSeek Reasoner", 128_000, 32_768, true, false),
-        ]),
-        p("openrouter", "OpenRouter", "openai-completions", "https://openrouter.ai/api/v1", vec![
-            preset_model("openrouter/auto", "OpenRouter Auto", 128_000, 16_384, false, true),
-            preset_model("openai/gpt-4.1", "GPT-4.1 (OpenRouter)", 1_047_576, 32_768, false, true),
-            preset_model("anthropic/claude-sonnet-4.5", "Claude Sonnet 4.5 (OpenRouter)", 200_000, 64_000, true, true),
-        ]),
-        p("groq", "Groq", "openai-completions", "https://api.groq.com/openai/v1", vec![
-            preset_model("llama-3.3-70b-versatile", "Llama 3.3 70B", 131_072, 32_768, false, false),
-            preset_model("openai/gpt-oss-120b", "GPT-OSS 120B", 131_072, 32_768, true, false),
-        ]),
-        p("mistral", "Mistral", "openai-completions", "https://api.mistral.ai/v1", vec![
-            preset_model("mistral-large-latest", "Mistral Large", 128_000, 32_768, false, false),
-            preset_model("mistral-small-latest", "Mistral Small", 128_000, 32_768, false, false),
-        ]),
-        p("moonshotai", "Moonshot AI", "openai-completions", "https://api.moonshot.cn/v1", vec![
-            preset_model("moonshot-v1-8k", "Moonshot 8K", 8_192, 4_096, false, false),
-            preset_model("moonshot-v1-32k", "Moonshot 32K", 32_768, 8_192, false, false),
-            preset_model("moonshot-v1-128k", "Moonshot 128K", 131_072, 16_384, false, false),
-        ]),
-        p("xai", "xAI", "openai-completions", "https://api.x.ai/v1", vec![
-            preset_model("grok-4", "Grok 4", 256_000, 64_000, true, true),
-            preset_model("grok-3-mini", "Grok 3 mini", 131_072, 32_768, true, false),
-        ]),
-        p("together", "Together AI", "openai-completions", "https://api.together.xyz/v1", vec![
-            preset_model("meta-llama/Llama-3.3-70B-Instruct-Turbo", "Llama 3.3 70B Turbo", 131_072, 8_192, false, false),
-        ]),
-        p("fireworks", "Fireworks AI", "openai-completions", "https://api.fireworks.ai/inference/v1", vec![
-            preset_model("accounts/fireworks/models/llama-v3p3-70b-instruct", "Llama 3.3 70B", 131_072, 16_384, false, false),
-        ]),
-        p("cerebras", "Cerebras", "openai-completions", "https://api.cerebras.ai/v1", vec![
-            preset_model("llama-3.3-70b", "Llama 3.3 70B", 131_072, 32_768, false, false),
-        ]),
-        p("qwen", "Qwen (DashScope)", "openai-completions", "https://dashscope.aliyuncs.com/compatible-mode/v1", vec![
-            preset_model("qwen-max", "Qwen Max", 131_072, 8_192, false, false),
-            preset_model("qwen-plus", "Qwen Plus", 131_072, 8_192, false, false),
-        ]),
-        p("zai", "Z.AI", "openai-completions", "https://api.z.ai/api/paas/v4", vec![
-            preset_model("glm-4.6", "GLM-4.6", 200_000, 128_000, true, false),
-            preset_model("glm-4.5-air", "GLM-4.5 Air", 131_072, 32_768, true, false),
-        ]),
-        p("minimax", "MiniMax", "openai-completions", "https://api.minimax.io/v1", vec![
-            preset_model("MiniMax-M2.1", "MiniMax M2.1", 204_800, 32_768, true, false),
-        ]),
-    ]
+    crate::model_catalog::providers().to_vec()
 }
 
 #[derive(Clone)]
@@ -1515,6 +1415,7 @@ pub struct LlmState {
 pub fn router() -> Router<LlmState> {
     Router::new()
         .route("/provider-presets", get(provider_presets_handler))
+        .route("/model-catalog/search", get(model_catalog_search_handler))
         .route("/providers", get(list_providers_handler).post(create_provider_handler))
         .route(
             "/providers/{id}",
@@ -1524,6 +1425,7 @@ pub fn router() -> Router<LlmState> {
         .route("/providers/{id}/models/import", post(import_models_handler))
         .route("/providers/{id}/test", post(test_provider_handler))
         .route("/providers/{id}/discover", post(discover_models_handler))
+        .route("/models/batch", post(batch_models_handler))
         .route("/models/{id}", patch(update_model_handler).delete(delete_model_handler))
         .route("/models/{id}/test", post(test_model_handler))
         .route("/models/{id}/default", post(set_default_handler))
@@ -1533,6 +1435,28 @@ pub fn router() -> Router<LlmState> {
 async fn provider_presets_handler(headers: HeaderMap) -> ApiResult<Json<Value>> {
     require_admin(&headers)?;
     Ok(Json(json!({ "presets": provider_presets() })))
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelCatalogSearchQuery {
+    q: Option<String>,
+    provider: Option<String>,
+    base_url: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn model_catalog_search_handler(
+    headers: HeaderMap,
+    Query(query): Query<ModelCatalogSearchQuery>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&headers)?;
+    let entries = crate::model_catalog::search(
+        query.q.as_deref().unwrap_or(""),
+        query.provider.as_deref(),
+        query.base_url.as_deref().unwrap_or(""),
+        query.limit.unwrap_or(50),
+    );
+    Ok(Json(json!({ "entries": entries })))
 }
 
 async fn list_providers_handler(
@@ -1635,6 +1559,63 @@ async fn set_default_handler(
     Ok(Json(model))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct BatchModelEnable {
+    pub ids: Option<Vec<String>>,
+    pub provider_id: Option<String>,
+    pub is_enabled: bool,
+}
+
+async fn batch_models_handler(
+    State(state): State<LlmState>,
+    headers: HeaderMap,
+    Json(input): Json<BatchModelEnable>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&headers)?;
+    let ids = input
+        .ids
+        .filter(|ids| !ids.is_empty());
+    if ids.is_none() && input.provider_id.is_none() {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "ids or provider_id is required",
+        ));
+    }
+    let mut tx = state.db_pool.begin().await.map_err(internal_error)?;
+    let mut updated = 0u64;
+    if let Some(provider_id) = input.provider_id {
+        let result = sqlx::query(
+            "UPDATE llm_models SET is_enabled = ?, \
+             is_default = CASE WHEN ? = 0 THEN 0 ELSE is_default END, \
+             updated_at = CURRENT_TIMESTAMP WHERE provider_id = ?",
+        )
+        .bind(input.is_enabled)
+        .bind(input.is_enabled)
+        .bind(&provider_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal_error)?;
+        updated = result.rows_affected();
+    } else if let Some(ids) = ids {
+        for id in ids {
+            let result = sqlx::query(
+                "UPDATE llm_models SET is_enabled = ?, \
+                 is_default = CASE WHEN ? = 0 THEN 0 ELSE is_default END, \
+                 updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            )
+            .bind(input.is_enabled)
+            .bind(input.is_enabled)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal_error)?;
+            updated += result.rows_affected();
+        }
+    }
+    tx.commit().await.map_err(internal_error)?;
+    Ok(Json(json!({ "updated": updated })))
+}
+
 async fn catalog_handler(
     State(state): State<LlmState>,
 ) -> ApiResult<Json<CatalogResponse>> {
@@ -1651,6 +1632,18 @@ pub struct ImportModelsRequest {
 pub struct ImportModel {
     pub model_id: String,
     pub name: Option<String>,
+    pub api: Option<String>,
+    pub base_url: Option<String>,
+    pub reasoning: Option<bool>,
+    pub input: Option<Vec<String>>,
+    pub input_limits: Option<Value>,
+    pub context_window: Option<i64>,
+    pub max_tokens: Option<i64>,
+    pub cost: Option<CostInput>,
+    pub cost_tiers: Option<Value>,
+    pub headers: Option<Value>,
+    pub compat: Option<Value>,
+    pub thinking_level_map: Option<Value>,
 }
 
 async fn import_models_handler(
@@ -1672,18 +1665,18 @@ async fn import_models_handler(
         let create = ModelCreate {
             model_id: item.model_id,
             name: item.name,
-            api: None,
-            base_url: None,
-            reasoning: None,
-            input: None,
-            input_limits: None,
-            context_window: None,
-            max_tokens: None,
-            cost: None,
-            cost_tiers: None,
-            headers: None,
-            compat: None,
-            thinking_level_map: None,
+            api: item.api,
+            base_url: item.base_url,
+            reasoning: item.reasoning,
+            input: item.input,
+            input_limits: item.input_limits,
+            context_window: item.context_window,
+            max_tokens: item.max_tokens,
+            cost: item.cost,
+            cost_tiers: item.cost_tiers,
+            headers: item.headers,
+            compat: item.compat,
+            thinking_level_map: item.thinking_level_map,
             is_enabled: Some(true),
             sort_order: None,
         };
@@ -1789,37 +1782,240 @@ async fn test_provider_handler(
     }
 }
 
-fn parse_discovered_models(body: &str) -> Vec<(String, Option<String>)> {
+#[derive(Debug, Clone, Serialize)]
+struct DiscoveredModel {
+    model_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_window: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking_level_map: Option<Value>,
+}
+
+const DISCOVERY_CONTEXT_FIELDS: &[&str] = &[
+    "context_length",
+    "contextLength",
+    "context_window",
+    "contextWindow",
+    "max_model_len",
+    "max_input_tokens",
+    "inputTokenLimit",
+];
+const DISCOVERY_MAX_TOKENS_FIELDS: &[&str] = &[
+    "max_output_tokens",
+    "maxOutputTokens",
+    "max_completion_tokens",
+    "outputTokenLimit",
+];
+const DISCOVERY_REASONING_FIELDS: &[&str] = &[
+    "supports_reasoning",
+    "supportsReasoning",
+    "reasoning",
+    "thinking",
+];
+const DISCOVERY_EFFORT_LEVELS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn clean_str(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn first_positive_integer(item: &Value, fields: &[&str]) -> Option<i64> {
+    for field in fields {
+        let Some(raw) = item.get(*field) else { continue };
+        let number = if let Some(value) = raw.as_i64() {
+            Some(value)
+        } else {
+            raw.as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_digit()))
+                .and_then(|value| value.parse::<i64>().ok())
+        };
+        if let Some(value) = number.filter(|value| *value > 0) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn discovery_input(item: &Value) -> Option<Vec<String>> {
+    let modalities_input = item
+        .get("modalities")
+        .and_then(Value::as_object)
+        .and_then(|modalities| modalities.get("input"));
+    let architecture_input = item
+        .get("architecture")
+        .and_then(Value::as_object)
+        .and_then(|architecture| architecture.get("input_modalities"));
+    let candidates = [
+        modalities_input,
+        item.get("input_modalities"),
+        architecture_input,
+        item.get("input"),
+    ];
+    let list = candidates.into_iter().flatten().find_map(Value::as_array)?;
+    let mut out: Vec<String> = Vec::new();
+    for entry in list {
+        let Some(value) = entry.as_str() else { continue };
+        let value = value.trim().to_ascii_lowercase();
+        if (value == "text" || value == "image") && !out.contains(&value) {
+            out.push(value);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn discovery_thinking_level_map(item: &Value) -> Option<Value> {
+    let nested_effort = item
+        .get("effort")
+        .and_then(Value::as_object)
+        .and_then(|effort| {
+            effort
+                .get("supported_levels")
+                .or_else(|| effort.get("supportedLevels"))
+        });
+    let list = item
+        .get("supported_efforts")
+        .or_else(|| item.get("supportedEfforts"))
+        .or_else(|| item.get("reasoning_levels"))
+        .or(nested_effort)
+        .and_then(Value::as_array)?;
+    let advertised: std::collections::HashSet<&str> = list
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if !DISCOVERY_EFFORT_LEVELS
+        .iter()
+        .any(|level| advertised.contains(level))
+    {
+        return None;
+    }
+    let mut map = Map::new();
+    for level in DISCOVERY_EFFORT_LEVELS {
+        if !advertised.contains(level) {
+            map.insert((*level).to_string(), Value::Null);
+        } else if *level == "xhigh" || *level == "max" {
+            map.insert((*level).to_string(), Value::String((*level).to_string()));
+        }
+    }
+    Some(Value::Object(map))
+}
+
+fn discovery_capabilities(item: &Value) -> (Option<bool>, Option<Vec<String>>, Option<i64>, Option<i64>, Option<Value>) {
+    let reasoning = DISCOVERY_REASONING_FIELDS
+        .iter()
+        .any(|field| item.get(*field).and_then(Value::as_bool) == Some(true));
+    let reasoning = reasoning.then_some(true);
+    let thinking_level_map = if reasoning.is_some() {
+        discovery_thinking_level_map(item)
+    } else {
+        None
+    };
+    (
+        reasoning,
+        discovery_input(item),
+        first_positive_integer(item, DISCOVERY_CONTEXT_FIELDS),
+        first_positive_integer(item, DISCOVERY_MAX_TOKENS_FIELDS),
+        thinking_level_map,
+    )
+}
+
+fn discovery_model_from_value(value: &Value) -> Option<DiscoveredModel> {
+    if let Some(id) = value.as_str() {
+        let id = id.trim();
+        return (!id.is_empty()).then(|| DiscoveredModel {
+            model_id: id.to_string(),
+            name: None,
+            reasoning: None,
+            input: None,
+            context_window: None,
+            max_tokens: None,
+            thinking_level_map: None,
+        });
+    }
+    let item = value.as_object()?;
+    let raw_id = clean_str(item.get("id"))
+        .or_else(|| clean_str(item.get("model")))
+        .or_else(|| clean_str(item.get("name")))?;
+    let model_id = raw_id.strip_prefix("models/").unwrap_or(&raw_id).to_string();
+    if model_id.is_empty() {
+        return None;
+    }
+    let name = clean_str(item.get("display_name"))
+        .or_else(|| clean_str(item.get("displayName")))
+        .or_else(|| {
+            if item.contains_key("id") || item.contains_key("model") {
+                clean_str(item.get("name"))
+            } else {
+                None
+            }
+        })
+        .filter(|name| name != &model_id);
+    let (reasoning, input, context_window, max_tokens, thinking_level_map) =
+        discovery_capabilities(value);
+    Some(DiscoveredModel {
+        model_id,
+        name,
+        reasoning,
+        input,
+        context_window,
+        max_tokens,
+        thinking_level_map,
+    })
+}
+
+fn parse_discovered_models(body: &str) -> Vec<DiscoveredModel> {
     let Ok(value) = serde_json::from_str::<Value>(body) else {
         return Vec::new();
     };
-    let items = value
-        .get("data")
-        .or_else(|| value.get("models"))
-        .and_then(Value::as_array)
-        .or_else(|| value.as_array());
-    let Some(items) = items else {
-        return Vec::new();
+    let items: Vec<Value> = if let Some(items) = value.as_array() {
+        items.clone()
+    } else if let Some(object) = value.as_object() {
+        let mut found = Vec::new();
+        for key in ["data", "models", "results", "items"] {
+            match object.get(key) {
+                Some(Value::Array(items)) => {
+                    found = items.clone();
+                    break;
+                }
+                Some(Value::Object(map)) => {
+                    found = map.values().cloned().collect();
+                    break;
+                }
+                _ => {}
+            }
+        }
+        found
+    } else {
+        Vec::new()
     };
+    let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for item in items {
-        let id = item
-            .get("id")
-            .or_else(|| item.get("name"))
-            .or_else(|| item.get("model"))
-            .and_then(Value::as_str);
-        let Some(id) = id else { continue };
-        let name = item
-            .get("display_name")
-            .or_else(|| item.get("displayName"))
-            .or_else(|| item.get("name"))
-            .and_then(Value::as_str)
-            .map(|value| value.to_string());
-        out.push((id.to_string(), name));
-        if out.len() >= 500 {
+        let Some(model) = discovery_model_from_value(&item) else { continue };
+        if !seen.insert(model.model_id.clone()) {
+            continue;
+        }
+        out.push(model);
+        if out.len() >= 1000 {
             break;
         }
     }
+    out.sort_by(|a, b| {
+        let left = a.name.as_deref().unwrap_or(&a.model_id).to_ascii_lowercase();
+        let right = b.name.as_deref().unwrap_or(&b.model_id).to_ascii_lowercase();
+        left.cmp(&right).then_with(|| a.model_id.cmp(&b.model_id))
+    });
     out
 }
 
@@ -1852,12 +2048,15 @@ async fn discover_models_handler(
         existing.into_iter().map(|(id,)| id).collect();
     let models: Vec<Value> = parse_discovered_models(&body)
         .into_iter()
-        .map(|(model_id, name)| {
-            json!({
-                "model_id": model_id,
-                "name": name,
-                "already_added": existing.contains(&model_id),
-            })
+        .map(|model| {
+            let mut value = serde_json::to_value(&model).unwrap_or_else(|_| json!({}));
+            if let Some(object) = value.as_object_mut() {
+                object.insert(
+                    "already_added".to_string(),
+                    Value::Bool(existing.contains(&model.model_id)),
+                );
+            }
+            value
         })
         .collect();
     Ok(Json(json!({
@@ -2015,6 +2214,92 @@ mod tests {
             is_enabled: Some(true),
             sort_order: None,
         }
+    }
+
+    #[test]
+    fn discovered_models_capture_capabilities() {
+        let body = r#"{
+            "data": [
+                {
+                    "id": "models/gpt-x",
+                    "display_name": "GPT X",
+                    "context_length": "128000",
+                    "max_output_tokens": 8192,
+                    "reasoning": true,
+                    "supported_efforts": ["low", "high", "max"],
+                    "architecture": { "input_modalities": ["text", "image", "audio"] }
+                },
+                { "id": "models/gpt-x", "name": "Duplicate" },
+                { "id": "plain" }
+            ]
+        }"#;
+        let models = parse_discovered_models(body);
+        assert_eq!(models.len(), 2);
+        let gpt = models.iter().find(|model| model.model_id == "gpt-x").unwrap();
+        assert_eq!(gpt.name.as_deref(), Some("GPT X"));
+        assert_eq!(gpt.context_window, Some(128_000));
+        assert_eq!(gpt.max_tokens, Some(8192));
+        assert_eq!(gpt.reasoning, Some(true));
+        assert_eq!(gpt.input.as_deref(), Some(&["text".to_string(), "image".to_string()][..]));
+        let map = gpt.thinking_level_map.as_ref().and_then(Value::as_object).unwrap();
+        assert_eq!(map.get("minimal"), Some(&Value::Null));
+        assert_eq!(map.get("high"), None);
+        assert_eq!(map.get("xhigh"), Some(&Value::Null));
+        assert_eq!(map.get("max"), Some(&Value::String("max".to_string())));
+    }
+
+    #[tokio::test]
+    async fn bundled_catalog_imports_without_validation_errors() {
+        let pool = test_pool().await;
+        let mut total = 0usize;
+        for preset in provider_presets() {
+            let provider = create_provider(
+                &pool,
+                ProviderCreate {
+                    name: preset.name.clone(),
+                    api: Some(preset.api.clone()),
+                    base_url: preset.base_url.clone(),
+                    api_key: None,
+                    headers: None,
+                    compat: None,
+                    is_enabled: Some(true),
+                    sort_order: None,
+                },
+                "admin",
+            )
+            .await
+            .unwrap_or_else(|error| panic!("provider {} failed: {error:?}", preset.name));
+            for model in preset.models {
+                let input = ModelCreate {
+                    model_id: model.model_id.clone(),
+                    name: Some(model.name.clone()),
+                    api: Some(model.api.clone()),
+                    base_url: Some(model.base_url.clone()),
+                    reasoning: Some(model.reasoning),
+                    input: Some(model.input.clone()),
+                    input_limits: None,
+                    context_window: model.context_window,
+                    max_tokens: model.max_tokens,
+                    cost: model.cost.map(|cost| CostInput {
+                        input: Some(cost.input),
+                        output: Some(cost.output),
+                        cache_read: Some(cost.cache_read),
+                        cache_write: Some(cost.cache_write),
+                    }),
+                    cost_tiers: model.cost_tiers,
+                    headers: None,
+                    compat: model.compat,
+                    thinking_level_map: model.thinking_level_map,
+                    is_enabled: Some(true),
+                    sort_order: None,
+                };
+                create_model(&pool, &provider.id, input, "admin")
+                    .await
+                    .unwrap_or_else(|error| panic!("model {}/{} failed: {error:?}", preset.id, model.model_id));
+                total += 1;
+            }
+        }
+        assert!(total >= 1000, "imported {total} models");
     }
 
     #[tokio::test]
@@ -2191,7 +2476,46 @@ mod tests {
         assert!(!selection.fallback);
 
         delete_model(&pool, &model.id).await.unwrap();
-        assert!(resolve_session_model(&pool, None, Some("gpt-a")).await.is_ok());
+        let fallback = resolve_session_model(&pool, None, Some("gpt-a"))
+            .await
+            .unwrap();
+        assert!(fallback.fallback, "missing session model must flag fallback");
+        assert!(fallback.model.model_id != "gpt-a");
+    }
+
+    #[tokio::test]
+    async fn session_model_marks_fallback_for_deleted_provider_model() {
+        let pool = test_pool().await;
+        let provider = create_provider(&pool, provider_input("OpenAI", Some("sk-test")), "admin")
+            .await
+            .unwrap();
+        let model = create_model(&pool, &provider.id, model_input("gpt-a", false), "admin")
+            .await
+            .unwrap();
+        let other = create_model(&pool, &provider.id, model_input("gpt-b", false), "admin")
+            .await
+            .unwrap();
+        set_default_model(&pool, &other.id).await.unwrap();
+
+        let exact = resolve_session_model(
+            &pool,
+            Some(&provider.id),
+            Some(&model.model_id),
+        )
+        .await
+        .unwrap();
+        assert!(!exact.fallback);
+        assert_eq!(exact.model.model_id, "gpt-a");
+
+        let missing = resolve_session_model(
+            &pool,
+            Some(&provider.id),
+            Some("does-not-exist"),
+        )
+        .await
+        .unwrap();
+        assert!(missing.fallback);
+        assert_eq!(missing.model.model_id, "gpt-b");
     }
 
     #[tokio::test]

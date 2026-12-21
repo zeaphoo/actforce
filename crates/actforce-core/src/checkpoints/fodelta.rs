@@ -104,6 +104,25 @@ impl Fodelta {
         self.run(command, MAX_READ_BYTES)
     }
 
+    pub fn diff_patch(
+        &self,
+        base: &str,
+        target: Option<&str>,
+        path: Option<&str>,
+        max_bytes: usize,
+    ) -> Result<FodeltaOutput> {
+        let mut command = self.command();
+        command.arg("diff").arg(base);
+        if let Some(target) = target {
+            command.arg(target);
+        }
+        command.arg("--max-bytes").arg(max_bytes.to_string());
+        if let Some(path) = path {
+            command.arg("--").arg(path);
+        }
+        self.run(command, max_bytes)
+    }
+
     pub fn log_oneline(&self) -> Result<FodeltaOutput> {
         let mut command = self.command();
         command.args(["log", "--oneline"]);
@@ -163,11 +182,13 @@ impl Fodelta {
             .output()
             .with_context(|| format!("run {}", self.bin.display()))?;
         let mut stdout = output.stdout;
-        let truncated = stdout.len() > max_stdout;
-        if truncated {
-            stdout.truncate(max_stdout);
-        }
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let mut truncated = stdout.len() > max_stdout
+            || stderr.to_ascii_lowercase().contains("output truncated");
+        if stdout.len() > max_stdout {
+            stdout.truncate(max_stdout);
+            truncated = true;
+        }
         Ok(FodeltaOutput {
             status: output.status,
             stdout,

@@ -405,6 +405,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/agent", crate::agent_routes::router().with_state(chat_api_state.clone()))
             .route("/stream", get(crate::stream::handler).with_state(chat_api_state.clone()))
             .nest("/api/fs", crate::fs_browse::router().with_state(crate::fs_browse::FsBrowseState { db_pool: db_pool.clone() }))
+            .nest("/api/file-index", crate::file_index::router().with_state(crate::file_index::FileIndexState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
             .nest("/api/skills", skills_router().with_state(skills_state).route_layer(axum::middleware::from_fn(crate::auth::admin_middleware)))
@@ -473,6 +474,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
             .nest("/api/agent", crate::agent_routes::router().with_state(chat_api_state.clone()))
             .route("/stream", get(crate::stream::handler).with_state(chat_api_state.clone()))
             .nest("/api/fs", crate::fs_browse::router().with_state(crate::fs_browse::FsBrowseState { db_pool: db_pool.clone() }))
+            .nest("/api/file-index", crate::file_index::router().with_state(crate::file_index::FileIndexState { db_pool: db_pool.clone() }))
             .nest("/api/inference", inference_router().with_state(inference_state))
             .nest("/api", file_ops_router().with_state(file_ops_state))
             .nest("/api/skills", skills_router().with_state(skills_state).route_layer(axum::middleware::from_fn(crate::auth::admin_middleware)))
@@ -661,10 +663,10 @@ async fn legacy_chat_gone() -> Response {
 /// model. Channels, support, connectors, admin and auth endpoints keep their
 /// existing identity/protection behavior.
 fn is_local_public_api(path: &str) -> bool {
-    if path == "/stream" || path == "/api/llm/catalog" {
+    if path == "/stream" || path == "/api/llm/catalog" || path == "/api/sessions/search" {
         return true;
     }
-    ["/api/chat", "/api/projects", "/api/fs", "/api/sessions", "/api/agent"]
+    ["/api/chat", "/api/projects", "/api/fs", "/api/file-index", "/api/sessions", "/api/agent"]
         .iter()
         .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
 }
@@ -1064,7 +1066,12 @@ mod entitlement_guard_tests {
             "/api/projects/prj_1",
             "/api/fs/browse",
             "/api/fs/file",
+            "/api/file-index",
+            "/api/file-index/browse",
             "/api/sessions/abc",
+            "/api/sessions/search",
+            "/api/sessions/ui-state",
+            "/api/sessions/delete",
             "/api/sessions/abc/files/a.txt",
             "/api/agent/new",
             "/api/agent/abc/command",

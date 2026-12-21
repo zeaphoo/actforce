@@ -8,6 +8,7 @@ import {
   PanelRightClose,
 } from 'lucide-react'
 import { FilePreviewPane } from '../preview/FilePreviewPane'
+import { DiffView } from './DiffView'
 import useUiStore from '../../lib/uiStore'
 import { useI18n } from '../../lib/i18n'
 import { useThreadStore } from '../../lib/threadStore'
@@ -40,10 +41,11 @@ function normalizeSelectedArtifact(selected) {
 
 export function ArtifactPane({ onHide, width = 380, sessionId = null }) {
   const { t } = useI18n()
-  const { artifact: selected, openArtifact, closeArtifact } = useUiStore()
+  const { artifact: selected, diff, openArtifact, closeArtifact, closeDiff } = useUiStore()
   const thread = useThreadStore((state) => (sessionId ? state.threads[sessionId] || null : null))
   const close = () => {
     closeArtifact()
+    closeDiff()
     onHide?.()
   }
 
@@ -99,23 +101,23 @@ export function ArtifactPane({ onHide, width = 380, sessionId = null }) {
 
   return (
     <>
-      <div className="fixed inset-0 z-30 bg-black/30 xl:hidden" onClick={close} />
+      <div className="fixed inset-0 z-30 bg-black/40 xl:hidden" onClick={close} />
       <aside
         style={{ '--pane-w': `${width}px` }}
-        className="fixed inset-y-0 right-0 z-40 flex w-[min(420px,100%)] flex-col bg-background xl:static xl:z-auto xl:w-[var(--pane-w)]"
+        className="fixed inset-y-0 right-0 z-40 flex w-[min(420px,100%)] max-w-full flex-col bg-background shadow-dialog xl:static xl:z-auto xl:h-auto xl:w-[var(--pane-w)] xl:shadow-none max-md:bottom-auto max-md:left-0 max-md:right-0 max-md:top-0 max-md:h-[var(--app-viewport-height,100dvh)] max-md:w-full max-md:shadow-none"
       >
-        <div className="flex h-pageheader shrink-0 items-center gap-2 px-4">
+        <div className="flex h-pageheader min-w-0 shrink-0 items-center gap-1 px-2 sm:gap-2 sm:px-4 max-md:h-auto max-md:min-h-[44px] max-md:pt-[env(safe-area-inset-top)]">
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90">
-            {selectedEntry?.name || t('chat.artifact.sessionTitle')}
+            {diff ? (diff.title || t('chat.diff.title')) : (selectedEntry?.name || t('chat.artifact.sessionTitle'))}
           </span>
-          {selectedEntry?.url && !selectedEntry.missing ? (
+          {!diff && selectedEntry?.url && !selectedEntry.missing ? (
             <>
               <a
                 href={selectedEntry.url}
                 download={selectedEntry.name}
                 title={t('files.download')}
                 aria-label={t('files.download')}
-                className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground md:h-8 md:w-8"
               >
                 <Download className="h-4 w-4" />
               </a>
@@ -125,7 +127,7 @@ export function ArtifactPane({ onHide, width = 380, sessionId = null }) {
                 rel="noopener noreferrer"
                 title={t('files.openInNew')}
                 aria-label={t('files.openInNew')}
-                className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground md:h-8 md:w-8"
               >
                 <ExternalLink className="h-4 w-4" />
               </a>
@@ -136,13 +138,13 @@ export function ArtifactPane({ onHide, width = 380, sessionId = null }) {
             onClick={close}
             title={t('chat.artifact.close')}
             aria-label={t('chat.artifact.close')}
-            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground md:h-8 md:w-8"
           >
             <PanelRightClose className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col max-md:pb-[env(safe-area-inset-bottom)]">
           <div className="shrink-0 border-b border-border">
             <div className="flex h-8 items-center gap-2 px-4 text-[11px] font-medium uppercase tracking-[0.05em] text-muted-foreground/80">
               <FolderOpen className="h-3.5 w-3.5" />
@@ -151,7 +153,7 @@ export function ArtifactPane({ onHide, width = 380, sessionId = null }) {
                 <span className="tabular-nums opacity-80">{displayList.length}</span>
               ) : null}
             </div>
-            <div className="max-h-[42vh] overflow-y-auto px-2 pb-2 xl:max-h-[38%]">
+            <div className="max-h-[42vh] overflow-y-auto px-2 pb-2 max-md:max-h-[32vh] xl:max-h-[38%]">
               {loading && displayList.length === 0 ? (
                 <div className="flex items-center gap-2 px-2 py-2 text-[12px] text-muted-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -175,7 +177,7 @@ export function ArtifactPane({ onHide, width = 380, sessionId = null }) {
                         onClick={() => openArtifact(item)}
                         title={item.filePath || item.relativePath || item.url || item.name}
                         className={cn(
-                          'flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors',
+                          'flex min-h-11 w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors md:min-h-0',
                           isSelected
                             ? 'bg-surface-2 text-foreground'
                             : 'text-muted-foreground hover:bg-surface-1 hover:text-foreground',
@@ -219,7 +221,9 @@ export function ArtifactPane({ onHide, width = 380, sessionId = null }) {
           </div>
 
           <div className="min-h-0 flex-1">
-            {selectedEntry ? (
+            {diff ? (
+              <DiffView diff={diff} sessionId={sessionId || diff.sessionId || null} />
+            ) : selectedEntry ? (
               selectedEntry.missing ? (
                 <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs leading-5 text-muted-foreground">
                   <FileText className="h-8 w-8 text-warning/70" />

@@ -36,12 +36,47 @@ export function getModelCatalog() {
     })
 }
 
+const MODEL_CATALOG_CHANGED_EVENT = 'actforce:model-catalog-changed'
+
+export function notifyModelCatalogChanged() {
+  if (typeof window === 'undefined') return
+  try {
+    window.dispatchEvent(new Event(MODEL_CATALOG_CHANGED_EVENT))
+  } catch {
+    // ignore event dispatch failures
+  }
+}
+
+export function onModelCatalogChanged(handler) {
+  if (typeof window === 'undefined') return () => {}
+  const listener = () => handler()
+  window.addEventListener(MODEL_CATALOG_CHANGED_EVENT, listener)
+  return () => window.removeEventListener(MODEL_CATALOG_CHANGED_EVENT, listener)
+}
+
 export function getProviders() {
   return request('/api/llm/providers')
 }
 
 export function getProviderPresets() {
   return request('/api/llm/provider-presets')
+}
+
+export function searchModelCatalog({ q = '', provider = '', base_url = '', limit = 100 } = {}) {
+  const params = new URLSearchParams()
+  if (q) params.set('q', q)
+  if (provider) params.set('provider', provider)
+  if (base_url) params.set('base_url', base_url)
+  if (limit) params.set('limit', String(limit))
+  const query = params.toString()
+  return request(`/api/llm/model-catalog/search${query ? `?${query}` : ''}`)
+}
+
+export function batchUpdateModels(payload) {
+  return request('/api/llm/models/batch', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }
 
 export function createProvider(payload) {

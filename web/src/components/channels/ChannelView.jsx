@@ -12,8 +12,8 @@ import {
   MoreHorizontal,
   PanelLeft,
   PanelLeftOpen,
+  PanelRight,
   PanelRightClose,
-  PanelRightOpen,
   Plus,
   Send,
   Settings,
@@ -667,20 +667,20 @@ export function ChannelView({
           </button>
         ))}
       </div>
-      {!rightPaneOpen ? (
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          {supportActions}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title={t('chat.support.openSidebar')}
-            aria-label={t('chat.support.openSidebar')}
-            onClick={() => setRightPaneOpen(true)}
-          >
-            <PanelRightOpen />
-          </Button>
-        </span>
-      ) : null}
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+        {!rightPaneOpen ? supportActions : null}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={rightPaneOpen ? t('chat.support.closeSidebar') : t('chat.support.openSidebar')}
+          aria-label={rightPaneOpen ? t('chat.support.closeSidebar') : t('chat.support.openSidebar')}
+          aria-expanded={rightPaneOpen}
+          className={cn(rightPaneOpen && 'bg-surface-2 text-foreground')}
+          onClick={() => setRightPaneOpen((open) => !open)}
+        >
+          <PanelRight />
+        </Button>
+      </span>
     </header>
   )
 

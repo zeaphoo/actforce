@@ -1,5 +1,6 @@
 //! Per-turn directory checkpoints backed by fodelta.
 
+pub mod diff;
 pub mod fodelta;
 pub mod manager;
 pub mod status;

@@ -111,11 +111,21 @@ pub struct CompactionProgressEvent {
     pub lane: String,
     pub manual: bool,
     pub active: bool,
+    /// Token estimate before the compaction entry was created (set on the
+    /// terminal event when compaction produced a result).
+    pub tokens_before: Option<i64>,
+    /// Token estimate of the context after the compaction entry was persisted.
+    pub tokens_after: Option<i64>,
+    /// Failure message when compaction ended in an error.
+    pub error_message: Option<String>,
+    /// Whether the compaction was cancelled through its cancellation token.
+    pub aborted: bool,
 }
 
 pub(crate) struct CompactionProgressGuard {
     bus: HarnessEventBus,
     event: CompactionProgressEvent,
+    emitted_terminal: bool,
 }
 
 impl CompactionProgressGuard {
@@ -124,17 +134,47 @@ impl CompactionProgressGuard {
             lane: lane.into(),
             manual,
             active: true,
+            tokens_before: None,
+            tokens_after: None,
+            error_message: None,
+            aborted: false,
         };
         bus.emit(&HarnessEvent::CompactionProgress(event.clone()));
         Self {
             bus: bus.clone(),
             event,
+            emitted_terminal: false,
         }
+    }
+
+    /// Emit a terminal progress event carrying compaction outcome metadata.
+    /// Subsequent drop is a no-op.
+    pub(crate) fn finish(
+        &mut self,
+        tokens_before: Option<i64>,
+        tokens_after: Option<i64>,
+        error_message: Option<String>,
+        aborted: bool,
+    ) {
+        if self.emitted_terminal {
+            return;
+        }
+        self.emitted_terminal = true;
+        self.event.active = false;
+        self.event.tokens_before = tokens_before;
+        self.event.tokens_after = tokens_after;
+        self.event.error_message = error_message;
+        self.event.aborted = aborted;
+        self.bus
+            .emit(&HarnessEvent::CompactionProgress(self.event.clone()));
     }
 }
 
 impl Drop for CompactionProgressGuard {
     fn drop(&mut self) {
+        if self.emitted_terminal {
+            return;
+        }
         self.event.active = false;
         self.bus
             .emit(&HarnessEvent::CompactionProgress(self.event.clone()));
@@ -495,12 +535,20 @@ mod tests {
                     HarnessEvent::CompactionProgress(CompactionProgressEvent {
                         lane: "main".into(),
                         manual,
-                        active: true
+                        active: true,
+                        tokens_before: None,
+                        tokens_after: None,
+                        error_message: None,
+                        aborted: false,
                     }),
                     HarnessEvent::CompactionProgress(CompactionProgressEvent {
                         lane: "main".into(),
                         manual,
-                        active: false
+                        active: false,
+                        tokens_before: None,
+                        tokens_after: None,
+                        error_message: None,
+                        aborted: false,
                     }),
                 ]
             );

@@ -9,13 +9,15 @@ pub static CONFIG: Lazy<Config> = Lazy::new(|| Config::new());
 
 /// Which agent engine drives a conversation.
 ///
-/// * `AgentCore` — the in-house `agent-core` skill/step engine.
-/// * `QuickPi` — the vendored QuickPI tool-calling harness (default).
+/// * `QuickPi` — the vendored QuickPI tool-calling harness (primary, default).
+/// * `AgentCore` — legacy compatibility adapter for the in-house
+///   `agent-core` skill/step engine. It supports prompt/abort/model/thinking/
+///   tools/name/state/branch commands only; unsupported commands return an
+///   explicit `unsupported_command` error instead of pretending success.
 ///
-/// The value is stored per conversation (`conversations.agent_backend`) and
-/// there is no process-wide switch: new conversations start on the
-/// [`AgentBackend::default`] engine (QuickPI) and keep it until something
-/// explicitly changes the row via `database::set_conversation_agent_backend`.
+/// The value is stored per session (`actforce:backend` entry) and there is no
+/// process-wide switch: new conversations start on the
+/// [`AgentBackend::default`] engine (QuickPI) and stay there until changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AgentBackend {
     AgentCore,
@@ -25,6 +27,9 @@ pub enum AgentBackend {
 }
 
 impl AgentBackend {
+    /// All runtime backends exposed by the local API, in selector order.
+    pub const SUPPORTED: [AgentBackend; 2] = [Self::QuickPi, Self::AgentCore];
+
     /// Parse a persisted per-conversation value.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
@@ -32,6 +37,11 @@ impl AgentBackend {
             "quickpi" | "quick" | "pi" | "rust" => Some(Self::QuickPi),
             _ => None,
         }
+    }
+
+    /// Whether this backend is currently supported/enabled by the runtime.
+    pub fn is_supported(self) -> bool {
+        Self::SUPPORTED.contains(&self)
     }
 
     /// Stable identifier persisted in the database.

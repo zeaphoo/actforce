@@ -263,15 +263,77 @@ export function sessionStateReducer(state, action) {
 
     case 'messages/deliverUser': {
       const optimisticKey = action.optimisticKey
-      const last = state.messages[state.messages.length - 1]
+      const deliveredKey = userMessageKey(action.delivered)
+      const lastIndex = state.messages.length - 1
+      const last = state.messages[lastIndex]
+      const replaceAt = (index) => {
+        if (state.messages[index] === action.delivered) return state
+        return withMessages(state, [
+          ...state.messages.slice(0, index),
+          action.delivered,
+          ...state.messages.slice(index + 1),
+        ])
+      }
+      if (optimisticKey && deliveredKey === optimisticKey) {
+        if (
+          isObject(last)
+          && last.role === 'user'
+          && userMessageKey(last) === optimisticKey
+        ) {
+          return replaceAt(lastIndex)
+        }
+        // Retrying/reusing an existing user bubble (no new optimistic entry) or
+        // reconciling after a non-adjacent optimistic bubble: replace the latest
+        // matching user message instead of appending a duplicate.
+        for (let index = state.messages.length - 1; index >= 0; index -= 1) {
+          const message = state.messages[index]
+          if (
+            isObject(message)
+            && message.role === 'user'
+            && userMessageKey(message) === optimisticKey
+          ) {
+            return replaceAt(index)
+          }
+        }
+      }
+      // Queued prompts can be confirmed out of send order: a delivered prompt
+      // may match an earlier optimistic bubble while pendingPromptKey points at
+      // a later one. Only reconcile bubbles that are still optimistic.
+      if (optimisticKey && deliveredKey) {
+        for (let index = state.messages.length - 1; index >= 0; index -= 1) {
+          const message = state.messages[index]
+          if (
+            isObject(message)
+            && message.role === 'user'
+            && !message.entryId
+            && userMessageKey(message) === deliveredKey
+          ) {
+            return replaceAt(index)
+          }
+        }
+      }
+      // The backend can expand the pending prompt (attachments etc.), changing
+      // its display key while it remains the adjacent optimistic bubble.
       if (
         optimisticKey
         && isObject(last)
         && last.role === 'user'
+        && !last.entryId
         && userMessageKey(last) === optimisticKey
       ) {
-        if (optimisticKey === userMessageKey(action.delivered)) return state
-        return withMessages(state, [...state.messages.slice(0, -1), action.delivered])
+        return replaceAt(lastIndex)
+      }
+      if (isObject(action.delivered) && action.delivered.entryId) {
+        for (let index = state.messages.length - 1; index >= 0; index -= 1) {
+          const message = state.messages[index]
+          if (
+            isObject(message)
+            && message.role === 'user'
+            && message.entryId === action.delivered.entryId
+          ) {
+            return replaceAt(index)
+          }
+        }
       }
       return withMessages(state, [...state.messages, action.delivered])
     }
@@ -375,10 +437,23 @@ export function sessionStateReducer(state, action) {
         isError: action.isError,
         durationMs: action.durationMs,
       })
-      const activeToolResults = pruneActiveToolResults(
-        setEarlyToolResult(state, earlyResult, action.id),
-        state.messages,
-      )
+      // The browser wire omits `result` on tool_execution_end and relies on the
+      // following canonical toolResult message. Keep the last streaming
+      // snapshot (including codemode `details.calls` and bash truncation info)
+      // until that message lands instead of blanking the card.
+      const existing = action.id ? state.activeToolResults.get(action.id) : undefined
+      const keptResult = earlyResult
+        ?? (existing
+          ? {
+            ...existing,
+            ...(action.isError !== undefined ? { isError: action.isError } : {}),
+            ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}),
+          }
+          : null)
+      const nextActive = keptResult
+        ? setEarlyToolResult(state, keptResult, action.id)
+        : state.activeToolResults
+      const activeToolResults = pruneActiveToolResults(nextActive, state.messages)
       const phase = state.agentPhase
       if (phase?.kind !== 'running_tools') {
         return activeToolResults === state.activeToolResults

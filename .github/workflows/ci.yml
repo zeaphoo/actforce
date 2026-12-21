@@ -9,9 +9,6 @@ on:
 permissions:
   contents: read
 
-env:
-  NODE_VERSION: '22'
-
 jobs:
   rust:
     name: Rust workspace
@@ -70,8 +67,12 @@ jobs:
           ./scripts/release-notes.sh "$version" > /dev/null
 
   web:
-    name: Web UI
+    name: Web UI (Node ${{ matrix.node-version }})
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [20, 22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -79,7 +80,7 @@ jobs:
           version: 10
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: ${{ matrix.node-version }}
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Install
@@ -87,4 +88,7 @@ jobs:
         working-directory: web
       - name: Build
         run: pnpm build
+        working-directory: web
+      - name: Test
+        run: pnpm test
         working-directory: web
