@@ -430,6 +430,22 @@
   animation: af-search-locate 2.5s ease-out;
 }
 
+/* The process details' peek/expand pill: quiet until hovered, so the group's
+   header and footer controls read as secondary to the steps. */
+.process-fold-pill {
+  border: 1px solid hsl(var(--border) / 0.55);
+  background: transparent;
+  color: hsl(var(--muted-foreground) / 0.72);
+  transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+
+.process-fold-pill:hover,
+.process-fold-pill:focus-visible {
+  color: hsl(var(--foreground));
+  background: hsl(var(--surface-2));
+  border-color: hsl(var(--border));
+}
+
 @keyframes af-search-locate {
   0%,
   35% {

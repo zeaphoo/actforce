@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
-  ArrowUpLeft,
   ArrowDown,
   Check,
   ChevronDown,
@@ -15,6 +14,7 @@ import {
   Loader2,
   MoreHorizontal,
   Paperclip,
+  Pencil,
   Plus,
   RotateCcw,
   Scissors,
@@ -22,7 +22,7 @@ import {
   Sparkles,
   Square,
   Star,
-  TextCursorInput,
+  User,
   X,
   Code,
   FileQuestion,
@@ -70,15 +70,27 @@ import {
 } from '../lib/agent/session-client.js'
 import { THINKING_LEVELS, getBackendCapabilities } from '../lib/agent/types.js'
 import {
+  collapsesProcessDetails,
   collectToolResultMap,
   extractMessageAttachments,
   getAssistantErrorMessage,
-  getThinkingPreview,
   isAssistantTruncated,
   isHiddenCustomMessage,
-  pairToolCalls,
   splitFinalAssistantBlocks,
 } from '../lib/agent/message-display.js'
+import { getFinalAnswerViews } from '../lib/agent/turn-views.js'
+import { buildProcessItems, findFinalAssistantIndex } from '../lib/agent/turn-process.js'
+import { getTurnDurationMs, formatTurnDuration } from '../lib/agent/turn-duration.js'
+import { phaseLabel } from '../lib/agent/chat-phase-label.js'
+import { processFoldKey } from '../lib/agent/process-fold.js'
+import {
+  streamRateKey,
+  streamRateStart,
+  streamTokensPerSecond,
+  updateTokenEstimateCache,
+} from '../lib/agent/token-estimate.js'
+import { resolveAssistantModelName } from '../lib/agent/model-display.js'
+import { formatUsageParts } from '../lib/agent/message-usage.js'
 import { messageRenderKeys } from '../lib/agent/message-keys.js'
 import { findMessageIndexForTarget, resolveLocateTarget } from '../lib/session-search.js'
 import {
@@ -103,10 +115,11 @@ import { MessageAttachments } from './chat/MessageAttachments'
 import { QuoteSelectionPopover } from './chat/QuoteSelectionPopover'
 import { MarkdownBody } from './chat/MarkdownBody'
 import { ProcessFold } from './chat/ProcessFold'
+import { AssistantMessageHeader, AssistantMessageStats } from './chat/AssistantMessageHeader'
+import { BlockImage } from './chat/BlockImage'
 import { ChatMinimap } from './chat/ChatMinimap'
 import { SubagentReport } from './chat/SubagentReport'
 import {
-  extractSubagentFromToolStep,
   isSubagentNotificationMessage,
   parseSubagentNotification,
 } from '../lib/subagent.js'
@@ -167,17 +180,6 @@ function userTextOf(message) {
     .map((block) => (block?.type === 'text' && typeof block.text === 'string' ? block.text : ''))
     .filter(Boolean)
     .join('\n')
-}
-
-function userMarkdownOf(message) {
-  if (!message) return ''
-  const text = userTextOf(message)
-  const attachments = extractMessageAttachments(message)
-  const lines = attachments.map((item) => {
-    const name = item.name || 'attachment'
-    return item.url ? `[${name}](${item.url})` : `- ${name}`
-  })
-  return [text, lines.join('\n')].filter(Boolean).join('\n\n')
 }
 
 function userTextBlockIndex(message) {
@@ -243,14 +245,14 @@ function SessionReferenceBlock({ reference, onOpenSession }) {
   )
 }
 
-function UserMessage({ message, onFillToInput, onFork, onOpenSession }) {
+const finalAnswerViewCache = new WeakMap()
+
+function UserMessage({ message, onFillToInput, onOpenSession }) {
   // Edit-and-resend reuses the composer fill path so users can modify text
   // before sending.
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
-  const [copiedMarkdown, setCopiedMarkdown] = useState(false)
   const text = userTextOf(message)
-  const markdown = userMarkdownOf(message)
   const segments = useMemo(() => messageSegments(text), [text])
   const hasReferences = segments.some((segment) => segment.kind === 'reference')
   const entryId = message?.entryId || message?.id || null
@@ -310,72 +312,23 @@ function UserMessage({ message, onFillToInput, onFork, onOpenSession }) {
           >
             {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
           </button>
-          <button
-            type="button"
-            onClick={() => void copy(markdown, setCopiedMarkdown)}
-            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-1 hover:text-foreground"
-            title={t('chat.actions.copyMarkdown')}
-            aria-label={t('chat.actions.copyMarkdown')}
-          >
-            {copiedMarkdown ? <Check className="h-3.5 w-3.5 text-success" /> : <FileCode className="h-3.5 w-3.5" />}
-          </button>
           {onFillToInput && text ? (
-            <>
-              <button
-                type="button"
-                onClick={() => onFillToInput(text)}
-                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-1 hover:text-foreground"
-                title={t('chat.actions.editResend')}
-                aria-label={t('chat.actions.editResend')}
-              >
-                <ArrowUpLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onFillToInput(text)}
-                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-1 hover:text-foreground"
-                title={t('chat.actions.fill')}
-                aria-label={t('chat.actions.fill')}
-              >
-                <TextCursorInput className="h-3.5 w-3.5" />
-              </button>
-            </>
-          ) : null}
-          {onFork ? (
             <button
               type="button"
-              onClick={onFork}
+              onClick={() => onFillToInput(text)}
               className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-1 hover:text-foreground"
-              title={t('chat.branch.forkFromHere')}
-              aria-label={t('chat.branch.forkFromHere')}
+              title={t('chat.actions.editResend')}
+              aria-label={t('chat.actions.editResend')}
             >
-              <GitBranch className="h-3.5 w-3.5" />
+              <Pencil className="h-3.5 w-3.5" />
             </button>
           ) : null}
         </div>
       </div>
-      <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-border bg-surface-1 text-muted-foreground">
-        <FileQuestion className="h-3.5 w-3.5" />
+      <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-border bg-surface-2 text-muted-foreground">
+        <User className="h-3.5 w-3.5" />
       </div>
     </div>
-  )
-}
-
-function BlockImage({ block }) {
-  const openArtifact = useUiStore((s) => s.openArtifact)
-  const source = block?.source && typeof block.source === 'object' ? block.source : null
-  const url = source?.url || block?.url
-    || (source?.data ? `data:${source.media_type || source.mediaType || block.mediaType || block.mimeType || 'image/png'};base64,${source.data}` : null)
-  if (!url) return null
-  const mime = source?.media_type || source?.mediaType || block.mediaType || block.mimeType || 'image/png'
-  return (
-    <button
-      type="button"
-      onClick={() => openArtifact({ name: block.name || 'image', url, mime, kind: 'image' })}
-      className="my-1 block max-w-full overflow-hidden rounded-lg border border-border bg-surface-1"
-    >
-      <img src={url} alt={block.name || 'image'} className="max-h-[420px] max-w-full object-contain" />
-    </button>
   )
 }
 
@@ -386,6 +339,11 @@ function AssistantAnswer({
   turnCheckpoint = null,
   sessionId = null,
   cwd,
+  modelProviders = [],
+  currentModel = null,
+  sessionModel = null,
+  effectiveModelName = null,
+  turnDurationMs,
   onOpenArtifact,
   onRetry,
   onFork,
@@ -396,16 +354,80 @@ function AssistantAnswer({
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const [copiedMarkdown, setCopiedMarkdown] = useState(false)
+  const [tps, setTps] = useState(null)
+  const tokenEstimateCacheRef = useRef(new Map())
+  const streamStartRef = useRef(null)
   const entryId = message?.entryId || message?.id || null
   const split = splitFinalAssistantBlocks(message, { isStreaming })
   const answerBlocks = split.answerBlocks
   const errorMessage = getAssistantErrorMessage(message, { isStreaming })
   const truncated = isAssistantTruncated(message, { isStreaming })
-  const attachments = extractMessageAttachments(message)
+  const attachments = extractMessageAttachments({ ...message, content: answerBlocks })
   const textContent = answerBlocks
     .filter((block) => block?.type === 'text')
     .map((block) => block.text)
     .join('\n')
+  const modelName = useMemo(() => resolveAssistantModelName(message, {
+    providers: modelProviders,
+    currentModel,
+    sessionModel,
+    effectiveModelName,
+  }), [
+    message?.provider,
+    message?.model,
+    message?.responseModel,
+    modelProviders,
+    currentModel,
+    sessionModel,
+    effectiveModelName,
+  ])
+  const estimatedTokens = useMemo(() => {
+    if (!isStreaming) {
+      tokenEstimateCacheRef.current = new Map()
+      return 0
+    }
+    const blocks = Array.isArray(message?.content) ? message.content : []
+    const next = updateTokenEstimateCache(tokenEstimateCacheRef.current, blocks)
+    tokenEstimateCacheRef.current = next.cache
+    return next.total
+  }, [message?.content, isStreaming])
+  const estimatedTokensRef = useRef(estimatedTokens)
+  estimatedTokensRef.current = estimatedTokens
+  const rateKey = streamRateKey(message)
+  const rateKeyRef = useRef(rateKey)
+  rateKeyRef.current = rateKey
+
+  useEffect(() => {
+    if (!isStreaming) {
+      streamStartRef.current = null
+      setTps(null)
+      return undefined
+    }
+    const tick = () => {
+      const tokens = estimatedTokensRef.current
+      if (tokens === 0) return
+      const now = Date.now()
+      streamStartRef.current ??= streamRateStart(rateKeyRef.current, tokens, now)
+      const rate = streamTokensPerSecond(streamStartRef.current, tokens, now)
+      if (rate !== null) setTps(rate)
+    }
+    tick()
+    const timer = setInterval(tick, 300)
+    return () => clearInterval(timer)
+  }, [isStreaming])
+
+  const usageParts = useMemo(() => formatUsageParts(message?.usage), [message?.usage])
+  const messageDurationMs = typeof message?.durationMs === 'number'
+    && Number.isFinite(message.durationMs)
+    && message.durationMs >= 0
+    ? message.durationMs
+    : undefined
+  const durationMs = turnDurationMs === null
+    ? undefined
+    : (turnDurationMs ?? messageDurationMs)
+  const durationText = !isStreaming && typeof durationMs === 'number'
+    ? t('chat.turnDuration', { time: formatTurnDuration(durationMs) })
+    : ''
   const copy = async (value, setFlag) => {
     if (!value) return
     try {
@@ -426,6 +448,11 @@ function AssistantAnswer({
     >
       <BrandMark className="h-7 w-7" iconClassName="h-5 w-5" />
       <div className="min-w-0 flex-1 space-y-2 pt-0.5">
+        <AssistantMessageHeader
+          modelName={modelName}
+          estimatedTokens={isStreaming ? Math.round(estimatedTokens) : 0}
+          tps={isStreaming ? tps : null}
+        />
         {answerBlocks.map((block, index) => {
           const sourceIndex = Array.isArray(message?.content)
             ? message.content.indexOf(block)
@@ -501,6 +528,9 @@ function AssistantAnswer({
         ) : turnFiles.length > 0 ? (
           <TurnFiles files={turnFiles} cwd={cwd} onOpen={onOpenArtifact} />
         ) : null}
+        {!isStreaming ? (
+          <AssistantMessageStats usageParts={usageParts} durationText={durationText} />
+        ) : null}
         {!isStreaming && answerBlocks.length > 0 ? (
           <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
             {textContent ? (
@@ -543,127 +573,6 @@ function AssistantAnswer({
   )
 }
 
-function buildProcessItems(groupMessages, toolResultsMap, runningIds, activePhase, isThreadRunning = false) {
-  const items = []
-  let assistantIndex = 0
-  for (const message of groupMessages) {
-    if (!message || typeof message !== 'object') continue
-    if (message.role === 'assistant') {
-      assistantIndex += 1
-      const isStreaming = message._streaming === true
-      const split = splitFinalAssistantBlocks(message, { isStreaming })
-      const steps = pairToolCalls([message], toolResultsMap)
-      let stepCursor = 0
-      const stepsById = new Map()
-      for (const step of steps) {
-        if (step.toolCallId) stepsById.set(step.toolCallId, step)
-      }
-      split.processBlocks.forEach((block, blockIndex) => {
-        if (!block || typeof block !== 'object') return
-        const sourceIndex = Array.isArray(message.content)
-          ? message.content.indexOf(block)
-          : -1
-        const resolvedBlockIndex = sourceIndex >= 0 ? sourceIndex : blockIndex
-        if (block.type === 'thinking') {
-          const text = block.thinking || ''
-          if (!text.trim() && !block.deferred && !isStreaming) return
-          items.push({
-            kind: 'thinking',
-            id: `think-${assistantIndex}-${resolvedBlockIndex}`,
-            text,
-            preview: getThinkingPreview(text),
-            deferred: block.deferred === true,
-            entryId: message.entryId || message.id || null,
-            blockIndex: resolvedBlockIndex,
-            url: typeof block.url === 'string' ? block.url : null,
-          })
-        } else if (block.type === 'toolCall') {
-          const id = block.toolCallId || block.id || ''
-          let step = id ? stepsById.get(id) : null
-          if (!step) {
-            step = steps[stepCursor]
-            stepCursor += 1
-          }
-          if (!step) return
-          let status = step.status
-          const explicitlyRunning = Boolean(step.toolCallId && runningIds.has(step.toolCallId))
-            || (activePhase?.kind === 'running_tools'
-              && activePhase.tools?.some((tool) => tool.id === step.toolCallId))
-          if (step.toolCallId && runningIds.has(step.toolCallId) && !toolResultsMap.has(step.toolCallId)) {
-            status = 'running'
-          }
-          if (activePhase?.kind === 'running_tools') {
-            const isRunning = activePhase.tools?.some((tool) => tool.id === step.toolCallId)
-            if (isRunning && status !== 'success' && status !== 'error' && status !== 'interrupted') {
-              status = 'running'
-            }
-          }
-          if (status === 'running' && !isStreaming && !explicitlyRunning && !isThreadRunning) {
-            status = 'interrupted'
-          }
-          const enrichedStep = {
-            ...step,
-            status,
-            interrupted: Boolean(step.interrupted) || status === 'interrupted',
-          }
-          const subagent = extractSubagentFromToolStep(enrichedStep)
-          items.push({
-            kind: 'tool',
-            id: `tool-${step.toolCallId || step.anonymousKey || step.index}`,
-            step: subagent ? { ...enrichedStep, subagent } : enrichedStep,
-          })
-        } else if (block.type === 'text') {
-          const text = typeof block.text === 'string' ? block.text.trim() : ''
-          if (text) {
-            items.push({
-              kind: 'text',
-              id: `text-${assistantIndex}-${blockIndex}`,
-              text,
-              entryId: message.entryId || message.id || null,
-              blockIndex: resolvedBlockIndex,
-            })
-          }
-        }
-      })
-      continue
-    }
-    if (message.role === 'custom') {
-      if (isSubagentNotificationMessage(message)) {
-        // Completion reports are rendered as cards by the surrounding group.
-        continue
-      }
-      if (message.customType === 'actforce:process') {
-        const details = message.details && typeof message.details === 'object' ? message.details : {}
-        items.push({
-          kind: 'process',
-          id: details.id || `process-${items.length}`,
-          process: {
-            ...details,
-            content: message.content || details.content || '',
-          },
-        })
-      } else if (message.customType === 'compaction') {
-        const text = typeof message.content === 'string' ? message.content.trim() : ''
-        items.push({
-          kind: 'compaction',
-          id: `compaction-${items.length}`,
-          text,
-          details: message.details && typeof message.details === 'object' ? message.details : null,
-          entryId: message.entryId || message.id || null,
-        })
-      } else if (message.display !== false) {
-        const text = typeof message.content === 'string' ? message.content : ''
-        if (text.trim()) items.push({ kind: 'text', id: `custom-${items.length}`, text })
-      }
-      continue
-    }
-    if (message.role === 'bashExecution') {
-      items.push({ kind: 'bash', id: `bash-${items.length}`, bash: message })
-    }
-  }
-  return { items }
-}
-
 function buildGroups({
   messages,
   allMessages = messages,
@@ -677,9 +586,14 @@ function buildGroups({
 }) {
   const groups = []
   let current = null
-  const ensureGroup = () => {
+  const ensureGroup = (seedKey = 'stream') => {
     if (!current) {
-      current = { key: `group-${groups.length}`, messages: [], keys: [] }
+      current = {
+        key: `group-leading-${seedKey}`,
+        legacyKey: seedKey,
+        messages: [],
+        keys: [],
+      }
       groups.push(current)
     }
     return current
@@ -687,21 +601,23 @@ function buildGroups({
   messages.forEach((message, index) => {
     if (!message || typeof message !== 'object') return
     if (message.role === 'system' || isHiddenCustomMessage(message)) return
+    const messageKey = keys[index] ?? `msg-${index}`
     if (message.role === 'user') {
       current = {
-        key: `group-${groups.length}-${message.entryId || message.timestamp || index}`,
+        key: `group-${messageKey}`,
+        legacyKey: messageKey,
         messages: [message],
-        keys: [keys[index] ?? `msg-${index}`],
+        keys: [messageKey],
       }
       groups.push(current)
       return
     }
-    const group = ensureGroup()
+    const group = ensureGroup(messageKey)
     group.messages.push(message)
-    group.keys.push(keys[index] ?? `msg-${index}`)
+    group.keys.push(messageKey)
   })
   if (streamingMessage) {
-    const group = ensureGroup()
+    const group = ensureGroup('live:stream')
     group.messages.push({ ...streamingMessage, _streaming: true })
     group.keys.push('live:stream')
   }
@@ -718,7 +634,6 @@ function buildGroups({
 
   return groups.map((group) => {
     const userEntries = []
-    const assistantEntries = []
     const assistantMessages = []
     const notifications = []
     group.messages.forEach((message, index) => {
@@ -726,15 +641,37 @@ function buildGroups({
       if (message.role === 'user') {
         userEntries.push({ message, key })
       } else if (message.role === 'assistant') {
-        const split = splitFinalAssistantBlocks(message, { isStreaming: message._streaming === true })
-        assistantEntries.push({ message, key, answerBlocks: split.answerBlocks })
         assistantMessages.push(message)
       } else if (isSubagentNotificationMessage(message)) {
         const notification = parseSubagentNotification(message)
         if (notification) notifications.push({ message, key, notification })
       }
     })
-    const { items } = buildProcessItems(group.messages, toolResultsMap, runningIds, activePhase, isRunning)
+
+    const finalAssistantIndex = findFinalAssistantIndex(group.messages, -1, group.messages.length)
+    const finalMessage = finalAssistantIndex >= 0 ? group.messages[finalAssistantIndex] : null
+    const finalStreaming = finalMessage?._streaming === true
+    const finalViews = finalMessage
+      ? getFinalAnswerViews(finalAnswerViewCache, finalMessage, { isStreaming: finalStreaming })
+      : null
+    const answerMessage = finalViews?.answer ?? null
+    const answerBlocks = answerMessage?.content ?? []
+    const hasAnswer = collapsesProcessDetails(answerMessage)
+
+    const {
+      items,
+      messageCount,
+      toolCallCount,
+      stepCount,
+      processEntryIds,
+    } = buildProcessItems(group.messages, {
+      toolResultsMap,
+      runningIds,
+      activePhase,
+      isThreadRunning: isRunning,
+      finalAssistantIndex,
+    })
+
     let checkpoint = null
     for (let i = group.messages.length - 1; i >= 0; i -= 1) {
       const message = group.messages[i]
@@ -746,21 +683,34 @@ function buildGroups({
     const turnFiles = assistantMessages.length > 0
       ? collectTurnFiles(group.messages, checkpoint, cwd)
       : []
-    const finalAnswerIndex = (() => {
-      for (let i = assistantEntries.length - 1; i >= 0; i -= 1) {
-        if (assistantEntries[i].answerBlocks.length > 0) return i
-      }
-      return -1
-    })()
+
+    const anchorMessage = userEntries[0]?.message || group.messages[0] || null
+    const anchorKey = userEntries[0]?.key || group.keys[0] || group.legacyKey || group.key
+    const turnId = anchorMessage?.entryId || anchorMessage?.id || anchorKey || group.key
+    const durationMs = userEntries.length > 0
+      ? getTurnDurationMs(group.messages, 0, group.messages.length)
+      : undefined
+
     return {
       key: group.key,
+      legacyTurnKey: anchorKey,
+      turnId,
       userEntries,
-      assistantEntries,
-      items,
-      notifications,
+      processItems: items,
+      processEntryIds,
+      messageCount,
+      toolCallCount,
+      stepCount,
+      durationMs,
+      hasAnswer,
+      finalAnswer: finalMessage ? {
+        message: finalMessage,
+        key: group.keys[finalAssistantIndex],
+        answerBlocks,
+      } : null,
       turnFiles,
       turnCheckpoint: checkpoint,
-      finalAnswerKey: finalAnswerIndex >= 0 ? assistantEntries[finalAnswerIndex].key : null,
+      notifications,
     }
   })
 }
@@ -2492,7 +2442,7 @@ function CompactControl({
   }
   const autoStatus = t(autoCompaction ? 'chat.autoCompaction.on' : 'chat.autoCompaction.off')
   const compactTitle = hasAuto
-    ? t('chat.compactMenuTitle', { auto: autoStatus })
+    ? t('chat.composer.compactMenuTitle', { auto: autoStatus })
     : t('chat.compact')
   return (
     <div className={cn('inline-flex items-center', fullWidth && 'flex w-full')}>
@@ -2768,6 +2718,7 @@ export function ChatThread({
   )
   const loadingEarlierRef = useRef(false)
   const locateHandledRef = useRef('')
+  const liveTurnKeysRef = useRef(new Set())
   const scrollRestoredRef = useRef(false)
   const scrollPersistRafRef = useRef(null)
   const pendingScrollPersistRef = useRef(null)
@@ -2785,6 +2736,7 @@ export function ChatThread({
     stickToBottomRef.current = saved ? saved.atBottom !== false : true
     scrollRestoredRef.current = false
     renderWindowRef.current = RENDER_WINDOW_INITIAL
+    liveTurnKeysRef.current = new Set()
     setRenderWindow(RENDER_WINDOW_INITIAL)
   }, [key])
 
@@ -2800,6 +2752,11 @@ export function ChatThread({
     if (threadId && String(target.sessionId) !== String(threadId)) return null
     return target
   }, [locateTargetProp, threadId])
+  const locateRevealToken = useMemo(() => (
+    locateTarget
+      ? [locateTarget.entryId || 'title', locateTarget.blockIndex ?? 'x', locateTarget.nonce || ''].join(':')
+      : null
+  ), [locateTarget])
   const { isReady: inferenceReady, processState } = useInferenceHealthContext()
 
   const startingStates = ['starting', 'warming_up', 'restarting']
@@ -3257,18 +3214,21 @@ export function ChatThread({
     const findTargetElement = () => {
       const viewport = viewportRef.current
       if (!viewport || !locateTarget.entryId) return null
-      const entries = Array.from(viewport.querySelectorAll('[data-entry-id]'))
-      const entryEl = entries.find(
+      const entryEls = Array.from(viewport.querySelectorAll('[data-entry-id]')).filter(
         (el) => el.getAttribute('data-entry-id') === String(locateTarget.entryId),
       )
-      if (!entryEl) return null
+      if (entryEls.length === 0) return null
       if (Number.isInteger(locateTarget.blockIndex)) {
-        const blockEl = Array.from(entryEl.querySelectorAll('[data-block-index]')).find(
-          (el) => el.getAttribute('data-block-index') === String(locateTarget.blockIndex),
-        )
-        if (blockEl) return blockEl
+        const wanted = String(locateTarget.blockIndex)
+        for (const entryEl of entryEls) {
+          if (entryEl.getAttribute('data-block-index') === wanted) return entryEl
+          const blockEl = Array.from(entryEl.querySelectorAll('[data-block-index]')).find(
+            (el) => el.getAttribute('data-block-index') === wanted,
+          )
+          if (blockEl) return blockEl
+        }
       }
-      return entryEl
+      return entryEls[0]
     }
 
     const run = async () => {
@@ -3851,12 +3811,42 @@ export function ChatThread({
             ) : (
               groups.map((group, groupIndex) => {
                 const isLastGroup = groupIndex === groups.length - 1
-                const hasStreaming = group.assistantEntries.some((entry) => entry.message._streaming)
-                const hasAnyAnswer = group.assistantEntries.some((entry) => entry.answerBlocks.length > 0)
-                const active = isLastGroup
-                  && (hasStreaming || thread.isRunning)
-                  && (group.items.length > 0 || !hasAnyAnswer)
-                const showProcess = group.items.length > 0 || active
+                const foldSessionId = threadId || thread.id || null
+                const foldKey = processFoldKey(foldSessionId, group.turnId)
+                const legacyFoldKey = processFoldKey(foldSessionId, group.legacyTurnKey)
+                const liveNow = Boolean(thread.isRunning || thread.isSending || streamingMessage)
+                const isLiveTail = isLastGroup && liveNow
+                if (isLiveTail) {
+                  const liveKeys = liveTurnKeysRef.current
+                  for (const candidate of [foldKey, legacyFoldKey]) {
+                    liveKeys.delete(candidate)
+                    liveKeys.add(candidate)
+                  }
+                  while (liveKeys.size > 64) {
+                    const oldest = liveKeys.values().next().value
+                    if (oldest === undefined) break
+                    liveKeys.delete(oldest)
+                  }
+                }
+                const wasLive = liveTurnKeysRef.current.has(foldKey)
+                  || liveTurnKeysRef.current.has(legacyFoldKey)
+                const active = isLiveTail
+                const showProcess = group.processItems.length > 0
+                  || group.stepCount > 0
+                  || group.messageCount > 0
+                  || (active && !group.hasAnswer)
+                const reveal = Boolean(locateTarget?.entryId) && group.processItems.some((item) => {
+                  if (item?.entryId == null || String(item.entryId) !== String(locateTarget.entryId)) return false
+                  if (Number.isInteger(locateTarget.blockIndex)) {
+                    return Number.isInteger(item.blockIndex) && item.blockIndex === locateTarget.blockIndex
+                  }
+                  return true
+                })
+                const defaultExpanded = !group.hasAnswer || wasLive || active
+                const liveStep = active
+                  ? (phaseLabel(thread.sessionState.agentPhase, t) || t('chat.processing.running'))
+                  : undefined
+                const retryTarget = group.userEntries[group.userEntries.length - 1]?.message || null
                 return (
                   <div key={group.key}>
                     {group.userEntries.map(({ message, key: messageKey }) => (
@@ -3864,43 +3854,54 @@ export function ChatThread({
                         key={messageKey}
                         message={message}
                         onFillToInput={fillToInput}
-                        onFork={() => void handleForkMessage(message)}
                         onOpenSession={onOpenSession}
                       />
                     ))}
                     {showProcess ? (
                       <div className="mx-auto w-full max-w-[780px] px-1 pt-3">
                         <ProcessFold
-                          items={group.items}
+                          items={group.processItems}
+                          turnKey={foldKey}
+                          legacyTurnKey={legacyFoldKey}
+                          messageCount={group.messageCount}
+                          toolCallCount={group.toolCallCount}
+                          stepCount={group.stepCount}
+                          durationMs={group.durationMs}
+                          defaultExpanded={defaultExpanded}
+                          reveal={reveal}
+                          revealKey={reveal ? locateRevealToken : null}
                           active={active}
-                          startedAt={thread.startedAt}
+                          liveStep={liveStep}
                           phase={thread.sessionState.agentPhase}
-                          sessionId={threadId || thread.id || null}
-                          locateEntryId={locateTarget?.entryId || null}
+                          startedAt={thread.startedAt}
+                          scrollContainerRef={viewportRef}
+                          sessionId={foldSessionId}
                           onOpenSubagent={openSubagent}
                         />
                       </div>
                     ) : null}
-                    {group.assistantEntries.map(({ message, key: messageKey, answerBlocks }) => {
-                      const retryTarget = group.userEntries[group.userEntries.length - 1]?.message || null
-                      return (
-                        <AssistantAnswer
-                          key={messageKey}
-                          message={message}
-                          isStreaming={message._streaming === true}
-                          turnFiles={messageKey === group.finalAnswerKey ? group.turnFiles : []}
-                          turnCheckpoint={messageKey === group.finalAnswerKey ? group.turnCheckpoint : null}
-                          sessionId={threadId || thread.id || null}
-                          cwd={thread.cwd || cwd || null}
-                          onOpenArtifact={openArtifact}
-                          onRetry={retryTarget ? () => handleRetryUserMessage(retryTarget) : null}
-                          onFork={() => void handleForkMessage(message)}
-                          onCompact={threadId ? handleCompact : null}
-                          isCompacting={Boolean(thread.sessionState.isCompacting || thread.isCompacting)}
-                          compactDisabled={thread.isRunning}
-                        />
-                      )
-                    })}
+                    {group.finalAnswer ? (
+                      <AssistantAnswer
+                        key={group.finalAnswer.key}
+                        message={group.finalAnswer.message}
+                        isStreaming={group.finalAnswer.message._streaming === true}
+                        turnFiles={group.turnFiles}
+                        turnCheckpoint={group.turnCheckpoint}
+                        sessionId={threadId || thread.id || null}
+                        cwd={thread.cwd || cwd || null}
+                        modelProviders={modelProviders}
+                        currentModel={currentModel}
+                        sessionModel={thread.sessionModel}
+                        effectiveModelName={effectiveModelName}
+                        turnDurationMs={showProcess ? null : group.durationMs}
+                        onOpenArtifact={openArtifact}
+                        onRetry={retryTarget ? () => handleRetryUserMessage(retryTarget) : null}
+                        onFork={() => void handleForkMessage(group.finalAnswer.message)}
+                        onCompact={threadId ? handleCompact : null}
+                        isCompacting={Boolean(thread.sessionState.isCompacting || thread.isCompacting)}
+                        compactDisabled={thread.isRunning}
+                      />
+                    ) : null}
                     {(group.notifications || []).map(({ message, key: messageKey, notification }) => (
                       <SubagentReport
                         key={`subagent-report-${messageKey}`}

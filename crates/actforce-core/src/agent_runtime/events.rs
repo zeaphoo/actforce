@@ -284,12 +284,6 @@ pub fn to_client_agent_event(mut event: Value) -> Option<Value> {
             if let Some(object) = event.as_object_mut() {
                 object.insert("message".into(), json!({ "role": role }));
             }
-        } else if event_type == "message_end" && role != "assistant" && role != "custom" {
-            // Non-assistant message ends are delivered for identity only;
-            // custom/process messages still carry their content for display.
-            if let Some(object) = event.as_object_mut() {
-                object.insert("message".into(), json!({ "role": role }));
-            }
         }
     }
     if event_type == "agent_end" {
@@ -448,5 +442,41 @@ mod tests {
         });
         let projected = to_client_agent_event(raw_start).unwrap();
         assert_eq!(projected["message"], json!({"role": "user"}));
+
+        // message_end keeps the full message for every displayed role: the
+        // client needs user content to settle its optimistic bubble and
+        // toolResult content/toolCallId to render live tool results.
+        let raw_user_end = json!({
+            "type": "message_end",
+            "message": {"role": "user", "content": "hello"},
+        });
+        let projected = to_client_agent_event(raw_user_end).unwrap();
+        assert_eq!(projected["message"]["content"], json!("hello"));
+
+        let raw_tool_end = json!({
+            "type": "message_end",
+            "message": {
+                "role": "toolResult",
+                "toolCallId": "call_1",
+                "toolName": "read",
+                "content": [{"type": "text", "text": "ok"}],
+            },
+        });
+        let projected = to_client_agent_event(raw_tool_end).unwrap();
+        assert_eq!(projected["message"]["toolCallId"], json!("call_1"));
+        assert_eq!(projected["message"]["content"][0]["text"], json!("ok"));
+    }
+
+    #[test]
+    fn settlement_events_pass_through_client_projection() {
+        for raw in [
+            json!({"type": "agent_settled", "aborted": true}),
+            json!({"type": "prompt_done", "aborted": false}),
+            json!({"type": "prompt_error", "errorMessage": "request aborted"}),
+        ] {
+            let projected = to_client_agent_event(raw.clone())
+                .unwrap_or_else(|| panic!("projection dropped {raw}"));
+            assert_eq!(projected, raw);
+        }
     }
 }

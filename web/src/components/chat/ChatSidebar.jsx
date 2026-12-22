@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowUpDown,
   Check,
   ChevronDown,
   ChevronRight,
@@ -8,8 +7,6 @@ import {
   GitBranch,
   Hash,
   Loader2,
-  Mail,
-  MailOpen,
   MessageSquare,
   MoreHorizontal,
   PanelLeftOpen,
@@ -67,7 +64,6 @@ const DEFAULT_PREFS = {
   ai: {
     sort: 'recent',
     groupBy: 'time',
-    showTime: true,
   },
 }
 
@@ -138,19 +134,19 @@ function SectionHeader({ label, count, onCreate, createLabel, children }) {
   )
 }
 
-function SortMenu({ value, options, onChange }) {
+function SortDisplayMenu({ sort, options, onSortChange, children }) {
   const { t } = useI18n()
-  const label = t('chat.sidebar.sort')
+  const label = t('chat.sidebar.sortAndDisplay')
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" title={label} aria-label={label} className={SECTION_BUTTON}>
-          <ArrowUpDown className="h-3.5 w-3.5" />
+          <SlidersHorizontal className="h-3.5 w-3.5" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
-        <DropdownMenuLabel>{label}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuLabel>{t('chat.sidebar.sort')}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={sort} onValueChange={onSortChange}>
           {options.map((option) => (
             <DropdownMenuRadioItem
               key={option.value}
@@ -161,24 +157,12 @@ function SortMenu({ value, options, onChange }) {
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-function DisplayMenu({ children }) {
-  const { t } = useI18n()
-  const label = t('chat.sidebar.display')
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" title={label} aria-label={label} className={SECTION_BUTTON}>
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuLabel>{label}</DropdownMenuLabel>
-        {children}
+        {children ? (
+          <>
+            <DropdownMenuSeparator />
+            {children}
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -322,6 +306,7 @@ export function ChatSidebar({
   const [searchTerm, setSearchTerm] = useState('')
   const [editingId, setEditingId] = useState(null)
   const [editingValue, setEditingValue] = useState('')
+  const [openMenuId, setOpenMenuId] = useState(null)
   const [prefs, setPrefs] = useState(readPrefs)
   const [renderLimit, setRenderLimit] = useState(AI_RENDER_CHUNK)
   const inputRef = useRef(null)
@@ -600,7 +585,6 @@ export function ChatSidebar({
   const aiSortOptions = [
     { value: 'recent', label: t('chat.sidebar.sortRecent') },
     { value: 'created', label: t('chat.sidebar.sortCreated') },
-    { value: 'name', label: t('chat.sidebar.sortName') },
   ]
 
   const formatThreadTime = (value) => {
@@ -685,11 +669,8 @@ export function ChatSidebar({
     const unread = uiSets.unread.has(id)
     const isPinned = pinned || uiSets.pinned.has(id)
     const isEditing = editingId === thread.id
-    const isFork = thread?.relation?.kind === 'fork'
-      || (!thread?.relation && Boolean(thread?.parentSessionId))
-    const timeLabel = prefs.ai.showTime
-      ? formatThreadTime(thread.updatedAt || thread.createdAt)
-      : ''
+    const menuOpen = openMenuId === id
+    const timeLabel = formatThreadTime(thread.updatedAt || thread.createdAt)
     return (
       <Row
         key={rowKey || `${pinned ? 'pinned' : 'active'}:${thread.id}`}
@@ -698,103 +679,109 @@ export function ChatSidebar({
         onClick={() => select(() => onSelectAiThread?.(thread.id))}
         trailing={
           <>
-            {timeLabel && !isEditing ? (
-              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/70 group-hover:hidden">
-                {timeLabel}
-              </span>
-            ) : null}
-            {isEditing ? (
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  void saveRename(thread)
-                }}
-                className="grid h-6 w-6 place-items-center rounded-md hover:bg-surface-2"
-                aria-label={t('common.save')}
-              >
-                <Check className="h-3 w-3" />
-              </button>
-            ) : (
-              <span
-                className="hidden items-center gap-0.5 group-hover:flex"
-                onClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => event.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={(event) => startRename(event, thread)}
-                  title={t('common.rename')}
-                  aria-label={t('common.rename')}
-                  className="grid h-6 w-6 place-items-center rounded-md hover:bg-card"
+            <span className="relative flex h-6 min-w-6 shrink-0 items-center justify-end">
+              {timeLabel && !isEditing ? (
+                <span
+                  className={cn(
+                    'pointer-events-none text-[11px] tabular-nums text-muted-foreground/70 transition-opacity',
+                    menuOpen ? 'opacity-0' : 'group-hover:opacity-0',
+                  )}
                 >
-                  <Pencil className="h-3 w-3" />
-                </button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      title={t('common.more')}
-                      aria-label={t('common.more')}
-                      onClick={(event) => event.stopPropagation()}
-                      className="grid h-6 w-6 place-items-center rounded-md hover:bg-card"
-                    >
-                      <MoreHorizontal className="h-3 w-3" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-44">
-                    {onAutoNameConversation ? (
-                      <DropdownMenuItem
-                        className="h-8 cursor-pointer"
-                        onClick={() => onAutoNameConversation(thread)}
-                      >
-                        <Sparkles className="h-4 w-4 text-muted-foreground" />
-                        {t('chat.autoName.action')}
-                      </DropdownMenuItem>
-                    ) : null}
-                    {onForkConversation ? (
-                      <DropdownMenuItem
-                        className="h-8 cursor-pointer"
-                        onClick={() => onForkConversation(thread)}
-                      >
-                        <GitBranch className="h-4 w-4 text-muted-foreground" />
-                        {t('chat.branch.forkConversation')}
-                      </DropdownMenuItem>
-                    ) : null}
-                    <DropdownMenuItem
-                      className="h-8 cursor-pointer"
-                      onClick={() => void updateThreadFlag(thread.id, { pinned: !isPinned })}
-                    >
-                      {isPinned
-                        ? <PinOff className="h-4 w-4 text-muted-foreground" />
-                        : <Pin className="h-4 w-4 text-muted-foreground" />}
-                      {isPinned ? t('chat.sidebar.unpin') : t('chat.sidebar.pin')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      className="h-8 cursor-pointer"
-                      onClick={() => void updateThreadFlag(thread.id, { unread: !unread })}
-                    >
-                      {unread
-                        ? <MailOpen className="h-4 w-4 text-muted-foreground" />
-                        : <Mail className="h-4 w-4 text-muted-foreground" />}
-                      {unread ? t('chat.sidebar.markRead') : t('chat.sidebar.markUnread')}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                  {timeLabel}
+                </span>
+              ) : null}
+              {isEditing ? (
                 <button
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation()
-                    requestDeleteThreads([thread])
+                    void saveRename(thread)
                   }}
-                  title={t('common.delete')}
-                  aria-label={t('common.delete')}
-                  className="grid h-6 w-6 place-items-center rounded-md hover:bg-card hover:text-destructive"
+                  className="grid h-6 w-6 place-items-center rounded-md hover:bg-surface-2"
+                  aria-label={t('common.save')}
                 >
-                  <Trash2 className="h-3 w-3" />
+                  <Check className="h-3 w-3" />
                 </button>
-              </span>
-            )}
+              ) : (
+                <span
+                  className={cn(
+                    'absolute right-0 top-0 flex h-6 items-center transition-opacity',
+                    menuOpen
+                      ? 'pointer-events-auto opacity-100'
+                      : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+                  )}
+                  onClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <DropdownMenu
+                    modal={false}
+                    onOpenChange={(open) => {
+                      setOpenMenuId((previous) => {
+                        if (open) return id
+                        return previous === id ? null : previous
+                      })
+                    }}
+                  >
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        title={t('common.more')}
+                        aria-label={t('common.more')}
+                        onClick={(event) => event.stopPropagation()}
+                        onPointerDown={() => setOpenMenuId(id)}
+                        className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground"
+                      >
+                        <MoreHorizontal className="h-3 w-3" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuItem
+                        className="h-8 cursor-pointer"
+                        onClick={(event) => startRename(event, thread)}
+                      >
+                        <Pencil className="h-4 w-4 text-muted-foreground" />
+                        {t('common.rename')}
+                      </DropdownMenuItem>
+                      {onAutoNameConversation ? (
+                        <DropdownMenuItem
+                          className="h-8 cursor-pointer"
+                          onClick={() => onAutoNameConversation(thread)}
+                        >
+                          <Sparkles className="h-4 w-4 text-muted-foreground" />
+                          {t('chat.autoName.action')}
+                        </DropdownMenuItem>
+                      ) : null}
+                      {onForkConversation ? (
+                        <DropdownMenuItem
+                          className="h-8 cursor-pointer"
+                          onClick={() => onForkConversation(thread)}
+                        >
+                          <GitBranch className="h-4 w-4 text-muted-foreground" />
+                          {t('chat.branch.forkConversation')}
+                        </DropdownMenuItem>
+                      ) : null}
+                      <DropdownMenuItem
+                        className="h-8 cursor-pointer"
+                        onClick={() => void updateThreadFlag(thread.id, { pinned: !isPinned })}
+                      >
+                        {isPinned
+                          ? <PinOff className="h-4 w-4 text-muted-foreground" />
+                          : <Pin className="h-4 w-4 text-muted-foreground" />}
+                        {isPinned ? t('chat.sidebar.unpin') : t('chat.sidebar.pin')}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="h-8 cursor-pointer text-destructive focus:text-destructive"
+                        onClick={() => requestDeleteThreads([thread])}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        {t('common.delete')}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </span>
+              )}
+            </span>
             <RunningDot threadId={thread.id} running={thread.running} />
           </>
         }
@@ -844,15 +831,6 @@ export function ChatSidebar({
             <span className={cn('min-w-0 flex-1 truncate', unread && 'font-medium text-foreground')}>
               {titleOf(thread)}
             </span>
-            {isFork ? (
-              <span
-                title={t('chat.branch.forkBadge')}
-                aria-label={t('chat.branch.forkBadge')}
-                className="grid h-4 w-4 shrink-0 place-items-center rounded bg-surface-2 text-muted-foreground/80"
-              >
-                <GitBranch className="h-2.5 w-2.5" />
-              </span>
-            ) : null}
             {projectLabelOf(thread) ? (
               <span
                 title={projectLabelOf(thread)}
@@ -1075,12 +1053,11 @@ export function ChatSidebar({
               onCreate={onCreateConversation}
               createLabel={t('chat.new')}
             >
-              <SortMenu
-                value={prefs.ai.sort}
+              <SortDisplayMenu
+                sort={prefs.ai.sort}
                 options={aiSortOptions}
-                onChange={(value) => updatePref('ai', { sort: value })}
-              />
-              <DisplayMenu>
+                onSortChange={(value) => updatePref('ai', { sort: value })}
+              >
                 <DropdownMenuLabel className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-muted-foreground/80">
                   {t('chat.sidebar.groupBy')}
                 </DropdownMenuLabel>
@@ -1088,27 +1065,17 @@ export function ChatSidebar({
                   value={prefs.ai.groupBy}
                   onValueChange={(value) => updatePref('ai', { groupBy: value })}
                 >
+                  <DropdownMenuRadioItem value="project" className="h-8 cursor-pointer">
+                    {t('chat.sidebar.groupProject')}
+                  </DropdownMenuRadioItem>
                   <DropdownMenuRadioItem value="time" className="h-8 cursor-pointer">
                     {t('chat.sidebar.groupTime')}
                   </DropdownMenuRadioItem>
                   <DropdownMenuRadioItem value="none" className="h-8 cursor-pointer">
                     {t('chat.sidebar.groupNone')}
                   </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="project" className="h-8 cursor-pointer">
-                    {t('chat.sidebar.groupProject')}
-                  </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuCheckboxItem
-                  className="h-8 cursor-pointer"
-                  checked={prefs.ai.showTime}
-                  onCheckedChange={(checked) =>
-                    updatePref('ai', { showTime: Boolean(checked) })
-                  }
-                >
-                  {t('chat.sidebar.showTime')}
-                </DropdownMenuCheckboxItem>
-              </DisplayMenu>
+              </SortDisplayMenu>
             </SectionHeader>
             {loadingAi ? (
               <div className="space-y-1 px-1 py-1">
@@ -1171,12 +1138,11 @@ export function ChatSidebar({
               onCreate={onCreateChannel}
               createLabel={t('chat.newChannel')}
             >
-              <SortMenu
-                value={prefs.channels.sort}
+              <SortDisplayMenu
+                sort={prefs.channels.sort}
                 options={channelSortOptions}
-                onChange={(value) => updatePref('channels', { sort: value })}
-              />
-              <DisplayMenu>
+                onSortChange={(value) => updatePref('channels', { sort: value })}
+              >
                 <DropdownMenuCheckboxItem
                   className="h-8 cursor-pointer"
                   checked={prefs.channels.unreadOnly}
@@ -1186,7 +1152,7 @@ export function ChatSidebar({
                 >
                   {t('chat.sidebar.unreadOnly')}
                 </DropdownMenuCheckboxItem>
-              </DisplayMenu>
+              </SortDisplayMenu>
             </SectionHeader>
             {filteredChannels.length ? (
               filteredChannels.map((channel) => (
@@ -1227,12 +1193,11 @@ export function ChatSidebar({
                   onCreate={onCreateDm}
                   createLabel={t('chat.newDm')}
                 >
-                  <SortMenu
-                    value={prefs.dms.sort}
+                  <SortDisplayMenu
+                    sort={prefs.dms.sort}
                     options={channelSortOptions}
-                    onChange={(value) => updatePref('dms', { sort: value })}
-                  />
-                  <DisplayMenu>
+                    onSortChange={(value) => updatePref('dms', { sort: value })}
+                  >
                     <DropdownMenuCheckboxItem
                       className="h-8 cursor-pointer"
                       checked={prefs.dms.unreadOnly}
@@ -1242,7 +1207,7 @@ export function ChatSidebar({
                     >
                       {t('chat.sidebar.unreadOnly')}
                     </DropdownMenuCheckboxItem>
-                  </DisplayMenu>
+                  </SortDisplayMenu>
                 </SectionHeader>
                 {filteredDms.length ? (
                   filteredDms.map((channel) => {

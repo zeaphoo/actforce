@@ -5,8 +5,10 @@ import {
   computeRestoreScrollTop,
   createScrollPositionStore,
   isNearBottom,
+  isScrollAtTail,
   normalizeScrollAnchor,
   pickAnchorEntry,
+  resolveFoldAnchorScroll,
 } from './chat-scroll.js'
 
 const entries = [
@@ -69,3 +71,19 @@ test('scroll position store keeps per-session anchors and falls back to scrollTo
     { atBottom: false, entryId: null, offset: 0, scrollTop: 42 },
   )
 })
+
+test('isScrollAtTail uses the shared tail tolerance', () => {
+  assert.equal(isScrollAtTail(700, 300, 1000), true)
+  assert.equal(isScrollAtTail(690, 300, 1000), false)
+  assert.equal(isScrollAtTail(695, 300, 1000), true)
+  assert.equal(isScrollAtTail(695, 300, 1000, 2), false)
+})
+
+test('resolveFoldAnchorScroll keeps the anchored element at its offset', () => {
+  // The anchor moved down by 40px after expansion: scroll follows it.
+  assert.equal(resolveFoldAnchorScroll(200, 100, 140), 240)
+  // Collapsing moves it up by 40px: scroll back up, clamped at 0.
+  assert.equal(resolveFoldAnchorScroll(20, 100, 60), 0)
+  assert.equal(resolveFoldAnchorScroll(200, 100, 60), 160)
+})
+

@@ -41,6 +41,11 @@ import {
   uploadedToMessageAttachments,
   uploadedToPromptAttachments,
 } from './agent/session-client.js'
+import {
+  HANDLED_THREAD_EVENT_TYPES,
+  THREAD_EVENT_EFFECTS,
+  reduceThreadEvent,
+} from './agent/thread-events.js'
 import { translate } from './i18n'
 import {
   classifyPromptError,
@@ -110,6 +115,7 @@ function createDefaultThread(id = null) {
 const initControllers = new Map()
 const agentSubscriptions = new Map()
 const artifactTimers = new Map()
+const HANDLED_THREAD_EVENT_TYPE_SET = new Set(HANDLED_THREAD_EVENT_TYPES)
 
 const _store = () => useThreadStore.getState()
 
@@ -329,7 +335,7 @@ function applySnapshot(threadId, snapshot, options = {}) {
       initialized: true,
       startedAt: running ? (thread.startedAt || Date.now()) : null,
       pendingPromptKey: running ? thread.pendingPromptKey : null,
-      error: null,
+      error: options.preserveError ? thread.error : null,
       connectionStatus: thread.connectionStatus,
     }
   })
@@ -451,9 +457,34 @@ async function refreshSnapshotIntoThread(threadId, options = {}) {
     }),
     getAgentState(threadId).catch(() => null),
   ])
-  applySnapshot(threadId, snapshot, { force: Boolean(options.force) })
+  applySnapshot(threadId, snapshot, {
+    force: Boolean(options.force),
+    preserveError: Boolean(options.preserveError),
+  })
   if (state) applyRuntimeState(threadId, state)
   return snapshot
+}
+
+function applyThreadEventEffects(threadId, effects) {
+  if (!threadId || !Array.isArray(effects) || effects.length === 0) return
+  const pending = new Set(effects)
+  if (pending.has(THREAD_EVENT_EFFECTS.REMEMBER_STREAMING)) {
+    rememberStreamingState(threadId)
+  }
+  if (pending.has(THREAD_EVENT_EFFECTS.DELETE_STREAMING_CACHE)) {
+    streamingCache.delete(threadId)
+  }
+  if (pending.has(THREAD_EVENT_EFFECTS.SCHEDULE_ARTIFACTS)) {
+    scheduleArtifactsRefresh(threadId, 800)
+  }
+  if (pending.has(THREAD_EVENT_EFFECTS.REFRESH_SNAPSHOT)) {
+    void refreshSnapshotIntoThread(threadId, {
+      force: false,
+      preserveError: true,
+    }).catch(() => {})
+  } else if (pending.has(THREAD_EVENT_EFFECTS.REFRESH_RUNTIME)) {
+    void refreshRuntimeState(threadId)
+  }
 }
 
 function ensureSubscription(threadId) {
@@ -606,6 +637,18 @@ function handleAgentEvent(threadId, rawEvent) {
   const event = toClientAgentEvent(rawEvent)
   if (!event) return
   invalidateSessionView(threadId)
+  if (HANDLED_THREAD_EVENT_TYPE_SET.has(event.type)) {
+    const current = _store().threads[threadId] || createDefaultThread(threadId)
+    const result = reduceThreadEvent(current, event, {
+      now: Date.now(),
+      translate,
+    })
+    if (result.thread !== current) {
+      updateThread(threadId, () => result.thread)
+    }
+    applyThreadEventEffects(threadId, result.effects)
+    return
+  }
   switch (event.type) {
     case 'connected':
       applyRuntimeState(threadId, event)
@@ -617,142 +660,6 @@ function handleAgentEvent(threadId, rawEvent) {
 
     case 'snapshot_required':
       void refreshSnapshotIntoThread(threadId, { force: false }).catch(() => {})
-      break
-
-    case 'agent_start':
-      updateThread(threadId, (thread) => ({
-        ...thread,
-        isRunning: true,
-        startedAt: thread.startedAt || Date.now(),
-        lastAbortAt: null,
-        lastRunAborted: false,
-        error: null,
-        retry: null,
-      }))
-      dispatchSession(threadId, {
-        type: 'run/started',
-        phase: { kind: 'waiting_model' },
-      })
-      rememberStreamingState(threadId)
-      break
-
-    case 'message_start': {
-      const role = event.message?.role
-      if (role === 'assistant') {
-        if (event.message && typeof event.message === 'object') {
-          dispatchStream(threadId, { type: 'snapshot', message: event.message })
-        } else {
-          dispatchStream(threadId, { type: 'start' })
-        }
-        updateThread(threadId, (thread) => ({
-          ...thread,
-          isRunning: true,
-          startedAt: thread.startedAt || Date.now(),
-          retry: null,
-        }))
-        rememberStreamingState(threadId)
-      }
-      break
-    }
-
-    case 'message_update': {
-      const assistantEvent = event.assistantMessageEvent
-      if (!assistantEvent) break
-      dispatchStream(threadId, { type: 'delta', event: assistantEvent })
-      updateThread(threadId, (thread) => ({
-        ...thread,
-        isRunning: true,
-        startedAt: thread.startedAt || Date.now(),
-      }))
-      rememberStreamingState(threadId)
-      break
-    }
-
-    case 'message_end': {
-      const message = event.message
-      if (!message || typeof message !== 'object') break
-      if (message.role === 'assistant') {
-        dispatchSession(threadId, { type: 'messages/append', message })
-        dispatchStream(threadId, { type: 'reset' })
-        streamingCache.delete(threadId)
-        updateThread(threadId, (thread) => (
-          thread.retry ? { ...thread, retry: null } : thread
-        ))
-        void refreshRuntimeState(threadId)
-      } else if (message.role === 'toolResult' || message.toolCallId) {
-        dispatchSession(threadId, { type: 'messages/append', message })
-      } else if (message.role === 'user') {
-        const hasContent = typeof message.content === 'string'
-          ? message.content.trim().length > 0
-          : Array.isArray(message.content) && message.content.length > 0
-        if (hasContent) {
-          const delivered = {
-            ...message,
-            timestamp: message.timestamp ?? Date.now(),
-          }
-          const deliveredKey = userMessageKey(delivered)
-          updateThread(threadId, (thread) => {
-            const pendingMatches = Boolean(
-              thread.pendingPromptKey && thread.pendingPromptKey === deliveredKey,
-            )
-            const sessionState = sessionStateReducer(thread.sessionState, {
-              type: 'messages/deliverUser',
-              optimisticKey: thread.pendingPromptKey,
-              delivered,
-            })
-            return {
-              ...thread,
-              sessionState,
-              pendingPromptKey: pendingMatches ? null : thread.pendingPromptKey,
-            }
-          })
-        }
-      } else if (message.role === 'custom') {
-        if (message.display !== false) {
-          dispatchSession(threadId, { type: 'messages/append', message })
-        }
-      } else if (message.role === 'bashExecution') {
-        dispatchSession(threadId, { type: 'messages/append', message })
-      } else if (message.role && message.role !== 'system') {
-        dispatchSession(threadId, { type: 'messages/append', message })
-      }
-      break
-    }
-
-    case 'tool_execution_start':
-      dispatchSession(threadId, {
-        type: 'toolExecution/start',
-        id: event.toolCallId,
-        name: event.toolName,
-      })
-      updateThread(threadId, (thread) => ({
-        ...thread,
-        isRunning: true,
-        startedAt: thread.startedAt || Date.now(),
-      }))
-      rememberStreamingState(threadId)
-      break
-
-    case 'tool_execution_update':
-      dispatchSession(threadId, {
-        type: 'toolExecution/update',
-        id: event.toolCallId,
-        name: event.toolName,
-        result: event.partialResult,
-        progress: event.partialResult?.details?.progress,
-      })
-      rememberStreamingState(threadId)
-      break
-
-    case 'tool_execution_end':
-      dispatchSession(threadId, {
-        type: 'toolExecution/end',
-        id: event.toolCallId,
-        name: event.toolName,
-        isError: event.isError,
-        durationMs: event.durationMs,
-      })
-      rememberStreamingState(threadId)
       break
 
     case 'queue_update':
@@ -789,18 +696,6 @@ function handleAgentEvent(threadId, rawEvent) {
         result: event.result ?? null,
       })
       void refreshRuntimeState(threadId)
-      break
-
-    case 'retry_scheduled':
-      updateThread(threadId, (thread) => ({
-        ...thread,
-        retry: {
-          attempt: event.attempt ?? 1,
-          maxRetries: event.maxRetries ?? null,
-          delayMs: event.delayMs ?? null,
-          errorMessage: event.errorMessage || '',
-        },
-      }))
       break
 
     case 'turn_checkpoint': {
@@ -843,36 +738,6 @@ function handleAgentEvent(threadId, rawEvent) {
       scheduleArtifactsRefresh(threadId, 300)
       break
     }
-
-    case 'error':
-      updateThread(threadId, (thread) => ({
-        ...thread,
-        error: {
-          code: event.code || 'agent_error',
-          message: event.message || translate('chat.errorStream'),
-          retryable: Boolean(event.retryable),
-          source: event.source || null,
-        },
-      }))
-      break
-
-    case 'agent_end':
-      dispatchSession(threadId, { type: 'run/settled' })
-      streamingCache.delete(threadId)
-      updateThread(threadId, (thread) => ({
-        ...thread,
-        isRunning: false,
-        isSending: false,
-        startedAt: null,
-        lastFinishedAt: Date.now(),
-        lastRunAborted: event.aborted === true || Boolean(thread.lastAbortAt),
-        retry: null,
-        queued: emptyQueuedState(),
-        streamingState: INITIAL_STREAMING_STATE,
-      }))
-      void refreshRuntimeState(threadId)
-      scheduleArtifactsRefresh(threadId, 800)
-      break
 
     default:
       break
@@ -1252,7 +1117,7 @@ export const useThreadStore = create((set, get) => ({
     const waitForSubscriptionFn = options.waitForSubscription || waitForSubscription
     const sendTimeoutMs = Number.isFinite(options.sendTimeoutMs)
       ? Math.max(0, options.sendTimeoutMs)
-      : (Number.isFinite(options.timeoutMs) ? Math.max(0, options.timeoutMs) : 30000)
+      : (Number.isFinite(options.timeoutMs) ? Math.max(0, options.timeoutMs) : 0)
     const recoveryTimeoutMs = Number.isFinite(options.recoveryTimeoutMs)
       ? Math.max(0, options.recoveryTimeoutMs)
       : 10000

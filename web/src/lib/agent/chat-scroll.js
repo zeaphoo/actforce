@@ -7,6 +7,7 @@
  */
 
 export const DEFAULT_BOTTOM_THRESHOLD = 120
+export const CHAT_SCROLL_TAIL_TOLERANCE = 8
 
 function clamp(value, min, max) {
   const number = Number(value)
@@ -23,6 +24,35 @@ export function isNearBottom({
   const distance = Number(scrollHeight) - Number(scrollTop) - Number(clientHeight)
   if (!Number.isFinite(distance)) return true
   return distance < threshold
+}
+
+/** True when the scroll box is within `tolerance` pixels of its tail. */
+export function isScrollAtTail(
+  scrollTop,
+  clientHeight,
+  scrollHeight,
+  tolerance = CHAT_SCROLL_TAIL_TOLERANCE,
+) {
+  const top = Number(scrollTop)
+  const client = Number(clientHeight)
+  const height = Number(scrollHeight)
+  const slack = Number.isFinite(Number(tolerance)) ? Number(tolerance) : CHAT_SCROLL_TAIL_TOLERANCE
+  if (!Number.isFinite(top) || !Number.isFinite(client) || !Number.isFinite(height)) return true
+  return top + client >= height - slack
+}
+
+/**
+ * Keep an anchored element at its viewport offset when a disclosure toggles.
+ * Collapsing content above it moves it up, so the container scrolls up by the
+ * same distance; expanding content moves it down and scrolls to follow it.
+ */
+export function resolveFoldAnchorScroll(scrollTop, anchorTopBefore, anchorTopAfter) {
+  const top = Number(scrollTop)
+  const before = Number(anchorTopBefore)
+  const after = Number(anchorTopAfter)
+  if (!Number.isFinite(top)) return 0
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return Math.max(0, top)
+  return Math.max(0, top + after - before)
 }
 
 export function normalizeScrollAnchor(anchor) {

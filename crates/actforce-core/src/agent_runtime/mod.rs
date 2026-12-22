@@ -28,7 +28,7 @@ use quickpi_ai::types::{
     Api, Content, ImageContent, ThinkingLevel, UserContent, UserMessage,
 };
 use quickpi_harness::agent_harness::{
-    AgentHarness, AgentLane, CompactionOutcome, NavigationOutcome,
+    AgentHarness, AgentLane, CompactionOutcome, HarnessRunOutcome, NavigationOutcome, RunResult,
 };
 use quickpi_harness::session::types::{
     BranchBounds, Entry, EntryOrder, EntryQuery, ProvisionedEntry, ProvisionedKind,
@@ -362,6 +362,58 @@ fn validate_thinking(level: &str) -> Result<&str, RuntimeError> {
 
 fn parse_thinking(level: &str) -> ThinkingLevel {
     serde_json::from_value(Value::String(level.to_string())).unwrap_or(ThinkingLevel::Off)
+}
+
+/// Derive the settlement error/aborted pair from a harness run result.
+/// Mirrors Pi Star's `prompt_error` + `agent_settled.aborted` semantics: an
+/// explicit abort outcome counts as aborted even without an error message;
+/// failed results carry their message (or code when no message is present).
+fn prompt_run_error(
+    result: &Result<RunResult, quickpi_harness::result::HarnessError>,
+) -> (Option<String>, bool) {
+    match result {
+        Err(error) => {
+            let message = error.to_string();
+            let aborted = message.to_ascii_lowercase().contains("abort");
+            (Some(message), aborted)
+        }
+        Ok(run) => match &run.outcome {
+            HarnessRunOutcome::Failed { error, .. } => {
+                let message = if error.message.trim().is_empty() {
+                    error.code.clone()
+                } else {
+                    error.message.clone()
+                };
+                let aborted = error.code.eq_ignore_ascii_case("aborted")
+                    || message.to_ascii_lowercase().contains("abort");
+                (Some(message), aborted)
+            }
+            HarnessRunOutcome::Aborted { .. } => (None, true),
+            _ => (None, false),
+        },
+    }
+}
+
+/// Ordered prompt-settlement events (`prompt_error` when present, then
+/// `agent_settled`, then `prompt_done`). `agent_end` belongs to the harness
+/// agent loop and is not re-emitted here.
+fn prompt_settlement_events(error_message: Option<&str>, aborted: bool) -> Vec<Value> {
+    let mut events = Vec::with_capacity(3);
+    if let Some(message) = error_message {
+        events.push(json!({
+            "type": "prompt_error",
+            "errorMessage": message,
+        }));
+    }
+    events.push(json!({
+        "type": "agent_settled",
+        "aborted": aborted,
+    }));
+    events.push(json!({
+        "type": "prompt_done",
+        "aborted": aborted,
+    }));
+    events
 }
 
 struct WireEmitter {
@@ -1303,22 +1355,17 @@ impl QuickPiInner {
         let this = Arc::clone(self);
         this.running.store(true, Ordering::SeqCst);
         tokio::spawn(async move {
-            let result = this.lane.prompt_message(message).await.map(|_| ());
+            let result = this.lane.prompt_message(message).await;
             // For idle prompts, prompt_message runs to completion; for steer /
             // follow-up the send returns after queueing.
             this.running.store(false, Ordering::SeqCst);
             this.compacting.store(false, Ordering::SeqCst);
-            let error = result.as_ref().err().map(|error| error.to_string());
-            if let Some(message) = &error {
-                this.emit(json!({
-                    "type": "error",
-                    "code": "prompt_error",
-                    "message": message,
-                    "retryable": false,
-                    "source": "quickpi",
-                }));
+            let (error, aborted) = prompt_run_error(&result);
+            // `agent_end` was already forwarded by the harness when the agent
+            // loop ended. This task owns the command settlement events only.
+            for event in prompt_settlement_events(error.as_deref(), aborted) {
+                this.emit(event);
             }
-            this.emit(json!({ "type": "agent_end" }));
             // Checkpoint hook is invoked by the route/service layer after this
             // task settles through `on_run_settled` below.
             match crate::checkpoints::on_run_settled_with_session(&this.path, &this.session).await {
@@ -1887,6 +1934,7 @@ mod tests {
     use super::*;
     use quickpi_ai::providers::faux::{FauxProvider, FauxScript};
     use quickpi_ai::types::Api;
+    use quickpi_harness::session::types::OperationError;
     use sqlx::sqlite::SqlitePoolOptions;
 
     async fn test_pool() -> crate::database::DbPool {
@@ -1933,6 +1981,83 @@ mod tests {
         assert_eq!(std::fs::read(resolved).unwrap(), b"readable attachment");
     }
 
+    #[test]
+    fn prompt_settlement_is_ordered_and_aborted_follows_pi_star() {
+        let events = prompt_settlement_events(Some("Request was aborted"), true);
+        let types: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event.get("type").and_then(Value::as_str))
+            .collect();
+        assert_eq!(types, vec!["prompt_error", "agent_settled", "prompt_done"]);
+        assert_eq!(events[0]["errorMessage"], "Request was aborted");
+        assert_eq!(events[1]["aborted"], true);
+        assert_eq!(events[2]["aborted"], true);
+        assert!(events.iter().all(|event| event["type"] != "agent_end"));
+
+        let events = prompt_settlement_events(None, false);
+        let types: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event.get("type").and_then(Value::as_str))
+            .collect();
+        assert_eq!(types, vec!["agent_settled", "prompt_done"]);
+        assert_eq!(events[0]["aborted"], false);
+    }
+
+    #[test]
+    fn prompt_run_error_classifies_outcomes_and_errors() {
+        let assistant = quickpi_ai::types::AssistantMessage::empty(
+            Api::Faux,
+            "faux",
+            "faux-1",
+            1,
+        );
+        let completed = Ok(RunResult {
+            run_id: "r1".into(),
+            outcome: HarnessRunOutcome::Completed {
+                leaf_id: "l1".into(),
+                final_entry_id: "e1".into(),
+                final_message: assistant.clone(),
+            },
+        });
+        assert_eq!(prompt_run_error(&completed), (None, false));
+
+        let aborted = Ok(RunResult {
+            run_id: "r2".into(),
+            outcome: HarnessRunOutcome::Aborted {
+                leaf_id: "l2".into(),
+                final_entry_id: "e2".into(),
+                final_message: assistant,
+            },
+        });
+        assert_eq!(prompt_run_error(&aborted), (None, true));
+
+        let failed = Ok(RunResult {
+            run_id: "r3".into(),
+            outcome: HarnessRunOutcome::Failed {
+                leaf_id: "l3".into(),
+                error: OperationError {
+                    code: "error".into(),
+                    message: "provider aborted".into(),
+                },
+                final_entry_id: None,
+                final_message: None,
+            },
+        });
+        assert_eq!(
+            prompt_run_error(&failed),
+            (Some("provider aborted".to_string()), true)
+        );
+
+        let rejected: Result<RunResult, quickpi_harness::result::HarnessError> =
+            Err(quickpi_harness::result::HarnessError::Agent {
+                message: "boom".into(),
+            });
+        assert_eq!(
+            prompt_run_error(&rejected),
+            (Some("boom".to_string()), false)
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn quickpi_prompt_persists_v3_messages_and_streams_wire_events() {
         let temp = tempfile::tempdir().unwrap();
@@ -1970,25 +2095,64 @@ mod tests {
             .unwrap();
         assert!(result.is_object());
         let mut saw_text = false;
+        let mut lifecycle: Vec<String> = Vec::new();
+        let mut last_assistant_end_index = None;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             match tokio::time::timeout_at(deadline, rx.recv()).await {
                 Ok(Ok(event)) => {
-                    if event.get("type").and_then(Value::as_str) == Some("message_update") {
-                        if event.pointer("/assistantMessageEvent/type").and_then(Value::as_str)
-                            == Some("text_delta")
-                        {
-                            saw_text = true;
-                        }
+                    let kind = event
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    if kind == "message_end"
+                        && event.pointer("/message/role").and_then(Value::as_str)
+                            == Some("assistant")
+                    {
+                        last_assistant_end_index = Some(lifecycle.len());
                     }
-                    if event.get("type").and_then(Value::as_str) == Some("agent_end") {
+                    if kind == "message_update"
+                        && event.pointer("/assistantMessageEvent/type").and_then(Value::as_str)
+                            == Some("text_delta")
+                    {
+                        saw_text = true;
+                    }
+                    lifecycle.push(kind.clone());
+                    if kind == "prompt_done" {
                         break;
                     }
                 }
-                _ => break,
+                _ => panic!("run did not settle with prompt_done"),
             }
         }
         assert!(saw_text, "expected streamed text delta");
+        assert_eq!(
+            lifecycle.iter().filter(|kind| kind.as_str() == "agent_end").count(),
+            1,
+            "agent_end must come from the harness only: {lifecycle:?}"
+        );
+        assert_eq!(
+            lifecycle.iter().filter(|kind| kind.as_str() == "agent_settled").count(),
+            1,
+            "one agent_settled per prompt: {lifecycle:?}"
+        );
+        assert_eq!(
+            lifecycle.iter().filter(|kind| kind.as_str() == "prompt_done").count(),
+            1,
+            "one prompt_done per prompt: {lifecycle:?}"
+        );
+        assert!(!lifecycle.iter().any(|kind| kind == "prompt_error"));
+        let agent_end_index = lifecycle.iter().position(|kind| kind == "agent_end").unwrap();
+        let settled_index = lifecycle
+            .iter()
+            .position(|kind| kind == "agent_settled")
+            .unwrap();
+        let done_index = lifecycle.iter().position(|kind| kind == "prompt_done").unwrap();
+        let assistant_index = last_assistant_end_index.expect("assistant message_end");
+        assert!(assistant_index < agent_end_index, "{lifecycle:?}");
+        assert!(agent_end_index < settled_index, "{lifecycle:?}");
+        assert!(settled_index < done_index, "{lifecycle:?}");
         let session = crate::sessions::codec::read_session(runtime.path()).unwrap();
         let roles: Vec<String> = session
             .entries
@@ -2016,7 +2180,7 @@ mod tests {
         loop {
             match tokio::time::timeout_at(deadline, rx2.recv()).await {
                 Ok(Ok(event)) => {
-                    if event.get("type").and_then(Value::as_str) == Some("agent_end") {
+                    if event.get("type").and_then(Value::as_str) == Some("prompt_done") {
                         break;
                     }
                 }
@@ -2030,6 +2194,87 @@ mod tests {
             .filter(|entry| entry.pointer("/message/role").and_then(Value::as_str) == Some("user"))
             .count();
         assert_eq!(users, 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn quickpi_failed_run_emits_prompt_error_then_settles_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let pool = test_pool().await;
+        let config = crate::sessions::SessionConfig::new(
+            temp.path().join("sessions"),
+            temp.path().join("cache"),
+        );
+        std::fs::create_dir_all(&config.sessions_dir).unwrap();
+        let registry = AgentRegistry::new(config, pool, Vec::new());
+        let model = quickpi_ai::Model::new("faux-1", "Faux", Api::Faux, "faux", "http://localhost:0");
+        let provider = FauxProvider::with_models(FauxScript::new(), vec![model.clone()]);
+        registry.set_model_override(model, vec![provider]);
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let runtime = registry
+            .create_session(
+                project.to_str().unwrap(),
+                None,
+                Some("quickpi"),
+                None,
+                None,
+                Some("Failure Lifecycle"),
+                None,
+            )
+            .await
+            .unwrap();
+        let mut rx = runtime.subscribe_ensured().await.unwrap();
+        runtime
+            .send_command(json!({"type": "prompt", "message": "fail please"}))
+            .await
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut lifecycle: Vec<String> = Vec::new();
+        let mut prompt_error: Option<Value> = None;
+        loop {
+            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                Ok(Ok(event)) => {
+                    let kind = event
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    if kind == "prompt_error" {
+                        prompt_error = Some(event.clone());
+                    }
+                    lifecycle.push(kind.clone());
+                    if kind == "prompt_done" {
+                        break;
+                    }
+                }
+                _ => panic!("failed run did not settle with prompt_done"),
+            }
+        }
+        assert_eq!(
+            lifecycle.iter().filter(|kind| kind.as_str() == "agent_end").count(),
+            1,
+            "{lifecycle:?}"
+        );
+        assert_eq!(
+            lifecycle.iter().filter(|kind| kind.as_str() == "agent_settled").count(),
+            1,
+            "{lifecycle:?}"
+        );
+        assert_eq!(
+            lifecycle.iter().filter(|kind| kind.as_str() == "prompt_error").count(),
+            1,
+            "{lifecycle:?}"
+        );
+        let error_index = lifecycle.iter().position(|kind| kind == "prompt_error").unwrap();
+        let settled_index = lifecycle
+            .iter()
+            .position(|kind| kind == "agent_settled")
+            .unwrap();
+        let done_index = lifecycle.iter().position(|kind| kind == "prompt_done").unwrap();
+        assert!(error_index < settled_index && settled_index < done_index, "{lifecycle:?}");
+        let error = prompt_error.expect("prompt_error payload");
+        let message = error["errorMessage"].as_str().unwrap_or_default();
+        assert!(!message.is_empty(), "{error}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2077,7 +2322,7 @@ mod tests {
                     if event.get("type").and_then(Value::as_str) == Some("tool_execution_end") {
                         saw_tool_end = true;
                     }
-                    if event.get("type").and_then(Value::as_str) == Some("agent_end") {
+                    if event.get("type").and_then(Value::as_str) == Some("prompt_done") {
                         break;
                     }
                 }
@@ -2502,6 +2747,18 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(prompt_result.is_object());
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                Ok(Ok(event))
+                    if event.get("type").and_then(Value::as_str) == Some("prompt_done") =>
+                {
+                    break;
+                }
+                Ok(Ok(_)) => continue,
+                _ => panic!("main run did not settle after abortCompaction"),
+            }
+        }
         let session = crate::sessions::read_session(runtime.path()).unwrap();
         assert!(session.entries.iter().any(|entry| {
             crate::sessions::codec::message_text(entry)
@@ -2714,7 +2971,7 @@ mod tests {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             match tokio::time::timeout_at(deadline, rx.recv()).await {
-                Ok(Ok(event)) if event.get("type").and_then(Value::as_str) == Some("agent_end") => break,
+                Ok(Ok(event)) if event.get("type").and_then(Value::as_str) == Some("prompt_done") => break,
                 Ok(Ok(_)) => continue,
                 _ => panic!("first run did not finish"),
             }
@@ -2750,7 +3007,7 @@ mod tests {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             match tokio::time::timeout_at(deadline, rx.recv()).await {
-                Ok(Ok(event)) if event.get("type").and_then(Value::as_str) == Some("agent_end") => break,
+                Ok(Ok(event)) if event.get("type").and_then(Value::as_str) == Some("prompt_done") => break,
                 Ok(Ok(_)) => continue,
                 _ => panic!("second run did not finish"),
             }
@@ -2837,7 +3094,7 @@ mod tests {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             match tokio::time::timeout_at(deadline, fork_rx.recv()).await {
-                Ok(Ok(event)) if event.get("type").and_then(Value::as_str) == Some("agent_end") => break,
+                Ok(Ok(event)) if event.get("type").and_then(Value::as_str) == Some("prompt_done") => break,
                 Ok(Ok(_)) => continue,
                 _ => panic!("fork run did not finish"),
             }

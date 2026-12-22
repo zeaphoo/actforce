@@ -37,8 +37,13 @@ export default defineConfig({
     port: 5193,
     proxy: {
       '/api': {
-        target: 'http://localhost:5020',
+        target: 'http://127.0.0.1:5020',
         changeOrigin: true,
+        ws: true,
+      },
+      // The agent stream bus lives at the root `/stream`, not under `/api`.
+      '/stream': {
+        target: 'http://127.0.0.1:5020',
         ws: true,
       },
     },

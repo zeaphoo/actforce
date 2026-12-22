@@ -381,6 +381,7 @@ impl AgentCoreBackend {
             let mut streamed = String::new();
             let mut processes: Vec<ProcessStatusData> = Vec::new();
             let mut attachments: Vec<Value> = Vec::new();
+            let mut error_message: Option<String> = None;
             let result = tokio::select! {
                 result = loop_.chat_stream(&prompt_text, None, 0.0, 0.9, None) => result,
                 _ = abort.notified() => Err(anyhow::anyhow!("aborted")),
@@ -430,6 +431,7 @@ impl AgentCoreBackend {
                                 }
                             }
                             ChatEvent::Error { message } => {
+                                error_message = Some(message.clone());
                                 let _ = events.send(json!({
                                     "type": "error",
                                     "code": "agentcore_error",
@@ -443,6 +445,7 @@ impl AgentCoreBackend {
                     }
                 }
                 Err(error) => {
+                    error_message = Some(error.to_string());
                     let _ = events.send(json!({
                         "type": "error",
                         "code": "agentcore_error",
@@ -476,8 +479,26 @@ impl AgentCoreBackend {
                 "type": "message_end",
                 "message": {"role": "assistant", "content": [{"type": "text", "text": streamed}], "timestamp": chrono::Utc::now().timestamp_millis()},
             }));
-            let _ = events.send(json!({"type": "agent_end"}));
             running.store(false, Ordering::SeqCst);
+            let _ = events.send(json!({"type": "agent_end"}));
+            let aborted = error_message
+                .as_deref()
+                .map(|message| message.to_ascii_lowercase().contains("abort"))
+                .unwrap_or(false);
+            if let Some(message) = &error_message {
+                let _ = events.send(json!({
+                    "type": "prompt_error",
+                    "errorMessage": message,
+                }));
+            }
+            let _ = events.send(json!({
+                "type": "agent_settled",
+                "aborted": aborted,
+            }));
+            let _ = events.send(json!({
+                "type": "prompt_done",
+                "aborted": aborted,
+            }));
             let _ = id;
         });
         Ok(json!({"delivered": "run", "queued": false}))

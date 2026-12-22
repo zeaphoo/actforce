@@ -92,8 +92,11 @@ GET    /stream                            WebSocket 通道总线
 
 `ev.data.type`：`agent_start`、`message_start`、`message_update`（`assistantMessageEvent`：
 `text_start/delta/end`、`thinking_start/delta/end`、`toolcall_start/delta/end`、`done/error`）、
-`message_end`、`tool_execution_start/update/end`、`retry_scheduled`、`compaction_start/end`、
-`queue_update`、`turn_checkpoint`、`error`，以及 agent-core 的 `process_update/process_end`。
+`message_end`、`tool_execution_start/update/end`、`agent_end`、`agent_settled`、`prompt_done`、
+`prompt_error`、`retry_scheduled`、`compaction_start/end`、`queue_update`、`turn_checkpoint`、
+`error`，以及 agent-core 的 `process_update/process_end`。`agent_end` 表示本次 agent loop 结束
+（不负责整轮结算）；命令任务收尾按 `prompt_error`（有错误时）→ `agent_settled`（含 `aborted`）→
+`prompt_done`（含 `aborted`）→ `turn_checkpoint` 发出。
 服务端按 Pi Star 规则裁剪：丢弃 `turn_start/turn_end/entry_appended` 与 system 消息，
 嵌套 codemode 调用瘦身、`details.calls` 上限 200、`tool_execution_end` 不带 result，
 超大字段/事件截断到 64 KiB / 512 KiB。
@@ -124,7 +127,12 @@ GET    /stream                            WebSocket 通道总线
 ## 前端展示
 
 - 保留 ActForce 现有布局/主题/组件风格；用户消息与附件沿用现有渲染；助手最终回答保留 Markdown。
-- 思考与工具调用合并为单一「处理过程」折叠区：流式显示紧凑状态行（步骤/工具数/耗时），
-  结束后默认折叠摘要，展开显示简略步骤（工具名、参数/结果摘要、状态、thinking 预览）。
+- 助手思考块以可折叠卡片展示，首个非空行作为预览，完整内容按需延迟加载，并显示逐块耗时。
+- 思考、文本、工具调用、bash、agent-core `actforce:process`、compaction 与图片过程块归入
+  「处理过程」折叠区，最终回答（末尾文本/图片）拆分在折叠区之外；折叠区支持
+  `collapsed`/`expanded`/`peek` 三态并持久化到 localStorage（按会话 + turn 作用域，含 live
+  key 到 canonical entry id 的迁移），live turn 默认展开，折叠切换保持滚动锚点。
+- 助手消息头显示解析后的模型展示名；流式时显示估算 token 数与 0.5 秒后的 t/s，完成后显示
+  usage（输入/输出/缓存读/缓存写）与未被折叠区重复展示的 turn/消息耗时。
 - 历史按 `tail/before` 分页；新建会话点击只进草稿态，首次发送才创建会话文件；断线重连以
   `/api/sessions/{id}` 快照为准，按 seq 应用增量。

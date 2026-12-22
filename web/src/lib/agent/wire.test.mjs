@@ -351,3 +351,12 @@ test('signature helpers do not mutate and snapshot helper matches identity', () 
   assert.equal(isEventIncludedInSnapshot({ ...update, message: { ...snapshot } }, snapshot), false)
   assert.equal(isEventIncludedInSnapshot({ type: 'message_end', message: snapshot }, snapshot), false)
 })
+
+test('keeps prompt settlement events for the client lifecycle', () => {
+  const settled = toClientAgentEvent({ type: 'agent_settled', aborted: true })
+  assert.deepEqual(settled, { type: 'agent_settled', aborted: true })
+  const done = toClientAgentEvent({ type: 'prompt_done', aborted: false })
+  assert.deepEqual(done, { type: 'prompt_done', aborted: false })
+  const error = toClientAgentEvent({ type: 'prompt_error', errorMessage: 'aborted' })
+  assert.deepEqual(error, { type: 'prompt_error', errorMessage: 'aborted' })
+})

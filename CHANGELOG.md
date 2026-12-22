@@ -21,9 +21,12 @@ English first, then 中文（见每节末尾）。
 - **Session artifacts and per-turn checkpoints**: successful file-tool writes, fodelta
   checkpoint changes for each run and engine outputs are merged into a session artifact
   list and per-answer file chips; the right panel previews files (no diff view).
-- **Simplified processing fold and structured transcript UI**: thinking and tool steps are
-  shown in one collapsible processing block while the existing chat layout, attachments,
-  Markdown answer rendering and theme are preserved.
+- **Pi-Star-aligned transcript UI**: assistant thinking blocks render as collapsible cards
+  with previews, deferred full-content loading, per-block durations and a default-expanded
+  preference; process details use persisted `collapsed`/`expanded`/`peek` folds with key
+  migration, live turns open by default, final-answer splitting, complete process blocks
+  and scroll anchoring; assistant headers show the resolved model name, streaming estimated
+  tokens and tokens/s, plus usage stats and turn duration once complete.
 
 - The desktop shell speaks English and Simplified Chinese (following the system language;
   中文界面见下). The splash page and all failure diagnostics are translated, and the
@@ -35,6 +38,10 @@ English first, then 中文（见每节末尾）。
 
 ### Fixed
 
+- **Chat streaming reliability**: the Vite dev server now proxies `/stream` over WebSocket,
+  `message_end` updates are preserved, the first user prompt is broadcast to subscribers,
+  prompts no longer time out on the client, and command settlement emits `agent_settled`,
+  `prompt_done` and `prompt_error` without a duplicate manual `agent_end`.
 - A single failed health check no longer stops a running server: the 60-second startup
   deadline now only applies while ActForce is still starting up.
 
@@ -58,8 +65,10 @@ English first, then 中文（见每节末尾）。
   identity/JWT；频道、客服与连接器保持原有身份模型。
 - **会话 artifact 与每轮 checkpoint**：合并成功的文件工具写入、每轮 fodelta checkpoint
   改动与引擎产出，生成会话 artifact 列表和回答下方文件 chips；右侧面板预览文件（不展示 diff）。
-- **简化的处理过程与结构化 transcript UI**：思考与工具步骤收拢在一个可折叠处理过程块中，
-  保留原有聊天布局、附件、Markdown 回答渲染与主题。
+- **对齐 Pi-Star 的 transcript UI**：助手思考块以可折叠卡片展示，含预览、延迟加载完整内容、
+  逐块耗时与默认展开偏好；处理过程支持持久化的 `collapsed`/`expanded`/`peek` 三态与 key 迁移，
+  live turn 默认展开，最终答案从过程块中拆分，完整渲染过程块并在折叠切换时保持滚动锚点；
+  助手消息头显示解析后的模型名，流式时显示估算 token 数与 t/s，完成后显示 usage 统计与耗时。
 
 - 桌面壳支持英文和简体中文（跟随系统语言），splash 页和全部失败提示都会翻译；
   「还有会话在跑，仍要退出？」的确认框跟随你在界面里选的语言。
@@ -69,6 +78,9 @@ English first, then 中文（见每节末尾）。
 
 ### 修复
 
+- **对话流式可靠性**：Vite 开发服务器补上 `/stream`（含 WebSocket）代理，修复 `message_end`
+  更新被覆盖、首条用户 prompt 未广播、客户端 prompt 超时的问题；命令收尾依次发出
+  `agent_settled`、`prompt_done` 与 `prompt_error`，不再重复手动发 `agent_end`。
 - 服务已经跑起来之后，一次健康检查失败不再把进程杀掉：60 秒启动期限只在启动阶段生效。
 
 ### 变更

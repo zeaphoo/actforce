@@ -21,9 +21,11 @@ followUp、abort、compact、模型/思考/工具设置、compaction 期间 prom
 - **THEN** 系统 MUST 在会话文件中补齐 interrupted toolResult 并把会话显示为可继续状态
 
 ### Requirement: 结构化事件协议与流总线
-服务端 SHALL 通过 `agent:<sessionId>` 流通道发送结构化事件（`message_start/update/end`、
-`tool_execution_*`、`turn_start/end`、`retry_scheduled`、`compaction_*`、`turn_checkpoint`），
-MUST 支持 seq 游标恢复与 gap 后快照重拉；会话读取 MUST 支持 `tail/before` 分页与
+服务端 SHALL 通过 `agent:<sessionId>` 流通道发送结构化事件（`agent_start`、`message_start/update/end`、
+`tool_execution_*`、`turn_start/end`、`agent_end`、`agent_settled`、`prompt_done`、`prompt_error`、
+`retry_scheduled`、`compaction_*`、`turn_checkpoint`），其中 `agent_end` 只表示 agent loop 结束，
+整轮命令结算 MUST 依次发送 `prompt_error`（有错误时）→ `agent_settled` → `prompt_done` →
+`turn_checkpoint`；MUST 支持 seq 游标恢复与 gap 后快照重拉；会话读取 MUST 支持 `tail/before` 分页与
 `deferThinking/deferMedia`。
 
 #### Scenario: 断线重连一致性

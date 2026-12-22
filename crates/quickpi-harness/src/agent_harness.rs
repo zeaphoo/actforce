@@ -4068,8 +4068,12 @@ impl AgentHarness {
             }
         }
 
-        self.emit_appended_messages(prompts.iter().take(queued_ids.len()).cloned().collect())
-            .await;
+        // Every persisted prompt—queued next-run messages and the caller's new
+        // input—is announced after the write commits. The client keeps its own
+        // optimistic bubble for the initial prompt, so without this event a
+        // remount mid-run lost the prompt until the next snapshot. Mirrors
+        // Pi Star's harness behavior (port-map note).
+        self.emit_appended_messages(prompts).await;
 
         let snap = self.snapshot_config()?;
         let build_opts = Self::build_opts(&snap.entry_projectors, &snap.entry_transforms);

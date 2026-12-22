@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bell, Check, Languages, Monitor, Moon, Sun, Volume2 } from 'lucide-react'
+import { Bell, Check, Languages, Lightbulb, Monitor, Moon, Sun, Volume2 } from 'lucide-react'
 import { useI18n } from '../../lib/i18n'
 import { useTheme } from '../../lib/theme'
 import { cn } from '../../lib/utils'
@@ -9,6 +9,10 @@ import {
   setNotificationsEnabled,
   setSoundEnabled,
 } from '../../lib/notification-preferences'
+import {
+  isThinkingExpandedByDefault,
+  setThinkingExpandedByDefault,
+} from '../../lib/agent/thinking-expansion-preference.js'
 
 const THEMES = [
   { value: 'light', icon: Sun },
@@ -21,6 +25,7 @@ export default function PreferencesPage() {
   const { mode, setMode } = useTheme()
   const [notificationsEnabled, setNotificationsState] = useState(() => getNotificationsEnabled())
   const [soundEnabled, setSoundState] = useState(() => getSoundEnabled())
+  const [thinkingExpanded, setThinkingExpandedState] = useState(() => isThinkingExpandedByDefault())
 
   const toggleNotifications = () => {
     const next = !notificationsEnabled
@@ -41,6 +46,12 @@ export default function PreferencesPage() {
     const next = !soundEnabled
     setSoundState(next)
     setSoundEnabled(next)
+  }
+
+  const toggleThinkingExpanded = () => {
+    const next = !thinkingExpanded
+    setThinkingExpandedState(next)
+    setThinkingExpandedByDefault(next)
   }
 
   return (
@@ -108,6 +119,41 @@ export default function PreferencesPage() {
               )
             })}
           </div>
+        </section>
+
+        <section className="border-t border-border pt-5">
+          <h2 className="mb-1 text-[14px] font-semibold">{t('settings.thinkingDisplay')}</h2>
+          <p className="mb-3 text-[12px] text-muted-foreground">{t('settings.thinkingDisplayDescription')}</p>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={thinkingExpanded}
+            onClick={toggleThinkingExpanded}
+            className={cn(
+              'flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150',
+              thinkingExpanded
+                ? 'border-foreground/30 bg-surface-2'
+                : 'border-border bg-background hover:border-border-strong hover:bg-surface-1',
+            )}
+          >
+            <Lightbulb className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium">{t('settings.thinkingExpandedDefault')}</span>
+            </span>
+            <span
+              className={cn(
+                'relative h-5 w-9 shrink-0 rounded-full transition-colors',
+                thinkingExpanded ? 'bg-primary' : 'bg-surface-2',
+              )}
+            >
+              <span
+                className={cn(
+                  'absolute top-0.5 h-4 w-4 rounded-full bg-card shadow transition-transform',
+                  thinkingExpanded ? 'translate-x-[18px]' : 'translate-x-0.5',
+                )}
+              />
+            </span>
+          </button>
         </section>
 
         <section className="border-t border-border pt-5">
