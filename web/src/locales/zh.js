@@ -1004,6 +1004,9 @@ const zh = {
   },
   debugPanel: {
     title: '连接诊断',
+    positionLabel: '调试窗口位置',
+    dockTop: '切换到顶部',
+    dockRight: '切换到右侧',
     sharedMode: '共享模式',
     reconnectCount: '重连次数',
     channels: '已订阅频道',

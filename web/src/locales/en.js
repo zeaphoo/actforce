@@ -1004,6 +1004,9 @@ const en = {
   },
   debugPanel: {
     title: 'Connection diagnostics',
+    positionLabel: 'Debug window position',
+    dockTop: 'Dock to top',
+    dockRight: 'Dock to right',
     sharedMode: 'Shared',
     reconnectCount: 'Reconnects',
     channels: 'Subscribed channels',

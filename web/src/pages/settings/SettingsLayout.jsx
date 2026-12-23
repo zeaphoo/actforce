@@ -2,7 +2,6 @@ import { useCallback, useEffect } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bot,
-  Bug,
   Cable,
   Cpu,
   Folder,
@@ -51,7 +50,6 @@ export default function SettingsLayout() {
     { path: '/settings/connectors', label: t('settings.connectors'), icon: Cable },
     { path: '/settings/projects', label: t('settings.projects'), icon: Folder },
     { path: '/settings/subagents', label: t('settings.subagents'), icon: Bot },
-    { path: '/settings/debug', label: t('settings.debug'), icon: Bug },
   ]
 
   const admin = isAdmin

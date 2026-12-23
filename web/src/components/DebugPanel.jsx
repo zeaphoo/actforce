@@ -102,7 +102,7 @@ function copyToClipboard(text) {
   }
 }
 
-export function DebugPanel() {
+export function DebugPanel({ compact = false } = {}) {
   const { t } = useI18n()
   const [snapshot, setSnapshot] = useState(() => connectionSnapshot())
   const [backend, setBackend] = useState(null)
@@ -238,7 +238,7 @@ export function DebugPanel() {
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className={cn('grid gap-4', compact ? 'grid-cols-1' : 'lg:grid-cols-2')}>
         <Section title={t('debugPanel.channels')} icon={Radio}>
           {channels.length === 0 ? (
             <EmptyLine>{t('debugPanel.noChannels')}</EmptyLine>

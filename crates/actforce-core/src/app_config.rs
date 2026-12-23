@@ -43,6 +43,8 @@ async fn apply_runtime_setting(
 pub struct SystemState {
     /// 当前实例只有一个（或零个）活跃用户时为单用户模式。
     pub single_user_mode: bool,
+    /// 前端是否显示调试入口与调试界面。
+    pub debug_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,12 +274,16 @@ async fn get_app_config(
     ui.insert("footer_text".to_string(), serde_json::json!(get_string_env("UI_FOOTER_TEXT", "")));
     ui.insert("show_version".to_string(), serde_json::json!(get_bool_env("UI_SHOW_VERSION", true)));
 
+    let debug_enabled = cfg!(debug_assertions)
+        || crate::config::CONFIG.debug
+        || crate::config::CONFIG.llm_debug;
+
     Json(AppConfig {
         product_name: get_string_env("APP_PRODUCT_NAME", "元力场"),
         version: VERSION.to_string(),
         release_date: "2025-04-03".to_string(),
         ui,
-        system_state: SystemState { single_user_mode },
+        system_state: SystemState { single_user_mode, debug_enabled },
     })
 }
 

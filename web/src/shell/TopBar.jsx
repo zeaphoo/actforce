@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
-import { Check, HardDrive, MessageSquareText, Moon, MoreHorizontal, Search, Settings, Sun, Monitor } from 'lucide-react'
+import { Bug, Check, HardDrive, MessageSquareText, Moon, MoreHorizontal, Search, Settings, Sun, Monitor } from 'lucide-react'
 import { useAppConfig } from '../lib/AppConfigContext'
 import { useI18n } from '../lib/i18n'
 import { useTheme } from '../lib/theme'
@@ -8,6 +8,7 @@ import { useExtensions } from '../lib/extensions'
 import { cn } from '../lib/utils'
 import { UserMenu } from './UserMenu'
 import { CommandPalette } from './CommandPalette'
+import { DebugWindow } from '../components/DebugWindow'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -181,12 +182,14 @@ function LanguageMenu() {
 
 export function TopBar() {
   const { t } = useI18n()
-  const { productName, ui } = useAppConfig()
+  const { productName, ui, debugEnabled } = useAppConfig()
   const { headerActions } = useExtensions()
   const navItems = useNavItems()
   const location = useLocation()
   const navRef = useRef(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [debugOpen, setDebugOpen] = useState(false)
+  const [debugPlacement, setDebugPlacement] = useState('top')
   const [logoError, setLogoError] = useState(false)
   const logoUrl = ui?.logo_url || '/actforce-logo-a0.svg'
 
@@ -200,6 +203,10 @@ export function TopBar() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  useEffect(() => {
+    if (!debugEnabled) setDebugOpen(false)
+  }, [debugEnabled])
 
   useEffect(() => {
     const nav = navRef.current
@@ -294,6 +301,23 @@ export function TopBar() {
           >
             <Search className="h-4 w-4" />
           </button>
+          {debugEnabled ? (
+            <button
+              type="button"
+              onClick={() => setDebugOpen((open) => !open)}
+              aria-pressed={debugOpen}
+              title={t('settings.debug')}
+              aria-label={t('settings.debug')}
+              className={cn(
+                'grid h-8 w-8 place-items-center rounded-md transition-colors duration-150',
+                debugOpen
+                  ? 'bg-surface-2 text-foreground'
+                  : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+              )}
+            >
+              <Bug className="h-4 w-4" />
+            </button>
+          ) : null}
           <LanguageMenu />
           <ThemeMenu />
           {headerActions}
@@ -315,6 +339,13 @@ export function TopBar() {
         </div>
       </header>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      {debugEnabled && debugOpen ? (
+        <DebugWindow
+          placement={debugPlacement}
+          onPlacementChange={setDebugPlacement}
+          onClose={() => setDebugOpen(false)}
+        />
+      ) : null}
     </>
   )
 }

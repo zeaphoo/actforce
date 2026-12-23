@@ -12,7 +12,6 @@ import PreferencesPage from './pages/settings/PreferencesPage'
 import ConnectorsPage from './pages/settings/ConnectorsPage'
 import ProjectsPage from './pages/settings/ProjectsPage'
 import SubagentsPage from './pages/settings/SubagentsPage'
-import DebugPage from './pages/settings/DebugPage'
 import { StatePage } from './components/StatePage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
@@ -245,7 +244,6 @@ function AuthedShell() {
                   <Route path="connectors" element={<ConnectorsPage />} />
                   <Route path="projects" element={<ProjectsPage />} />
                   <Route path="subagents" element={<SubagentsPage />} />
-                  <Route path="debug" element={<DebugPage />} />
                   <Route path="admin" element={<Navigate to="users" replace />} />
                   <Route
                     path="admin/:section"

@@ -20,6 +20,7 @@ const DEFAULT_CONFIG = {
   },
   system_state: {
     single_user_mode: false,
+    debug_enabled: false,
   },
 }
 
@@ -79,6 +80,7 @@ export function AppConfigProvider({ children }) {
     releaseDate: config?.release_date || DEFAULT_CONFIG.release_date,
     ui: config?.ui || DEFAULT_CONFIG.ui,
     singleUserMode: Boolean(config?.system_state?.single_user_mode),
+    debugEnabled: Boolean(config?.system_state?.debug_enabled),
     refreshConfig,
   }
 
