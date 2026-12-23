@@ -210,6 +210,20 @@ impl StreamHub {
                         }));
                     }
                 }
+            } else if channel.starts_with("auth:") {
+                // Auth channels replay all buffered flow events (initial
+                // auth/device-code event first) so subscribers never miss the
+                // start event when they connect after the flow began.
+                for (seq, text) in state.ring.iter() {
+                    if let Ok(data) = serde_json::from_str::<Value>(text) {
+                        let _ = tx.send(json!({
+                            "op": "ev",
+                            "channel": channel,
+                            "seq": seq,
+                            "data": data,
+                        }));
+                    }
+                }
             }
             state.subscribers.insert(conn_id, tx.clone());
             state.idle_since = None;
@@ -363,12 +377,12 @@ pub async fn handler(
     Query(query): Query<StreamQuery>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let _ = (query, headers);
+    let _ = query;
     ws.max_message_size(MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| run(state, socket))
+        .on_upgrade(move |socket| run(state, socket, headers))
 }
 
-async fn run(state: ChatApiState, socket: WebSocket) {
+async fn run(state: ChatApiState, socket: WebSocket, headers: axum::http::HeaderMap) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
     let conn_id = state.hub.next_connection_id();
@@ -482,7 +496,12 @@ async fn run(state: ChatApiState, socket: WebSocket) {
                                     }));
                                     continue;
                                 }
+                                let auth_flow_id = channel
+                                    .strip_prefix("auth:")
+                                    .filter(|id| !id.is_empty())
+                                    .map(str::to_string);
                                 let valid = channel == "sessions:status"
+                                    || auth_flow_id.is_some()
                                     || channel.strip_prefix("agent:").map(|id| !id.is_empty()).unwrap_or(false);
                                 if !valid {
                                     let _ = tx.send(json!({
@@ -490,6 +509,38 @@ async fn run(state: ChatApiState, socket: WebSocket) {
                                         "code": "unknown_channel", "message": "No such channel",
                                     }));
                                     continue;
+                                }
+                                if let Some(flow_id) = auth_flow_id.as_deref() {
+                                    let claims = match crate::auth::require_admin_claims(&headers) {
+                                        Ok(claims) => claims,
+                                        Err(_) => {
+                                            let _ = tx.send(json!({
+                                                "op": "sub_err", "id": id, "channel": channel,
+                                                "code": "unauthorized", "message": "Admin authentication required",
+                                            }));
+                                            continue;
+                                        }
+                                    };
+                                    match state.oauth.flow_owner(flow_id) {
+                                        Some(owner) if owner == claims.sub => {}
+                                        Some(_) => {
+                                            let _ = tx.send(json!({
+                                                "op": "sub_err", "id": id, "channel": channel,
+                                                "code": "forbidden", "message": "OAuth flow belongs to another admin",
+                                            }));
+                                            continue;
+                                        }
+                                        None => {
+                                            let _ = tx.send(json!({
+                                                "op": "sub_err", "id": id, "channel": channel,
+                                                "code": "unknown_channel", "message": "No such channel",
+                                            }));
+                                            continue;
+                                        }
+                                    }
+                                    if let Some(initial) = state.oauth.initial_event(flow_id) {
+                                        state.hub.ensure_channel_snapshot(&channel, initial);
+                                    }
                                 }
                                 if let Some(session_id) = channel.strip_prefix("agent:") {
                                     if state.registry.open_by_id(session_id).is_err() {
@@ -504,6 +555,9 @@ async fn run(state: ChatApiState, socket: WebSocket) {
                                     AttachResult::Gap { .. } => {}
                                     AttachResult::Attached { newly_started } => {
                                         subs.insert(id, channel.clone());
+                                        if let Some(flow_id) = auth_flow_id.as_deref() {
+                                            state.oauth.attach_connection(flow_id, conn_id);
+                                        }
                                         if newly_started && channel.starts_with("agent:") {
                                             // Attach the runtime event bridge before
                                             // acknowledging the subscription, so a
@@ -565,6 +619,7 @@ async fn run(state: ChatApiState, socket: WebSocket) {
         }
     }
     state.hub.disconnect(conn_id);
+    state.oauth.disconnect_connection(conn_id);
     writer.abort();
 }
 

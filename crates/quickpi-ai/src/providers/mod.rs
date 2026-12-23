@@ -47,3 +47,41 @@ pub(crate) const DELTA_FLUSH_BYTES: usize = 64;
 /// imperceptible.
 #[cfg(feature = "providers")]
 pub(crate) const DELTA_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(40);
+
+/// Copilot's dynamic request headers depend on the transcript: whether the
+/// current turn is user- or agent-initiated, and whether images are present.
+/// Mirrors `api/github-copilot-headers.ts`.
+#[cfg(feature = "providers")]
+pub(crate) fn copilot_dynamic_headers(
+    messages: &[crate::types::Message],
+) -> Vec<(String, String)> {
+    use crate::types::{Content, Message, UserContent};
+
+    let initiator = match messages.last() {
+        Some(Message::User(_)) | None => "user",
+        Some(_) => "agent",
+    };
+    let has_images = messages.iter().any(|message| match message {
+        Message::User(user) => matches!(
+            &user.content,
+            UserContent::Blocks(blocks)
+                if blocks.iter().any(|block| matches!(block, Content::Image(_)))
+        ),
+        Message::ToolResult(result) => result
+            .content
+            .iter()
+            .any(|block| matches!(block, Content::Image(_))),
+        _ => false,
+    });
+    let mut headers = vec![
+        ("X-Initiator".to_string(), initiator.to_string()),
+        ("Openai-Intent".to_string(), "conversation-edits".to_string()),
+    ];
+    if has_images {
+        headers.push((
+            "Copilot-Vision-Request".to_string(),
+            "true".to_string(),
+        ));
+    }
+    headers
+}

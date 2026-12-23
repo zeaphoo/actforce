@@ -34,6 +34,8 @@ pub struct OpenAiCompletionsProvider {
     api_key: Option<String>,
     allow_env_api_key: bool,
     require_auth: bool,
+    is_oauth: bool,
+    auth_provider: Option<String>,
     http: reqwest::Client,
     models: Vec<Model>,
 }
@@ -52,6 +54,8 @@ impl OpenAiCompletionsProvider {
             api_key,
             allow_env_api_key,
             require_auth: true,
+            is_oauth: false,
+            auth_provider: None,
             http,
             models,
         }
@@ -70,6 +74,8 @@ impl OpenAiCompletionsProvider {
             api_key,
             allow_env_api_key: false,
             require_auth: true,
+            is_oauth: false,
+            auth_provider: None,
             http,
             models,
         }
@@ -86,6 +92,19 @@ impl OpenAiCompletionsProvider {
         provider.require_auth = false;
         provider
     }
+
+    /// Configure the OAuth request shape.
+    pub fn with_oauth(mut self, is_oauth: bool) -> Self {
+        self.is_oauth = is_oauth;
+        self
+    }
+
+    /// Record the provider identity used for provider-specific request
+    /// behavior (for example `github-copilot` dynamic headers).
+    pub fn with_auth_provider(mut self, provider: impl Into<String>) -> Self {
+        self.auth_provider = Some(provider.into());
+        self
+    }
 }
 
 struct PreparedRequest {
@@ -93,6 +112,7 @@ struct PreparedRequest {
     body: Value,
 }
 
+#[allow(dead_code)]
 fn prepare_request<F>(
     model: &Model,
     ctx: &Context,
@@ -105,20 +125,63 @@ fn prepare_request<F>(
 where
     F: FnOnce(&Model, &Context, &SimpleStreamOptions) -> Value,
 {
-    let api_key = resolve_api_key(provider_key, opts, allow_env_api_key);
+    prepare_request_with_auth(
+        model,
+        ctx,
+        opts,
+        provider_key,
+        allow_env_api_key,
+        require_auth,
+        false,
+        None,
+        build_body,
+    )
+}
+
+fn prepare_request_with_auth<F>(
+    model: &Model,
+    ctx: &Context,
+    opts: &SimpleStreamOptions,
+    provider_key: &Option<String>,
+    allow_env_api_key: bool,
+    require_auth: bool,
+    is_oauth: bool,
+    auth_provider: Option<&str>,
+    build_body: F,
+) -> Result<PreparedRequest, String>
+where
+    F: FnOnce(&Model, &Context, &SimpleStreamOptions) -> Value,
+{
     let mut headers = BTreeMap::new();
-    for extra in [model.headers.as_ref(), opts.headers.as_ref()]
-        .into_iter()
-        .flatten()
-    {
+    if let Some(extra) = model.headers.as_ref() {
         for (name, value) in extra {
             crate::provider::set_http_header(&mut headers, name, Some(value));
         }
     }
+    if auth_provider == Some("github-copilot") || model.provider == "github-copilot" {
+        for (name, value) in crate::providers::copilot_dynamic_headers(&ctx.messages) {
+            crate::provider::set_http_header(&mut headers, &name, Some(&value));
+        }
+    }
+    if let Some(extra) = opts.headers.as_ref() {
+        for (name, value) in extra {
+            crate::provider::set_http_header(&mut headers, name, Some(value));
+        }
+    }
+    let header_has_auth = has_auth_header(&headers);
+    let explicit_key = provider_key.is_some() || opts.api_key.is_some();
+    let api_key = if explicit_key || !header_has_auth {
+        resolve_api_key(provider_key, opts, allow_env_api_key)
+    } else {
+        None
+    };
     apply_api_key(&mut headers, api_key);
     // Identify rpi on provider requests (native `getPiUserAgent`), unless the
     // caller/model already set a User-Agent.
     crate::http::ensure_user_agent(&mut headers);
+    if is_oauth && !has_auth_header(&headers) {
+        return Err(format!("No API key for provider: {}", model.provider));
+    }
     if require_auth && !has_auth_header(&headers) {
         return Err(format!("No API key for provider: {}", model.provider));
     }
@@ -154,16 +217,20 @@ impl Provider for OpenAiCompletionsProvider {
         let provider_key = self.api_key.clone();
         let allow_env_api_key = self.allow_env_api_key;
         let require_auth = self.require_auth;
+        let is_oauth = self.is_oauth;
+        let auth_provider = self.auth_provider.clone();
         // Prepare headers while the caller's Context is borrowed. This keeps
         // the original auth check ahead of the potentially expensive body
         // conversion; only an owned successful preparation crosses the spawn.
-        let preparation = prepare_request(
+        let preparation = prepare_request_with_auth(
             model,
             ctx,
             opts,
             &provider_key,
             allow_env_api_key,
             require_auth,
+            is_oauth,
+            auth_provider.as_deref(),
             build_request,
         );
         let model = model.clone();
@@ -718,7 +785,9 @@ fn reasoning_effort(model: &Model, level: ThinkingLevel) -> Option<String> {
 
 fn has_auth_header(headers: &BTreeMap<String, String>) -> bool {
     headers.keys().any(|name| {
-        name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("x-api-key")
+        name.eq_ignore_ascii_case("authorization")
+            || name.eq_ignore_ascii_case("x-api-key")
+            || name.eq_ignore_ascii_case("cf-aig-authorization")
     })
 }
 
@@ -2055,5 +2124,148 @@ mod tests {
         assert_eq!(result.response_id.as_deref(), Some("accepted-id"));
         assert_eq!(result.usage.input, 42);
         assert_eq!(result.stop_reason, StopReason::Aborted);
+    }
+
+    #[test]
+    fn oauth_prepare_request_allows_header_auth_and_copilot_dynamic_headers() {
+        let mut model = model();
+        model.provider = "github-copilot".into();
+        model.headers = Some(BTreeMap::from([
+            (
+                "Authorization".into(),
+                "Bearer copilot-oauth-secret".into(),
+            ),
+            ("Editor-Version".into(), "vscode/1.107.0".into()),
+        ]));
+        let context = Context::new(vec![Message::User(crate::types::UserMessage::new(
+            "hello", 1,
+        ))]);
+        let prepared = prepare_request_with_auth(
+            &model,
+            &context,
+            &SimpleStreamOptions::default(),
+            &None,
+            false,
+            true,
+            true,
+            Some("github-copilot"),
+            build_request,
+        )
+        .unwrap();
+        let header = |name: &str| {
+            prepared
+                .headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(header("authorization"), Some("Bearer copilot-oauth-secret"));
+        assert_eq!(header("x-initiator"), Some("user"));
+        assert_eq!(header("openai-intent"), Some("conversation-edits"));
+        assert_eq!(header("Editor-Version"), Some("vscode/1.107.0"));
+    }
+
+    #[tokio::test]
+    async fn oauth_header_auth_request_with_custom_base_url_is_sent() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (request_tx, request_rx) =
+            tokio::sync::oneshot::channel::<(String, String, serde_json::Value)>();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let request_line;
+            let headers_end;
+            let content_length;
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert!(read > 0, "client closed before sending request");
+                request.extend_from_slice(&chunk[..read]);
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    headers_end = header_end;
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    request_line = headers.lines().next().unwrap_or_default().to_string();
+                    content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .expect("content-length");
+                    break;
+                }
+            }
+            let body_start = headers_end + 4;
+            while request.len() < body_start + content_length {
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let headers = String::from_utf8_lossy(&request[..headers_end]).to_string();
+            let body: serde_json::Value =
+                serde_json::from_slice(&request[body_start..body_start + content_length]).unwrap();
+            let _ = request_tx.send((request_line, headers, body));
+            let response = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let mut test_model = model();
+        test_model.base_url = format!("http://{address}/custom");
+        test_model.headers = Some(BTreeMap::from([
+            (
+                "Authorization".into(),
+                "Bearer kimi-oauth-secret".into(),
+            ),
+            ("X-OAuth-Test".into(), "yes".into()),
+        ]));
+        let provider = OpenAiCompletionsProvider::with_models_without_env_api_key(
+            "actforce",
+            None,
+            reqwest::Client::new(),
+            vec![test_model.clone()],
+        )
+        .with_oauth(true)
+        .with_auth_provider("kimi-coding");
+        let context = Context::new(vec![Message::User(crate::types::UserMessage::new(
+            "hello", 1,
+        ))]);
+        let stream = provider
+            .stream_simple(&test_model, &context, &SimpleStreamOptions::default())
+            .await;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), stream.result())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stop_reason, StopReason::Error);
+        let (request_line, headers, body) = request_rx.await.unwrap();
+        assert_eq!(
+            request_line.split_whitespace().nth(1),
+            Some("/custom/v1/chat/completions"),
+            "{request_line}"
+        );
+        let header_map: BTreeMap<String, String> = headers
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                Some((name.trim().to_ascii_lowercase(), value.trim().to_string()))
+            })
+            .collect();
+        assert_eq!(
+            header_map.get("authorization").map(String::as_str),
+            Some("Bearer kimi-oauth-secret")
+        );
+        assert_eq!(
+            header_map.get("x-oauth-test").map(String::as_str),
+            Some("yes")
+        );
+        assert_eq!(body["model"], "gpt-test");
+        server.await.unwrap();
     }
 }

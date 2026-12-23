@@ -14,6 +14,7 @@ import { ToolCallCard } from './ToolCallCard'
 import { normalizeBashExecution } from '../../lib/agent/tool-display.js'
 import { isScrollAtTail, resolveFoldAnchorScroll } from '../../lib/agent/chat-scroll.js'
 import { phaseLabel } from '../../lib/agent/chat-phase-label.js'
+import { formatLiveElapsed } from '../../lib/agent/process-live-state.js'
 import { formatTurnDuration } from '../../lib/agent/turn-duration.js'
 import {
   migrateProcessFold,
@@ -24,8 +25,8 @@ import {
 
 /** Height budget of the peek state: the newest steps fill it, older ones scroll above. */
 const PROCESS_PEEK_MAX_HEIGHT = 'min(35vh, 280px)'
-/** A turn with this few steps already fits on screen, so offering peek would just add noise. */
-const PROCESS_PEEK_MIN_STEPS = 4
+/** A turn with this few messages already fits on screen, so offering peek would just add noise. */
+const PROCESS_PEEK_MIN_MESSAGES = 4
 
 /** The peek control sits at both ends of the steps, styled as a real button. */
 const PROCESS_FOLD_CHIP_STYLE = {
@@ -41,6 +42,39 @@ const PROCESS_FOLD_CHIP_STYLE = {
   fontSize: 12,
   fontWeight: 500,
   whiteSpace: 'nowrap',
+}
+
+/** Ticking elapsed time kept in its own component so only this span re-renders. */
+function LiveElapsed({ since, ariaLabelBase = '', ariaLabelTargetRef = null }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+  const text = formatLiveElapsed(since, now)
+  // Keep the header button's accessible name in sync with the ticking time
+  // without lifting timer state into the whole process group.
+  useLayoutEffect(() => {
+    const target = ariaLabelTargetRef?.current
+    if (!target || !ariaLabelBase) return undefined
+    const nextLabel = text ? `${ariaLabelBase} · ${text}` : ariaLabelBase
+    target.setAttribute('aria-label', nextLabel)
+    return () => {
+      target.setAttribute('aria-label', ariaLabelBase)
+    }
+  }, [ariaLabelBase, ariaLabelTargetRef, text])
+  if (text === null) return null
+  return (
+    <span
+      style={{
+        flexShrink: 0,
+        color: 'hsl(var(--muted-foreground))',
+        fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      {text}
+    </span>
+  )
 }
 
 function statusIcon(status, type) {
@@ -372,7 +406,11 @@ export function ProcessDetailsGroup({
   defaultExpanded = false,
   reveal = false,
   revealKey = null,
+  live = false,
   liveStep,
+  liveSince = null,
+  hasBody = true,
+  streamingReply = false,
   active = false,
   phase = null,
   startedAt = null,
@@ -382,6 +420,7 @@ export function ProcessDetailsGroup({
   onOpenSubagent = null,
   locateEntryId = null,
   children = null,
+  trailing = null,
 }) {
   const { t } = useI18n()
   const resolvedTurnKey = turnKey ? String(turnKey) : 'pending:turn'
@@ -398,7 +437,8 @@ export function ProcessDetailsGroup({
       item?.entryId != null && String(item.entryId) === String(locateEntryId)
     )),
   )
-  const resolvedActive = active === true
+  const resolvedActive = active === true || live === true
+  const resolvedHasBody = hasBody !== false
 
   // The reader's choice survives the session switch that remounts the chat. A
   // live turn keeps its mount when its answer lands, so its default expansion
@@ -416,6 +456,7 @@ export function ProcessDetailsGroup({
     return defaultExpanded ? 'expanded' : 'collapsed'
   })
   const rootRef = useRef(null)
+  const headerButtonRef = useRef(null)
   const bodyRef = useRef(null)
   const pendingAnchorRef = useRef(null)
   const wasPeekRef = useRef(false)
@@ -439,7 +480,7 @@ export function ProcessDetailsGroup({
     lastOpenRef.current = recallProcessFoldOpenForm(resolvedTurnKey)
   }, [resolvedTurnKey])
 
-  const showPeek = resolvedStepCount >= PROCESS_PEEK_MIN_STEPS
+  const showPeek = resolvedMessageCount >= PROCESS_PEEK_MIN_MESSAGES
   // A stored peek on a turn that now fits on screen just reads as expanded.
   const displayFold = fold === 'peek' && !showPeek ? 'expanded' : fold
   const visible = displayFold !== 'collapsed'
@@ -477,7 +518,8 @@ export function ProcessDetailsGroup({
 
   // While peeking, keep the newest steps in view: on entering the state and as
   // new steps arrive while the reader is still at the tail. Scrolling up
-  // inside the peek pauses the pin.
+  // inside the peek pauses the pin. The body may mount later (waiting state ->
+  // first step/reply), so this runs on every render after refs attach.
   useLayoutEffect(() => {
     const body = bodyRef.current
     if (fold !== 'peek' || !showPeek || !body) {
@@ -494,12 +536,30 @@ export function ProcessDetailsGroup({
     }
   })
 
+  // Streaming chunks grow the live reply inside the body; a mutation observer
+  // keeps a peeking box pinned even when the parent does not re-render for each
+  // text delta. The reader's scroll position pauses the pin.
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (displayFold !== 'peek' || !showPeek || !resolvedHasBody || !body) return undefined
+    const pinToTail = () => {
+      if (!peekAtTailRef.current) return
+      if (Math.abs(body.scrollHeight - body.scrollTop - body.clientHeight) > 0.5) {
+        body.scrollTop = body.scrollHeight
+      }
+    }
+    const mutations = new MutationObserver(pinToTail)
+    mutations.observe(body, { childList: true, subtree: true, characterData: true })
+    return () => mutations.disconnect()
+  }, [displayFold, showPeek, resolvedHasBody])
+
   const applyFold = (next, clicked) => {
     const root = rootRef.current
     const container = scrollContainerRef?.current
     if (root && container) {
-      if (isScrollAtTail(container.scrollTop, container.clientHeight, container.scrollHeight)) {
-        // A fold while following the tail keeps the bottom pinned.
+      if (resolvedActive && isScrollAtTail(container.scrollTop, container.clientHeight, container.scrollHeight)) {
+        // Only a live turn the reader is following anchors the tail; settled
+        // turns keep the header/clicked anchor like history.
         pendingAnchorRef.current = { bottom: true }
       } else {
         let anchorElement = root
@@ -531,10 +591,14 @@ export function ProcessDetailsGroup({
     [safeItems],
   )
 
-  if (!resolvedActive && safeItems.length === 0 && resolvedStepCount === 0 && !children) return null
+  if (!resolvedActive && safeItems.length === 0 && resolvedStepCount === 0 && !children && !trailing) return null
 
   const resolvedLiveStep = resolvedActive
-    ? (liveStep || phaseLabel(phase, t) || t('chat.processing.running'))
+    ? (
+      liveStep
+      || phaseLabel(phase, t)
+      || t(streamingReply ? 'chat.responding' : 'chat.waitingModel')
+    )
     : undefined
   const parts = []
   if (resolvedMessageCount > 0) {
@@ -546,6 +610,11 @@ export function ProcessDetailsGroup({
   if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0) {
     parts.push(t('chat.turnDuration', { time: formatTurnDuration(durationMs) }))
   }
+  const headerAriaLabel = [
+    t('chat.processDetails'),
+    ...(resolvedLiveStep ? [resolvedLiveStep] : []),
+    ...parts,
+  ].join(' · ')
   const peekLabel = fold === 'peek' ? t('chat.processShowAll') : t('chat.processPeek')
   const peekIcon = fold === 'peek'
     ? (
@@ -575,13 +644,10 @@ export function ProcessDetailsGroup({
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, maxWidth: '100%' }}>
         <button
+          ref={headerButtonRef}
           type="button"
           aria-expanded={visible}
-          aria-label={[
-            t('chat.processDetails'),
-            ...(resolvedLiveStep ? [resolvedLiveStep] : []),
-            ...parts,
-          ].join(' · ')}
+          aria-label={headerAriaLabel}
           onClick={toggleExpanded}
           title={visible ? t('chat.collapseProcess') : t('chat.expandProcess')}
           style={{
@@ -656,6 +722,13 @@ export function ProcessDetailsGroup({
                 {resolvedLiveStep ? ` · ${parts.join(' · ')}` : parts.join(' · ')}
               </span>
             ) : null}
+            {resolvedActive && Number.isFinite(liveSince) ? (
+              <LiveElapsed
+                since={liveSince}
+                ariaLabelBase={headerAriaLabel}
+                ariaLabelTargetRef={headerButtonRef}
+              />
+            ) : null}
           </span>
         </button>
         {visible && showPeek ? (
@@ -684,7 +757,7 @@ export function ProcessDetailsGroup({
           </button>
         ) : null}
       </div>
-      {visible ? (
+      {visible && resolvedHasBody ? (
         <div style={{ marginTop: 8 }}>
           <div
             ref={bodyRef}
@@ -723,6 +796,7 @@ export function ProcessDetailsGroup({
                 streamingDuration={streamingDurations.get(processItemKey(item, index))}
               />
             ))}
+            {trailing}
           </div>
           {showPeek ? (
             <div style={{ display: 'flex', justifyContent: 'center', marginTop: 6 }}>

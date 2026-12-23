@@ -394,7 +394,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                     .post(crate::channels::routes::create)
                     .with_state(channels_state.clone()),
             )
-            .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
+            .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState::new(db_pool.clone(), chat_api_state.oauth.clone())))
             .nest("/api/projects", crate::projects::router().with_state(crate::projects::ProjectsState { db_pool: db_pool.clone() }))
             .nest(
                 "/api/sessions",
@@ -463,7 +463,7 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                     .post(crate::channels::routes::create)
                     .with_state(channels_state.clone()),
             )
-            .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState { db_pool: db_pool.clone() }))
+            .nest("/api/llm", crate::llm::router().with_state(crate::llm::LlmState::new(db_pool.clone(), chat_api_state.oauth.clone())))
             .nest("/api/projects", crate::projects::router().with_state(crate::projects::ProjectsState { db_pool: db_pool.clone() }))
             .nest(
                 "/api/sessions",

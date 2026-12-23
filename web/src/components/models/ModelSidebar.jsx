@@ -31,7 +31,8 @@ export function ModelSidebar({
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
           <input
-            className="h-7 w-full rounded-md border border-border bg-background pl-7 pr-2 text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-primary"
+            className="h-7 max-sm:min-h-11 w-full rounded-md border border-border bg-background pl-7 pr-2 text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={t('models.searchSidebar')}
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder={t('models.searchSidebar')}
@@ -69,8 +70,10 @@ export function ModelSidebar({
                 <button
                   type="button"
                   onClick={() => onToggleExpanded(provider.id)}
-                  className="grid h-8 w-5 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                  className="grid h-8 w-5 max-sm:h-11 max-sm:w-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   title={isExpanded ? t('models.collapse') : t('models.expand')}
+                  aria-label={isExpanded ? t('models.collapse') : t('models.expand')}
+                  aria-expanded={isExpanded}
                 >
                   {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                 </button>
@@ -86,7 +89,7 @@ export function ModelSidebar({
                   <ProviderIcon id={matchedPreset?.id || provider.id} name={provider.name} size={16} />
                   <span className="min-w-0 flex-1 truncate">{provider.name}</span>
                   <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${provider.is_enabled ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`}
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${provider.is_enabled ? 'bg-success' : 'bg-muted-foreground/40'}`}
                     title={provider.is_enabled ? t('models.enabled') : t('models.disabled')}
                   />
                   <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
@@ -111,7 +114,7 @@ export function ModelSidebar({
                         }`}
                       >
                         <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${model.is_enabled ? 'bg-emerald-500' : 'bg-muted-foreground/30'}`}
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${model.is_enabled ? 'bg-success' : 'bg-muted-foreground/30'}`}
                         />
                         <span className={`min-w-0 flex-1 truncate ${model.is_enabled ? '' : 'opacity-60 line-through'}`}>
                           {model.name || model.model_id}

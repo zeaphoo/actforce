@@ -5,10 +5,8 @@
 //! request-shaping layer that turns a pi `Context` + `SimpleStreamOptions`
 //! into the JSON body POSTed to `/v1/messages`.
 //!
-//! v1 scope (per plan §5.16): API-key auth only. The OAuth/Copilot Claude
-//! Code identity prefix and the Claude-Code tool-name rewriter are TODO; the
-//! `is_oauth` flag flows through the functions so enabling them later is a
-//! localized change, not a re-plumb.
+//! OAuth requests include the Claude Code identity prefix and OAuth beta
+//! defaults, matching `buildParams` in `anthropic-messages.ts`.
 
 use crate::model::{AnthropicMessagesCompat, Model, StreamingProtocolCompat};
 use crate::provider::SimpleStreamOptions;
@@ -41,6 +39,10 @@ const FINE_GRAINED_TOOL_STREAMING_BETA: &str = "fine-grained-tool-streaming-2025
 /// The interleaved-thinking Anthropic beta header applied for budget-based
 /// thinking models (adaptive-thinking models have it built in).
 const INTERLEAVED_THINKING_BETA: &str = "interleaved-thinking-2025-05-14";
+
+/// OAuth (Claude Code) beta defaults from `getBetaFeatures`.
+const OAUTH_CLAUDE_CODE_BETA: &str = "claude-code-20250219";
+const OAUTH_BETA: &str = "oauth-2025-04-20";
 
 // ----------------------------------------------------------------------------
 // Wire types — the Anthropic Messages-API request shape (a subset). Unnamed in
@@ -1778,9 +1780,9 @@ pub struct BuiltParams {
 /// Build the full Anthropic request body + beta headers from a pi context.
 /// Mirrors `buildParams` + the beta-header assembly in `createClient`.
 ///
-/// `is_oauth` is always `false` in v1 (API-key auth only); it flows through so
-/// the OAuth Claude-Code system-prompt prefix can be slotted in later without
-/// touching this function's signature. When `is_oauth` is false the system
+/// When `is_oauth` is true the Claude-Code identity block is prepended to the
+/// system prompt and OAuth beta defaults are included (unless the caller
+/// configured an explicit `anthropic-beta` header). Otherwise the system
 /// prompt is emitted as a single text block (with cache control when present),
 /// matching the TS `else if (context.systemPrompt)` branch.
 pub fn build_params(
@@ -1938,10 +1940,8 @@ fn build_params_internal(
         }
     }
 
-    // System prompt. OAuth (TODO) prepends the Claude Code identity block; v1
-    // emits the caller's system_prompt as a single text block.
+    // System prompt. OAuth prepends the Claude Code identity block.
     let system: Option<Vec<AnthropicSystemBlock>> = if is_oauth {
-        // v1 TODO: prepend "You are Claude Code, Anthropic's official CLI for Claude."
         let mut blocks = vec![AnthropicSystemBlock {
             kind: "text".into(),
             text: "You are Claude Code, Anthropic's official CLI for Claude.".into(),
@@ -2006,12 +2006,19 @@ fn build_params_internal(
         .and_then(|m| m.get("user_id"))
         .map(|v| v.as_str().to_string())
         .map(|uid| AnthropicMetadata { user_id: uid });
-    // Beta headers.
+    // Beta headers. An explicit caller header wins (and is normalized the same
+    // way as the TS `getBetaFeatures` configured-features branch).
     let use_fine_grained_tool_streaming_beta =
         !ctx.tools.is_empty() && !compat.eager_tool_input_streaming();
     let needs_interleaved_beta = thinking_enabled && !compat.adaptive_thinking();
-    let beta_header =
-        build_beta_header(use_fine_grained_tool_streaming_beta, needs_interleaved_beta);
+    let configured_beta = configured_beta_header(model, opts);
+    let beta_header = configured_beta.or_else(|| {
+        build_beta_header(
+            is_oauth,
+            use_fine_grained_tool_streaming_beta,
+            needs_interleaved_beta,
+        )
+    });
 
     let request = AnthropicRequest {
         model: model.id.clone(),
@@ -2059,8 +2066,41 @@ fn build_params_internal(
     }
 }
 
-fn build_beta_header(fine_grained: bool, interleaved: bool) -> Option<String> {
+fn configured_beta_header(
+    model: &Model,
+    opts: &SimpleStreamOptions,
+) -> Option<String> {
+    let mut configured: Option<String> = None;
+    for headers in [model.headers.as_ref(), opts.headers.as_ref()] {
+        if let Some(headers) = headers {
+            for (name, value) in headers {
+                if name.eq_ignore_ascii_case("anthropic-beta") {
+                    configured = Some(value.clone());
+                }
+            }
+        }
+    }
+    let configured = configured?;
+    let mut features: Vec<String> = Vec::new();
+    for feature in configured.split(',') {
+        let feature = feature.trim();
+        if !feature.is_empty() && !features.iter().any(|existing| existing == feature) {
+            features.push(feature.to_string());
+        }
+    }
+    if features.is_empty() {
+        None
+    } else {
+        Some(features.join(","))
+    }
+}
+
+fn build_beta_header(is_oauth: bool, fine_grained: bool, interleaved: bool) -> Option<String> {
     let mut betas: Vec<&str> = Vec::new();
+    if is_oauth {
+        betas.push(OAUTH_CLAUDE_CODE_BETA);
+        betas.push(OAUTH_BETA);
+    }
     if fine_grained {
         betas.push(FINE_GRAINED_TOOL_STREAMING_BETA);
     }

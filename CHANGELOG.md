@@ -27,6 +27,26 @@ English first, then 中文（见每节末尾）。
   migration, live turns open by default, final-answer splitting, complete process blocks
   and scroll anchoring; assistant headers show the resolved model name, streaming estimated
   tokens and tokens/s, plus usage stats and turn duration once complete.
+- **Model setup redesign**: Models now opens with a connected-services overview and a unified
+  Add service flow with Recommended / Local / Custom paths, Recommended / Common / All sections,
+  search in the fixed toolbar, Show all, and `opencode-go` among the 8 recommended services;
+  connected services stay in their tiers and overview cards no longer carry enable-all switches.
+  Admins can sign in with OAuth for Anthropic, GitHub Copilot, OpenAI, OpenRouter, xAI, Kimi Code
+  and Meta, probe and one-click connect local loopback runtimes (Ollama, LM Studio,
+  llama.cpp/LocalAI/OpenAI-compatible, vLLM, SGLang), or configure custom endpoints with
+  pre-discovery and manual-model fallback. Connecting imports the bundled catalog baseline,
+  best-effort discovers upstream models, enables usable models, sets a default only when none
+  exists, and reports a result summary with Start using / View models. Model lists refresh
+  opportunistically in the background with per-provider freshness/backoff, cached snapshots and
+  live metadata merged without overwriting admin overrides or deleting models; supported provider
+  details show a usage summary. OAuth credentials are encrypted and admin-only; the Kimi icon now
+  uses its black brand tile.
+- **Live chat process group**: while a turn is waiting or responding, the bordered process group
+  appears immediately with a ticking elapsed timer and the current phase (Waiting for model /
+  Responding / compacting / queued messages); the streaming reply stays inside the live fold and
+  moves below it as the final answer once settled. Peek controls stay hidden for short turns
+  (3 or fewer messages), and live and settled folds share a stable key with preserved fold and
+  scroll anchoring.
 
 - The desktop shell speaks English and Simplified Chinese (following the system language;
   中文界面见下). The splash page and all failure diagnostics are translated, and the
@@ -69,6 +89,20 @@ English first, then 中文（见每节末尾）。
   逐块耗时与默认展开偏好；处理过程支持持久化的 `collapsed`/`expanded`/`peek` 三态与 key 迁移，
   live turn 默认展开，最终答案从过程块中拆分，完整渲染过程块并在折叠切换时保持滚动锚点；
   助手消息头显示解析后的模型名，流式时显示估算 token 数与 t/s，完成后显示 usage 统计与耗时。
+- **模型设置重做**：Models 设置默认显示已连接服务概览与统一的「添加服务」流程（推荐 / 本地 /
+  自定义三条路径、Recommended / Common / All 三区块、固定工具栏搜索、显示全部，以及 8 个推荐
+  服务中的 `opencode-go`）；已连接服务留在各自层级，概览卡片不再带启用全部开关。管理员可通过
+  OAuth 登录 Anthropic、GitHub Copilot、OpenAI、OpenRouter、xAI、Kimi Code 与 Meta，探测并
+  一键连接本机回环运行时（Ollama、LM Studio、llama.cpp/LocalAI/OpenAI-compatible、vLLM、
+  SGLang），也可配置自定义端点并支持预发现与手动模型兜底。连接会导入内置目录基线、尽力发现上游
+  模型、启用可用模型、仅在无默认模型时设置默认，并用「开始使用 / 查看模型」确认结果。模型列表
+  按 provider 在后台机会式刷新，带新鲜度/退避、快照缓存与实时元数据合并，不覆盖管理员手动覆盖
+  字段也不删除已有模型；受支持 provider 的详情显示用量摘要。OAuth 凭据加密保存且相关接口仅
+  管理员可用；Kimi 图标改为黑色品牌底。
+- **对话处理过程实时展示**：回合等待或响应时立即显示带边框的处理过程组，含实时走动的耗时与
+  当前阶段（等待模型 / 正在响应 / 压缩 / 排队消息）；流式回答留在 live 折叠区内，完成后作为
+  最终回答拆分到折叠区下方。短回合（3 条消息及以内）隐藏 peek 控件，live 与 settled 折叠区
+  使用稳定 key 并保持折叠与滚动锚点。
 
 - 桌面壳支持英文和简体中文（跟随系统语言），splash 页和全部失败提示都会翻译；
   「还有会话在跑，仍要退出？」的确认框跟随你在界面里选的语言。

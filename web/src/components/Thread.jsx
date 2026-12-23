@@ -32,10 +32,13 @@ import {
 import { useThreadStore, createDefaultThread } from '../lib/threadStore'
 import { useInferenceHealthContext } from '../lib/inferenceHealth'
 import { useI18n } from '../lib/i18n'
+import { useAuth } from '../lib/AuthContext'
+import { useNavigate } from 'react-router-dom'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { composerMaxHeight } from '../lib/responsive.js'
 import useUiStore from '../lib/uiStore'
 import { getModelCatalog, onModelCatalogChanged } from '../lib/llm'
+import { onModelsRefreshed, requestStaleModelRefresh } from '../lib/models/model-refresh'
 import { getAgentTools } from '../lib/api'
 import { useAppConfig } from '../lib/AppConfigContext'
 import {
@@ -81,7 +84,7 @@ import {
 import { getFinalAnswerViews } from '../lib/agent/turn-views.js'
 import { buildProcessItems, findFinalAssistantIndex } from '../lib/agent/turn-process.js'
 import { getTurnDurationMs, formatTurnDuration } from '../lib/agent/turn-duration.js'
-import { phaseLabel } from '../lib/agent/chat-phase-label.js'
+import { liveProcessState } from '../lib/agent/process-live-state.js'
 import { processFoldKey } from '../lib/agent/process-fold.js'
 import {
   streamRateKey,
@@ -687,14 +690,26 @@ function buildGroups({
     const anchorMessage = userEntries[0]?.message || group.messages[0] || null
     const anchorKey = userEntries[0]?.key || group.keys[0] || group.legacyKey || group.key
     const turnId = anchorMessage?.entryId || anchorMessage?.id || anchorKey || group.key
+    const anchorTimestamp = typeof anchorMessage?.timestamp === 'number'
+      && Number.isFinite(anchorMessage.timestamp)
+      ? anchorMessage.timestamp
+      : null
     const durationMs = userEntries.length > 0
       ? getTurnDurationMs(group.messages, 0, group.messages.length)
       : undefined
+    // Live and settled renders share this key: anchored turns keep their
+    // message key (including a live alias across persistence), while a leading
+    // partial turn falls back to its persisted group entry id.
+    const processGroupKey = userEntries.length > 0
+      ? group.key
+      : (anchorMessage?.entryId ? `group-${anchorMessage.entryId}` : group.key)
 
     return {
       key: group.key,
+      processGroupKey,
       legacyTurnKey: anchorKey,
       turnId,
+      anchorTimestamp,
       userEntries,
       processItems: items,
       processEntryIds,
@@ -2236,16 +2251,21 @@ const Composer = ({
   )
 }
 
-function ModelPicker({ providers, value, sessionModel, effectiveName, fallback, disabled, onChange, onOpen }) {
+function ModelPicker({ providers, value, sessionModel, effectiveName, fallback, disabled, onChange, onOpen, isAdmin = false, onConfigure }) {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
-  const allModels = (providers || []).flatMap((provider) =>
-    (provider.models || []).map((model) => ({
-      ...model,
-      providerName: provider.name,
-      providerId: provider.id,
-    })),
-  )
+  const enabledProviders = (providers || []).filter((provider) => (
+    provider && provider.is_enabled !== false && provider.enabled !== false
+  ))
+  const allModels = enabledProviders.flatMap((provider) => (
+    (provider.models || [])
+      .filter((model) => model && model.is_enabled !== false && model.enabled !== false)
+      .map((model) => ({
+        ...model,
+        providerName: provider.name,
+        providerId: provider.id,
+      }))
+  ))
   const current = allModels.find((model) => model.id === value)
     || (sessionModel
       ? allModels.find((model) => (
@@ -2257,15 +2277,18 @@ function ModelPicker({ providers, value, sessionModel, effectiveName, fallback, 
   const hasModels = allModels.length > 0
   const selectedId = current?.id || value
   const normalizedQuery = query.trim().toLowerCase()
-  const visibleProviders = (providers || []).map((provider) => {
+  const visibleProviders = enabledProviders.map((provider) => {
     const providerMatches = !normalizedQuery
       || (provider.name || '').toLowerCase().includes(normalizedQuery)
       || (provider.id || '').toLowerCase().includes(normalizedQuery)
     const models = (provider.models || []).filter((model) => (
-      providerMatches
-      || !normalizedQuery
-      || (model.name || '').toLowerCase().includes(normalizedQuery)
-      || (model.model_id || '').toLowerCase().includes(normalizedQuery)
+      model
+      && model.is_enabled !== false
+      && model.enabled !== false
+      && (providerMatches
+        || !normalizedQuery
+        || (model.name || '').toLowerCase().includes(normalizedQuery)
+        || (model.model_id || '').toLowerCase().includes(normalizedQuery))
     ))
     return { ...provider, models }
   }).filter((provider) => provider.models.length > 0)
@@ -2276,7 +2299,7 @@ function ModelPicker({ providers, value, sessionModel, effectiveName, fallback, 
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            disabled={disabled || !hasModels}
+            disabled={disabled}
             title={fallback ? t('chat.model.fallback') : t('chat.model.select')}
             className="flex h-7 max-w-[220px] items-center gap-1.5 rounded-md border border-transparent bg-transparent px-2 text-[12px] leading-none text-muted-foreground transition-colors hover:border-border hover:bg-surface-2 hover:text-foreground focus-visible:border-border focus-visible:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -2307,7 +2330,21 @@ function ModelPicker({ providers, value, sessionModel, effectiveName, fallback, 
             </div>
           ) : null}
           {!hasModels ? (
-            <div className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('chat.model.none')}</div>
+            isAdmin ? (
+              <div className="space-y-2 px-2.5 py-2">
+                <p className="text-[12px] text-muted-foreground">{t('chat.model.emptyAdminHint')}</p>
+                <DropdownMenuItem
+                  onSelect={() => onConfigure?.()}
+                  className="text-[12px] font-medium text-action-text"
+                >
+                  {t('chat.model.configureModels')}
+                </DropdownMenuItem>
+              </div>
+            ) : (
+              <div className="px-2.5 py-2 text-[12px] leading-5 text-muted-foreground">
+                {t('chat.model.contactAdmin')}
+              </div>
+            )
           ) : visibleProviders.length === 0 ? (
             <div className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('chat.model.noMatches')}</div>
           ) : null}
@@ -2684,6 +2721,9 @@ export function ChatThread({
 }) {
   const { t, locale } = useI18n()
   const { productName } = useAppConfig()
+  const navigate = useNavigate()
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
   const openArtifact = useUiStore((s) => s.openArtifact)
   const openSubagent = useUiStore((s) => s.openSubagent)
   const key = threadId || DRAFT_THREAD_KEY
@@ -2702,6 +2742,7 @@ export function ChatThread({
   const [queueBusy, setQueueBusy] = useState(false)
   const [toolsInfo, setToolsInfo] = useState({ all: [], active: [], preset: null })
   const [vitalsOpen, setVitalsOpen] = useState(false)
+  const catalogRefreshTimerRef = useRef(null)
   const effectiveModelFallback = Boolean(
     thread.modelFallback
     || modelFallbackProp
@@ -2824,7 +2865,26 @@ export function ChatThread({
     }
   }, [])
 
-  useEffect(() => onModelCatalogChanged(() => { void refreshModelCatalog() }), [refreshModelCatalog])
+  const scheduleModelCatalogRefresh = useCallback(() => {
+    if (catalogRefreshTimerRef.current) return
+    catalogRefreshTimerRef.current = setTimeout(() => {
+      catalogRefreshTimerRef.current = null
+      void refreshModelCatalog()
+    }, 0)
+  }, [refreshModelCatalog])
+
+  useEffect(() => {
+    const unsubscribeCatalog = onModelCatalogChanged(scheduleModelCatalogRefresh)
+    const unsubscribeRefreshed = onModelsRefreshed(scheduleModelCatalogRefresh)
+    return () => {
+      unsubscribeCatalog?.()
+      unsubscribeRefreshed?.()
+      if (catalogRefreshTimerRef.current) {
+        clearTimeout(catalogRefreshTimerRef.current)
+        catalogRefreshTimerRef.current = null
+      }
+    }
+  }, [scheduleModelCatalogRefresh])
 
   useEffect(() => {
     let cancelled = false
@@ -3097,7 +3157,7 @@ export function ChatThread({
       el.scrollTop = el.scrollHeight
       scheduleScrollPersist(el, true)
     }
-  }, [messages.length, streamingMessage, scheduleScrollPersist])
+  }, [messages, streamingMessage, scheduleScrollPersist])
 
   const handleScroll = () => {
     const el = viewportRef.current
@@ -3747,6 +3807,19 @@ export function ChatThread({
     || normalizeToolPreset(thread.toolSelection?.preset)
     || (toolsInfo.all.length > 0 ? 'configured' : null)
   const activeModelName = currentModel?.name || effectiveModelName || thread.sessionModel?.name || ''
+  const isCompactingNow = Boolean(thread.sessionState.isCompacting || thread.isCompacting)
+  const agentRunning = Boolean(
+    thread.isRunning || thread.isSending || thread.sessionState.agentRunning,
+  )
+  const isStreamingNow = Boolean(thread.streamingState.isStreaming || streamingMessage)
+  const liveNow = agentRunning || isCompactingNow || isStreamingNow
+  const queuedCount = queued.steering.length + queued.followUp.length
+  const hasStreamingContent = Boolean(
+    streamingMessage
+    && Array.isArray(streamingMessage.content)
+    && streamingMessage.content.length > 0,
+  )
+  let streamingInsideProcessGroup = false
 
   return (
     <div
@@ -3814,7 +3887,6 @@ export function ChatThread({
                 const foldSessionId = threadId || thread.id || null
                 const foldKey = processFoldKey(foldSessionId, group.turnId)
                 const legacyFoldKey = processFoldKey(foldSessionId, group.legacyTurnKey)
-                const liveNow = Boolean(thread.isRunning || thread.isSending || streamingMessage)
                 const isLiveTail = isLastGroup && liveNow
                 if (isLiveTail) {
                   const liveKeys = liveTurnKeysRef.current
@@ -3831,7 +3903,34 @@ export function ChatThread({
                 const wasLive = liveTurnKeysRef.current.has(foldKey)
                   || liveTurnKeysRef.current.has(legacyFoldKey)
                 const active = isLiveTail
-                const showProcess = group.processItems.length > 0
+                const streamingReplyActive = Boolean(
+                  active
+                  && hasStreamingContent
+                  && group.finalAnswer?.message?._streaming === true,
+                )
+                const liveState = active
+                  ? liveProcessState({
+                    active: true,
+                    agentRunning,
+                    isCompacting: isCompactingNow,
+                    isStreaming: isStreamingNow,
+                    agentPhase: thread.sessionState.agentPhase,
+                    queuedCount,
+                    streamingReply: streamingReplyActive,
+                    messageCount: group.messageCount,
+                    itemCount: group.processItems.length,
+                    toolCallCount: group.toolCallCount,
+                    durationMs: group.durationMs,
+                    anchorTimestamp: group.anchorTimestamp,
+                    startedAt: thread.startedAt,
+                    t,
+                  })
+                  : null
+                const liveStep = liveState?.liveStep
+                const liveSince = liveState?.liveSince
+                const hasLiveBody = Boolean(liveState?.hasBody)
+                const showProcess = (active && Boolean(liveStep || hasLiveBody))
+                  || group.processItems.length > 0
                   || group.stepCount > 0
                   || group.messageCount > 0
                   || (active && !group.hasAnswer)
@@ -3843,12 +3942,37 @@ export function ChatThread({
                   return true
                 })
                 const defaultExpanded = !group.hasAnswer || wasLive || active
-                const liveStep = active
-                  ? (phaseLabel(thread.sessionState.agentPhase, t) || t('chat.processing.running'))
-                  : undefined
                 const retryTarget = group.userEntries[group.userEntries.length - 1]?.message || null
+                const finalAnswerNode = group.finalAnswer ? (
+                  <AssistantAnswer
+                    key={group.finalAnswer.key}
+                    message={group.finalAnswer.message}
+                    isStreaming={group.finalAnswer.message._streaming === true}
+                    turnFiles={group.turnFiles}
+                    turnCheckpoint={group.turnCheckpoint}
+                    sessionId={threadId || thread.id || null}
+                    cwd={thread.cwd || cwd || null}
+                    modelProviders={modelProviders}
+                    currentModel={currentModel}
+                    sessionModel={thread.sessionModel}
+                    effectiveModelName={effectiveModelName}
+                    turnDurationMs={showProcess ? null : group.durationMs}
+                    onOpenArtifact={openArtifact}
+                    onRetry={retryTarget ? () => handleRetryUserMessage(retryTarget) : null}
+                    onFork={() => void handleForkMessage(group.finalAnswer.message)}
+                    onCompact={threadId ? handleCompact : null}
+                    isCompacting={Boolean(thread.sessionState.isCompacting || thread.isCompacting)}
+                    compactDisabled={thread.isRunning}
+                  />
+                ) : null
+                // While the reply streams it belongs inside the live process
+                // group; after settling it renders below the fold exactly once.
+                const streamingReply = streamingReplyActive && finalAnswerNode
+                  ? finalAnswerNode
+                  : null
+                if (streamingReply) streamingInsideProcessGroup = true
                 return (
-                  <div key={group.key}>
+                  <div key={`process-group-${group.processGroupKey}`}>
                     {group.userEntries.map(({ message, key: messageKey }) => (
                       <UserMessage
                         key={messageKey}
@@ -3870,38 +3994,22 @@ export function ChatThread({
                           defaultExpanded={defaultExpanded}
                           reveal={reveal}
                           revealKey={reveal ? locateRevealToken : null}
+                          live={active}
                           active={active}
                           liveStep={liveStep}
+                          liveSince={liveSince}
+                          hasBody={active ? hasLiveBody : true}
+                          streamingReply={streamingReplyActive}
                           phase={thread.sessionState.agentPhase}
                           startedAt={thread.startedAt}
                           scrollContainerRef={viewportRef}
                           sessionId={foldSessionId}
                           onOpenSubagent={openSubagent}
+                          trailing={streamingReply}
                         />
                       </div>
                     ) : null}
-                    {group.finalAnswer ? (
-                      <AssistantAnswer
-                        key={group.finalAnswer.key}
-                        message={group.finalAnswer.message}
-                        isStreaming={group.finalAnswer.message._streaming === true}
-                        turnFiles={group.turnFiles}
-                        turnCheckpoint={group.turnCheckpoint}
-                        sessionId={threadId || thread.id || null}
-                        cwd={thread.cwd || cwd || null}
-                        modelProviders={modelProviders}
-                        currentModel={currentModel}
-                        sessionModel={thread.sessionModel}
-                        effectiveModelName={effectiveModelName}
-                        turnDurationMs={showProcess ? null : group.durationMs}
-                        onOpenArtifact={openArtifact}
-                        onRetry={retryTarget ? () => handleRetryUserMessage(retryTarget) : null}
-                        onFork={() => void handleForkMessage(group.finalAnswer.message)}
-                        onCompact={threadId ? handleCompact : null}
-                        isCompacting={Boolean(thread.sessionState.isCompacting || thread.isCompacting)}
-                        compactDisabled={thread.isRunning}
-                      />
-                    ) : null}
+                    {finalAnswerNode && !streamingInsideProcessGroup ? finalAnswerNode : null}
                     {(group.notifications || []).map(({ message, key: messageKey, notification }) => (
                       <SubagentReport
                         key={`subagent-report-${messageKey}`}
@@ -4024,7 +4132,12 @@ export function ChatThread({
                 fallback={effectiveModelFallback}
                 disabled={isRunning}
                 onChange={(modelId) => void handleModelChange(modelId)}
-                onOpen={() => void refreshModelCatalog()}
+                onOpen={() => {
+                  void refreshModelCatalog()
+                  void requestStaleModelRefresh()
+                }}
+                isAdmin={isAdmin}
+                onConfigure={() => navigate('/settings/admin/models', { state: { modelsView: 'add' } })}
               />
             )}
             toolPicker={threadId && backendCapabilities.toolCatalog ? (

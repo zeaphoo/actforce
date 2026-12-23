@@ -1,23 +1,52 @@
 import { Plus, X } from 'lucide-react'
 import { useI18n } from '../../lib/i18n'
 
+export const focusRingCls =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+
 export const inputCls =
-  'h-8 w-full rounded-md border border-border bg-background px-2 text-[12px] text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-primary disabled:opacity-50'
+  'h-8 max-sm:min-h-11 w-full rounded-md border border-border bg-background px-2 text-[12px] text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
 
 export const areaCls =
-  'min-h-[72px] w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-primary'
+  'min-h-[72px] w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 export const primaryBtnCls =
-  'flex h-8 items-center gap-1.5 rounded-md bg-action px-3 text-[12px] font-medium text-action-foreground hover:bg-action/90 disabled:opacity-50'
+  `flex min-h-8 max-sm:min-h-11 items-center gap-1.5 rounded-md bg-action px-3 text-[12px] font-medium text-action-foreground hover:bg-action/90 disabled:opacity-50 ${focusRingCls}`
 
 export const secondaryBtnCls =
-  'flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[11px] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50'
+  `flex min-h-8 max-sm:min-h-11 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[11px] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`
 
 export const smallSecondaryBtnCls =
-  'flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50'
+  `flex min-h-7 max-sm:min-h-11 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`
 
 export const iconBtnCls =
-  'grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50'
+  `grid h-7 w-7 max-sm:h-11 max-sm:w-11 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`
+
+export const softBtnCls =
+  `inline-flex min-h-9 max-sm:min-h-11 items-center justify-center gap-1.5 rounded-lg border border-action/35 bg-action/10 px-3 text-[12px] font-medium text-action-text transition-colors hover:bg-action/15 disabled:cursor-not-allowed disabled:opacity-50 ${focusRingCls}`
+
+export const subtleBtnCls =
+  `inline-flex min-h-9 max-sm:min-h-11 items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 ${focusRingCls}`
+
+export const softDangerBtnCls =
+  `inline-flex min-h-9 max-sm:min-h-11 items-center justify-center gap-1.5 rounded-lg border border-destructive/35 bg-destructive/5 px-3 text-[12px] font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50 ${focusRingCls}`
+
+export const cardCls =
+  'rounded-xl border border-border bg-card p-3 shadow-sm transition-colors'
+
+export const chipCls =
+  'inline-flex items-center rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground'
+
+export const alertErrorCls =
+  'rounded-lg border border-destructive/35 bg-destructive/5 px-3 py-2 text-[12px] text-destructive'
+
+export const alertWarningCls =
+  'rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning'
+
+export const alertInfoCls =
+  'rounded-lg border border-border bg-surface-2 px-3 py-2 text-[12px] text-muted-foreground'
+
+export const skeletonCls = 'animate-pulse rounded-lg border border-border bg-surface-2'
 
 export function Field({ label, children, hint }) {
   return (
@@ -48,7 +77,7 @@ export function Badge({ children, tone = 'muted' }) {
   const tones = {
     muted: 'border-border bg-surface-2 text-muted-foreground',
     primary: 'border-primary/30 bg-primary-soft text-primary-text',
-    success: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600',
+    success: 'border-success/30 bg-success/10 text-success',
     danger: 'border-destructive/30 bg-destructive/10 text-destructive',
   }
   return (

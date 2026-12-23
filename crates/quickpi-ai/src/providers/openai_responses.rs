@@ -27,6 +27,8 @@ pub struct OpenAiResponsesProvider {
     id: String,
     api_key: Option<String>,
     allow_env_api_key: bool,
+    is_oauth: bool,
+    auth_provider: Option<String>,
     http: reqwest::Client,
     models: Vec<Model>,
 }
@@ -64,6 +66,8 @@ impl OpenAiResponsesProvider {
             id,
             api_key,
             allow_env_api_key,
+            is_oauth: false,
+            auth_provider: None,
             http,
             models,
         }
@@ -81,9 +85,24 @@ impl OpenAiResponsesProvider {
             id: id.into(),
             api_key,
             allow_env_api_key: false,
+            is_oauth: false,
+            auth_provider: None,
             http,
             models,
         }
+    }
+
+    /// Configure the OAuth request shape (for example OpenAI ChatGPT sign-in).
+    pub fn with_oauth(mut self, is_oauth: bool) -> Self {
+        self.is_oauth = is_oauth;
+        self
+    }
+
+    /// Record the provider identity used for provider-specific request
+    /// behavior (for example `github-copilot` dynamic headers).
+    pub fn with_auth_provider(mut self, provider: impl Into<String>) -> Self {
+        self.auth_provider = Some(provider.into());
+        self
     }
 }
 struct PreparedRequest {
@@ -92,6 +111,7 @@ struct PreparedRequest {
     custom_tool_properties: HashMap<String, String>,
 }
 
+#[allow(dead_code)]
 fn prepare_request<F>(
     model: &Model,
     ctx: &Context,
@@ -103,19 +123,63 @@ fn prepare_request<F>(
 where
     F: FnOnce(&Model, &Context, &SimpleStreamOptions) -> Value,
 {
+    prepare_request_with_auth(
+        model,
+        ctx,
+        opts,
+        provider_key,
+        allow_env_api_key,
+        false,
+        None,
+        build_body,
+    )
+}
+
+fn prepare_request_with_auth<F>(
+    model: &Model,
+    ctx: &Context,
+    opts: &SimpleStreamOptions,
+    provider_key: &Option<String>,
+    allow_env_api_key: bool,
+    is_oauth: bool,
+    auth_provider: Option<&str>,
+    build_body: F,
+) -> Result<PreparedRequest, String>
+where
+    F: FnOnce(&Model, &Context, &SimpleStreamOptions) -> Value,
+{
     let mut headers = std::collections::BTreeMap::new();
-    for extra in [model.headers.as_ref(), opts.headers.as_ref()]
-        .into_iter()
-        .flatten()
-    {
+    if let Some(extra) = model.headers.as_ref() {
         for (name, value) in extra {
             crate::provider::set_http_header(&mut headers, name, Some(value));
         }
     }
-    let key = resolve_api_key(provider_key, opts, allow_env_api_key);
+    if auth_provider == Some("github-copilot") || model.provider == "github-copilot" {
+        for (name, value) in crate::providers::copilot_dynamic_headers(&ctx.messages) {
+            crate::provider::set_http_header(&mut headers, &name, Some(&value));
+        }
+    }
+    if let Some(extra) = opts.headers.as_ref() {
+        for (name, value) in extra {
+            crate::provider::set_http_header(&mut headers, name, Some(value));
+        }
+    }
+    let header_has_auth = headers.keys().any(|name| {
+        name.eq_ignore_ascii_case("authorization")
+            || name.eq_ignore_ascii_case("x-api-key")
+            || name.eq_ignore_ascii_case("cf-aig-authorization")
+    });
+    let explicit_key = provider_key.is_some() || opts.api_key.is_some();
+    let key = if explicit_key || !header_has_auth {
+        resolve_api_key(provider_key, opts, allow_env_api_key)
+    } else {
+        None
+    };
     apply_api_key(&mut headers, key);
     if !headers.keys().any(|name| {
-        name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("x-api-key")
+        name.eq_ignore_ascii_case("authorization")
+            || name.eq_ignore_ascii_case("x-api-key")
+            || name.eq_ignore_ascii_case("cf-aig-authorization")
     }) {
         return Err("No API key".to_string());
     }
@@ -124,9 +188,36 @@ where
     // convert history and retain the minimal tool metadata needed by SSE.
     Ok(PreparedRequest {
         headers,
-        body: build_body(model, ctx, opts),
+        body: build_body_with_auth(model, ctx, opts, is_oauth, auth_provider, build_body),
         custom_tool_properties: grammar_tool_properties(model, &ctx.tools),
     })
+}
+
+fn build_body_with_auth(
+    model: &Model,
+    ctx: &Context,
+    opts: &SimpleStreamOptions,
+    is_oauth: bool,
+    auth_provider: Option<&str>,
+    build_body: impl FnOnce(&Model, &Context, &SimpleStreamOptions) -> Value,
+) -> Value {
+    let mut body = build_body(model, ctx, opts);
+    let chatgpt_oauth =
+        is_oauth && (auth_provider == Some("openai") || model.provider == "openai");
+    if let Some(object) = body.as_object_mut() {
+        if chatgpt_oauth {
+            // ChatGPT sign-in rejects `max_output_tokens` (isChatGPTSignIn in
+            // the reference implementation), so leave it out for this auth mode.
+            object.remove("max_output_tokens");
+        }
+        if (auth_provider == Some("xai") || model.provider == "xai") && model.reasoning {
+            object.insert(
+                "include".into(),
+                json!(["reasoning.encrypted_content"]),
+            );
+        }
+    }
+    body
 }
 
 #[async_trait]
@@ -148,10 +239,21 @@ impl Provider for OpenAiResponsesProvider {
         let http = self.http.clone();
         let key = self.api_key.clone();
         let allow_env_api_key = self.allow_env_api_key;
+        let is_oauth = self.is_oauth;
+        let auth_provider = self.auth_provider.clone();
         // Prepare headers while the caller's Context is borrowed. The helper
         // returns an error result for the producer task, so auth failure still
         // follows the original terminal Error event path without a dummy body.
-        let preparation = prepare_request(model, ctx, opts, &key, allow_env_api_key, build_request);
+        let preparation = prepare_request_with_auth(
+            model,
+            ctx,
+            opts,
+            &key,
+            allow_env_api_key,
+            is_oauth,
+            auth_provider.as_deref(),
+            build_request,
+        );
         let model = model.clone();
         let mut opts = opts.clone();
         opts.signal = producer.cancellation_token();
@@ -4146,6 +4248,188 @@ mod tests {
         assert_eq!(input[call_index]["call_id"], legacy_id);
         assert_eq!(input[output_index]["call_id"], legacy_id);
 
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn oauth_header_auth_copilot_dynamic_headers_and_chatgpt_params() {
+        let mut model = model();
+        model.headers = Some(BTreeMap::from([
+            (
+                "Authorization".into(),
+                "Bearer oauth-access-secret".into(),
+            ),
+            ("X-OAuth-Test".into(), "yes".into()),
+        ]));
+        let context = Context::new(vec![Message::User(crate::types::UserMessage::new(
+            "hello", 1,
+        ))]);
+        let opts = SimpleStreamOptions {
+            max_tokens: Some(100),
+            session_id: Some("sess-1".into()),
+            ..Default::default()
+        };
+        let prepared = prepare_request_with_auth(
+            &model,
+            &context,
+            &opts,
+            &None,
+            true,
+            true,
+            Some("openai"),
+            build_request,
+        )
+        .unwrap();
+        fn header<'a>(map: &'a BTreeMap<String, String>, name: &str) -> Option<&'a str> {
+            map.iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        }
+        assert_eq!(
+            header(&prepared.headers, "authorization"),
+            Some("Bearer oauth-access-secret")
+        );
+        assert_eq!(header(&prepared.headers, "X-OAuth-Test"), Some("yes"));
+        assert_eq!(prepared.body["store"], false);
+        assert_eq!(prepared.body["prompt_cache_key"], "sess-1");
+        assert!(
+            prepared.body.get("max_output_tokens").is_none(),
+            "ChatGPT OAuth omits unsupported max_output_tokens"
+        );
+
+        // Non-OAuth keeps max_output_tokens; Copilot adds dynamic headers.
+        let mut copilot_model = model.clone();
+        copilot_model.provider = "github-copilot".into();
+        let prepared = prepare_request_with_auth(
+            &copilot_model,
+            &context,
+            &opts,
+            &None,
+            false,
+            false,
+            Some("github-copilot"),
+            build_request,
+        )
+        .unwrap();
+        assert_eq!(
+            header(&prepared.headers, "authorization"),
+            Some("Bearer oauth-access-secret")
+        );
+        assert_eq!(header(&prepared.headers, "x-initiator"), Some("user"));
+        assert_eq!(
+            header(&prepared.headers, "openai-intent"),
+            Some("conversation-edits")
+        );
+        assert_eq!(prepared.body["max_output_tokens"], 100);
+    }
+
+    #[tokio::test]
+    async fn oauth_header_auth_request_with_base_url_and_headers_is_sent() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (request_tx, request_rx) =
+            tokio::sync::oneshot::channel::<(String, String, serde_json::Value)>();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let request_line;
+            let headers_end;
+            let content_length;
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert!(read > 0, "client closed before sending request");
+                request.extend_from_slice(&chunk[..read]);
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    headers_end = header_end;
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    request_line = headers.lines().next().unwrap_or_default().to_string();
+                    content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .expect("content-length");
+                    break;
+                }
+            }
+            let body_start = headers_end + 4;
+            while request.len() < body_start + content_length {
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let headers = String::from_utf8_lossy(&request[..headers_end]).to_string();
+            let body: serde_json::Value =
+                serde_json::from_slice(&request[body_start..body_start + content_length]).unwrap();
+            let _ = request_tx.send((request_line, headers, body));
+            let response = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let mut test_model = model();
+        test_model.base_url = format!("http://{address}/custom/v1");
+        test_model.headers = Some(BTreeMap::from([
+            (
+                "Authorization".into(),
+                "Bearer chatgpt-oauth-secret".into(),
+            ),
+            ("X-OAuth-Test".into(), "yes".into()),
+        ]));
+        let provider = OpenAiResponsesProvider::with_models_without_env_api_key(
+            "actforce",
+            None,
+            reqwest::Client::new(),
+            vec![test_model.clone()],
+        )
+        .with_oauth(true)
+        .with_auth_provider("openai");
+        let context = Context {
+            system_prompt: Some("System instructions".into()),
+            messages: vec![Message::User(crate::types::UserMessage::new("hello", 1))],
+            tools: Vec::new(),
+        };
+        let opts = SimpleStreamOptions {
+            max_tokens: Some(64),
+            ..Default::default()
+        };
+        let stream = provider.stream_simple(&test_model, &context, &opts).await;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), stream.result())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stop_reason, StopReason::Error);
+        let (request_line, headers, body) = request_rx.await.unwrap();
+        assert_eq!(
+            request_line.split_whitespace().nth(1),
+            Some("/custom/v1/responses"),
+            "{request_line}"
+        );
+        let header_map: BTreeMap<String, String> = headers
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                Some((name.trim().to_ascii_lowercase(), value.trim().to_string()))
+            })
+            .collect();
+        assert_eq!(
+            header_map.get("authorization").map(String::as_str),
+            Some("Bearer chatgpt-oauth-secret")
+        );
+        assert_eq!(
+            header_map.get("x-oauth-test").map(String::as_str),
+            Some("yes")
+        );
+        assert_eq!(body["store"], false);
+        assert_eq!(body["instructions"], "System instructions");
+        assert!(body.get("max_output_tokens").is_none());
         server.await.unwrap();
     }
 }

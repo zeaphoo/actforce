@@ -1,4 +1,4 @@
-import { Suspense, lazy, useRef } from 'react'
+import { Suspense, lazy, useEffect, useRef } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AlertTriangle, Loader2 } from 'lucide-react'
 import { TopBar } from './shell/TopBar'
@@ -24,6 +24,7 @@ import { I18nProvider, useI18n } from './lib/i18n'
 import { ThemeProvider } from './lib/theme'
 import { ExtensionsProvider, useExtensions } from './lib/extensions'
 import { InferenceHealthProvider } from './lib/inferenceHealth'
+import { requestStaleModelRefresh } from './lib/models/model-refresh'
 
 const AdminPage = lazy(() => import('./pages/settings/AdminPage'))
 const ExtensionPage = lazy(() => import('./pages/settings/ExtensionPage'))
@@ -114,6 +115,37 @@ function PublicRoutes() {
   )
 }
 
+
+function ModelRefreshLifecycle() {
+  const { user, isLoggedIn } = useAuth()
+  const isAdmin = Boolean(isLoggedIn && user?.role === 'admin')
+
+  useEffect(() => {
+    if (!isAdmin || typeof window === 'undefined') return undefined
+    const trigger = () => {
+      void requestStaleModelRefresh()
+    }
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') trigger()
+    }
+    trigger()
+    window.addEventListener('focus', trigger)
+    window.addEventListener('online', trigger)
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
+    return () => {
+      window.removeEventListener('focus', trigger)
+      window.removeEventListener('online', trigger)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
+    }
+  }, [isAdmin])
+
+  return null
+}
+
 function AuthedShell() {
   const { t } = useI18n()
   const location = useLocation()
@@ -160,6 +192,7 @@ function AuthedShell() {
       className="flex h-screen flex-col overflow-hidden bg-background"
       style={{ height: 'var(--app-viewport-height, 100dvh)' }}
     >
+      <ModelRefreshLifecycle />
       <TopBar />
       {banners}
       {showSessionExpired ? (

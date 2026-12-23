@@ -245,6 +245,11 @@ fn create_access_token(user_id: &str, role: &str, identity_id: &str) -> (String,
     (create_token(user_id, role, identity_id, "access", expires_in), expires_in)
 }
 
+#[cfg(test)]
+pub(crate) fn test_access_token(user_id: &str, role: &str) -> String {
+    create_token(user_id, role, "ui_test", "access", 3600)
+}
+
 fn create_refresh_token(user_id: &str, role: &str, identity_id: &str) -> String {
     let expires_in = *JWT_REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600;
     create_token(user_id, role, identity_id, "refresh", expires_in)

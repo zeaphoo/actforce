@@ -120,8 +120,10 @@ v3 会话）；内置的 **AgentCore** 作为兼容引擎可通过 `POST /api/ag
 AI 会话、项目、文件/上传、artifact 与模型目录为**单用户本地接口**，不需要 identity/JWT
 （频道、客服、连接器等仍保留原身份体系）。
 
-在线大模型配置在「设置 → 系统管理 → 模型」，每个会话在会话文件中保留自己的模型选择；
-没有数据库模型时回退到 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`。详见
+模型配置在「设置 → 系统管理 → 模型」，支持在线服务的 API Key 与 OAuth 登录、本地兼容运行时
+探测与一键连接、自定义端点接入、目录基线与上游发现、后台模型列表刷新/实时元数据缓存以及 provider
+用量摘要；每个会话在会话文件中保留自己的模型选择，没有数据库模型时回退到
+`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`。详见
 [docs/online-llm-models.md](docs/online-llm-models.md)。
 
 每轮 fodelta checkpoint 记录当轮改动文件，配合工具写入与附件产出聚合为会话 artifact（右侧面板

@@ -665,6 +665,9 @@ mod tests {
                 headers: Default::default(),
                 compat: None,
                 thinking_level_map: None,
+                is_oauth: false,
+                auth_provider: None,
+                auth_params: Default::default(),
             },
             allowed_roots: Vec::new(),
             workspace_override: None,
@@ -750,6 +753,9 @@ mod tests {
             headers: Default::default(),
             compat: None,
             thinking_level_map: None,
+            is_oauth: false,
+            auth_provider: None,
+            auth_params: Default::default(),
         };
         let config = QuickPiRuntimeConfig {
             paths: paths.clone(),

@@ -37,6 +37,16 @@ pub struct ModelConfig {
     pub headers: BTreeMap<String, String>,
     pub compat: Option<serde_json::Value>,
     pub thinking_level_map: Option<serde_json::Value>,
+    /// OAuth request shape (Claude Code identity for Anthropic, ChatGPT
+    /// sign-in parameters for OpenAI Responses).
+    pub is_oauth: bool,
+    /// Auth adapter/provider identity (for example `github-copilot` dynamic
+    /// request headers). `None` for legacy env/local configs.
+    pub auth_provider: Option<String>,
+    /// Extra per-provider OAuth request parameters (empty for current
+    /// adapters; carried so new adapters do not require another plumbing
+    /// change).
+    pub auth_params: BTreeMap<String, String>,
 }
 
 impl ModelConfig {
@@ -90,6 +100,9 @@ impl ModelConfig {
             headers: BTreeMap::new(),
             compat: None,
             thinking_level_map: None,
+            is_oauth: false,
+            auth_provider: None,
+            auth_params: BTreeMap::new(),
         }
     }
 
@@ -154,45 +167,86 @@ impl ModelConfig {
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(600))
             .build()?;
+        let has_header_auth = has_header_auth(&self.headers);
+        if self.is_oauth && self.api_key.is_none() && !has_header_auth {
+            return Err(anyhow!(
+                "provider {} requires an authorization header for OAuth",
+                provider_id
+            ));
+        }
+        let auth_provider = self.auth_provider.clone();
         let provider: Arc<dyn Provider> = match model.api {
-            Api::OpenaiResponses => match self.api_key.clone() {
-                Some(key) => Arc::new(OpenAiResponsesProvider::with_models_without_env_api_key(
-                    provider_id,
-                    Some(key),
-                    http,
-                    vec![model.clone()],
-                )),
-                None => {
+            Api::OpenaiResponses => {
+                if self.api_key.is_none() && !has_header_auth {
                     return Err(anyhow!("provider {} requires an API key", provider_id));
                 }
-            },
-            Api::AnthropicMessages => match self.api_key.clone() {
-                Some(key) => Arc::new(AnthropicProvider::with_models_without_env_api_key(
-                    Some(key),
+                let mut provider = OpenAiResponsesProvider::with_models_without_env_api_key(
+                    provider_id,
+                    self.api_key.clone(),
                     http,
                     vec![model.clone()],
-                )),
-                None => {
+                )
+                .with_oauth(self.is_oauth);
+                if let Some(provider_name) = auth_provider {
+                    provider = provider.with_auth_provider(provider_name);
+                }
+                Arc::new(provider)
+            }
+            Api::AnthropicMessages => {
+                if self.api_key.is_none() && !has_header_auth {
                     return Err(anyhow!("provider {} requires an API key", provider_id));
                 }
-            },
-            _ => match self.api_key.clone() {
-                Some(key) => Arc::new(OpenAiCompletionsProvider::with_models_without_env_api_key(
-                    provider_id,
-                    Some(key),
+                let mut provider = AnthropicProvider::with_models_without_env_api_key(
+                    self.api_key.clone(),
                     http,
                     vec![model.clone()],
-                )),
-                // Local llama-server and most gateways accept anonymous requests.
-                None => Arc::new(OpenAiCompletionsProvider::with_models_without_auth(
-                    provider_id,
-                    http,
-                    vec![model.clone()],
-                )),
-            },
+                )
+                .with_oauth(self.is_oauth);
+                if let Some(provider_name) = auth_provider {
+                    provider = provider.with_auth_provider(provider_name);
+                }
+                Arc::new(provider)
+            }
+            _ => {
+                if self.api_key.is_some() || self.is_oauth || has_header_auth {
+                    let mut provider = OpenAiCompletionsProvider::with_models_without_env_api_key(
+                        provider_id,
+                        self.api_key.clone(),
+                        http,
+                        vec![model.clone()],
+                    )
+                    .with_oauth(self.is_oauth);
+                    if let Some(provider_name) = auth_provider {
+                        provider = provider.with_auth_provider(provider_name);
+                    }
+                    Arc::new(provider)
+                } else {
+                    // Local llama-server and most gateways accept anonymous requests.
+                    let mut provider = OpenAiCompletionsProvider::with_models_without_auth(
+                        provider_id,
+                        http,
+                        vec![model.clone()],
+                    )
+                    .with_oauth(self.is_oauth);
+                    if let Some(provider_name) = auth_provider {
+                        provider = provider.with_auth_provider(provider_name);
+                    }
+                    Arc::new(provider)
+                }
+            }
         };
         Ok((model, vec![provider]))
     }
+}
+
+fn has_header_auth(headers: &BTreeMap<String, String>) -> bool {
+    headers.keys().any(|name| {
+        let lower = name.to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "authorization" | "x-api-key" | "cf-aig-authorization"
+        )
+    })
 }
 
 fn parse_compat(api: &Api, value: &serde_json::Value) -> Option<quickpi_ai::model::StreamingProtocolCompat> {
@@ -232,6 +286,9 @@ mod tests {
             headers: BTreeMap::new(),
             compat: None,
             thinking_level_map: None,
+            is_oauth: false,
+            auth_provider: None,
+            auth_params: BTreeMap::new(),
         }
     }
 
@@ -257,5 +314,38 @@ mod tests {
     #[test]
     fn rejects_unknown_api() {
         assert!(config("google-generative-ai").build().is_err());
+    }
+
+    #[test]
+    fn builds_oauth_header_authenticated_providers_without_api_key() {
+        for api in ["anthropic-messages", "openai-responses", "openai-completions"] {
+            let mut cfg = config(api);
+            cfg.api_key = None;
+            cfg.is_oauth = true;
+            cfg.auth_provider = Some("github-copilot".into());
+            cfg.headers.insert(
+                "Authorization".into(),
+                "Bearer oauth-token-secret".into(),
+            );
+            let (model, providers) = cfg.build().unwrap();
+            assert_eq!(providers.len(), 1);
+            assert_eq!(
+                model
+                    .headers
+                    .as_ref()
+                    .and_then(|headers| headers.get("Authorization"))
+                    .map(String::as_str),
+                Some("Bearer oauth-token-secret")
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_headerless_anthropic_and_responses_without_api_key() {
+        for api in ["anthropic-messages", "openai-responses"] {
+            let mut cfg = config(api);
+            cfg.api_key = None;
+            assert!(cfg.build().is_err(), "{api} requires auth");
+        }
     }
 }

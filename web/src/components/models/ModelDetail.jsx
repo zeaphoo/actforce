@@ -20,10 +20,10 @@ function TestStatus({ state }) {
   const tone = state.phase === 'running'
     ? 'border-border text-muted-foreground'
     : state.phase === 'success'
-      ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-600'
+      ? 'border-success/30 bg-success/10 text-success'
       : 'border-destructive/30 bg-destructive/5 text-destructive'
   return (
-    <div className={`mb-4 flex items-center gap-2 rounded-md border px-3 py-2 text-[11px] ${tone}`}>
+    <div className={`mb-4 flex items-center gap-2 rounded-md border px-3 py-2 text-[11px] ${tone}`} role="status" aria-live="polite">
       {state.phase === 'running' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
       <span className="min-w-0 flex-1">{state.message}</span>
     </div>
@@ -55,8 +55,9 @@ export function ModelDetail({
         <button
           type="button"
           onClick={onBack}
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground md:hidden"
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground md:hidden"
           title={t('common.back')}
+          aria-label={t('common.back')}
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
@@ -88,7 +89,7 @@ export function ModelDetail({
             </button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button type="button" className={iconBtnCls} title={t('models.moreActions')}>
+                <button type="button" className={iconBtnCls} title={t('models.moreActions')} aria-label={t('models.moreActions')}>
                   <MoreHorizontal className="h-3.5 w-3.5" />
                 </button>
               </DropdownMenuTrigger>
@@ -214,7 +215,8 @@ export function ModelDetail({
           <button
             type="button"
             onClick={() => setAdvancedOpen((open) => !open)}
-            className="flex w-full items-center justify-between gap-3 py-0.5 text-left"
+            aria-expanded={advancedOpen}
+            className="flex w-full items-center justify-between gap-3 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className="min-w-0">
               <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">

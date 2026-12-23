@@ -12,6 +12,7 @@ use crate::database::DbPool;
 use crate::session_ui_state::SessionUiStateStore;
 use crate::sessions::{SessionConfig, SessionIndex};
 use crate::stream::StreamHub;
+use crate::llm_oauth::OAuthFlowState;
 
 #[derive(Clone)]
 pub struct ChatApiState {
@@ -22,6 +23,7 @@ pub struct ChatApiState {
     pub checkpoints: Arc<CheckpointManager>,
     pub artifacts_cache: Arc<Mutex<HashMap<String, (String, Value)>>>,
     pub hub: Arc<StreamHub>,
+    pub oauth: Arc<OAuthFlowState>,
     pub ui_state: Arc<SessionUiStateStore>,
 }
 
@@ -46,6 +48,7 @@ impl ChatApiState {
         let ui_state = Arc::new(SessionUiStateStore::from_config(&session_config));
         let hub = Arc::new(StreamHub::new());
         hub.spawn_reaper();
+        let oauth = Arc::new(OAuthFlowState::new(db_pool.clone(), hub.clone()));
         Self {
             db_pool,
             registry,
@@ -54,6 +57,7 @@ impl ChatApiState {
             checkpoints: crate::checkpoints::shared_manager(),
             artifacts_cache: Arc::new(Mutex::new(HashMap::new())),
             hub,
+            oauth,
             ui_state,
         }
     }

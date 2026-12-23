@@ -6,10 +6,8 @@
 //! stream are optional deps). The smoke test behind the `smoke` feature drives
 //! a live request against `ANTHROPIC_API_KEY`.
 //!
-//! v1 scope is API-key auth only; OAuth/Copilot identity headers and the
-//! Claude-Code system-prompt stealth prefix are TODO (see plan §5.16). The
-//! `is_oauth` flag flows through `build_params` so enabling them later is a
-//! localized change, not a re-plumb of the stream path.
+//! Supports API-key auth, Anthropic OAuth (Claude Code bearer token + identity
+//! system prefix/headers) and Copilot's Anthropic-compatible endpoint.
 
 pub mod build_params;
 pub mod cache_control;
@@ -173,10 +171,9 @@ impl Drop for ProviderRequestDiagnostics {
 /// surface in `api/anthropic-messages.ts` (`stream` + `streamSimple`) +
 /// `providers/anthropic.ts`.
 ///
-/// v1 is API-key auth only: the resolved key is sent as `x-api-key`. OAuth
-/// (`sk-ant-oat*` bearer tokens, Claude Code identity headers) and Copilot
-/// (`github-copilot` provider, bearer + dynamic headers) paths are TODO.
-/// Construct via [`AnthropicProvider::new`] or [`AnthropicProvider::from_env`].
+/// API-key requests send the resolved key as `x-api-key`. OAuth requests use
+/// the caller's `Authorization: Bearer` header plus the Claude Code identity
+/// path (`is_oauth`), and never add `x-api-key`.
 pub struct AnthropicProvider {
     /// Default API key, used when `SimpleStreamOptions::api_key` is `None`.
     /// `None` here means "defer to opts + env at call time".
@@ -185,6 +182,11 @@ pub struct AnthropicProvider {
     /// Anthropic environment variable. Custom provider identities must disable
     /// this or an official Anthropic key could be sent to their endpoint.
     allow_env_api_key: bool,
+    /// Use the OAuth request shape (Claude Code identity prefix/headers).
+    is_oauth: bool,
+    /// Auth adapter/provider identity (e.g. `github-copilot` for dynamic
+    /// Copilot headers).
+    auth_provider: Option<String>,
     http: reqwest::Client,
     models: Vec<Model>,
 }
@@ -197,6 +199,8 @@ impl AnthropicProvider {
         Self {
             api_key,
             allow_env_api_key: true,
+            is_oauth: false,
+            auth_provider: None,
             http,
             models: anthropic_models(),
         }
@@ -207,6 +211,8 @@ impl AnthropicProvider {
         Self {
             api_key,
             allow_env_api_key: true,
+            is_oauth: false,
+            auth_provider: None,
             http,
             models,
         }
@@ -226,9 +232,24 @@ impl AnthropicProvider {
         Self {
             api_key,
             allow_env_api_key: false,
+            is_oauth: false,
+            auth_provider: None,
             http,
             models,
         }
+    }
+
+    /// Enable/disable the OAuth (Claude Code bearer) request shape.
+    pub fn with_oauth(mut self, is_oauth: bool) -> Self {
+        self.is_oauth = is_oauth;
+        self
+    }
+
+    /// Record the provider identity used for provider-specific request
+    /// behavior (for example `github-copilot` dynamic headers).
+    pub fn with_auth_provider(mut self, provider: impl Into<String>) -> Self {
+        self.auth_provider = Some(provider.into());
+        self
     }
 
     /// Convenience: build with a default `reqwest::Client`, deferring API-key
@@ -272,7 +293,15 @@ impl Provider for AnthropicProvider {
 
         let http = self.http.clone();
         let params_started = provider_diagnostics_enabled().then(Instant::now);
-        let params = prepare_params(model, ctx, opts, &self.api_key, self.allow_env_api_key);
+        let params = prepare_params(
+            model,
+            ctx,
+            opts,
+            &self.api_key,
+            self.allow_env_api_key,
+            self.is_oauth,
+            self.auth_provider.as_deref(),
+        );
         let params_build_ns = params_started
             .map(|started| started.elapsed().as_nanos().min(u64::MAX as u128) as u64)
             .unwrap_or_default();
@@ -309,6 +338,8 @@ impl Provider for AnthropicProvider {
 struct PreparedParams {
     built: BuiltParams,
     api_key_for_header: Option<String>,
+    is_oauth: bool,
+    dynamic_headers: Vec<(String, String)>,
 }
 
 fn prepare_params(
@@ -317,38 +348,62 @@ fn prepare_params(
     opts: &SimpleStreamOptions,
     provider_key: &Option<String>,
     allow_env_api_key: bool,
+    is_oauth: bool,
+    auth_provider: Option<&str>,
 ) -> Result<PreparedParams, String> {
     // ---- resolve auth (assertRequestAuth) ----
-    let resolved_key = resolve_api_key(provider_key, opts, allow_env_api_key);
     // TS `assertRequestAuth(model.provider, options?.apiKey, options?.headers)`
     // checks `options.headers` alone — but upstream the model-resolution layer
     // has *already merged* `model.headers` into `options.headers` (models.ts
     // `getApiKeyAndHeaders` → `auth.headers = merge(..., providerOrModel.headers)`).
     // The Rust port keeps auth headers on `model.headers` and merges them later
     // in `assemble_headers`, so here the check must consider BOTH sources to
-    // reproduce the TS net effect. This is what lets a Bearer header folded onto
-    // `model.headers` (the `ANTHROPIC_AUTH_TOKEN` / `models.json authHeader:true`
-    // paths in rpi-cli's `provider::resolve`) authenticate without an `x-api-key`.
+    // reproduce the TS net effect.
     let header_owned_auth = has_header_auth(&opts.headers) || has_header_auth(&model.headers);
-    let api_key_for_header = match (resolved_key, header_owned_auth) {
-        (Some(k), _) => Some(k),
-        (None, true) => None, // headers carry auth; do not send x-api-key.
-        (None, false) => {
-            // Mirrors `assertRequestAuth`'s `throw new Error("No API key for…")`.
+    let explicit_key = opts.api_key.is_some() || provider_key.is_some();
+    let resolved_key = if is_oauth {
+        None
+    } else if explicit_key || !header_owned_auth {
+        resolve_api_key(provider_key, opts, allow_env_api_key)
+    } else {
+        // Header-owned auth (for example a Bearer token on model.headers) must
+        // not be overwritten by an environment API key.
+        None
+    };
+    let api_key_for_header = if is_oauth {
+        if !header_owned_auth {
             return Err(format!("No API key for provider: {}", model.provider));
         }
+        None
+    } else {
+        match (resolved_key, header_owned_auth) {
+            (Some(k), _) => Some(k),
+            (None, true) => None, // headers carry auth; do not send x-api-key.
+            (None, false) => {
+                // Mirrors `assertRequestAuth`'s `throw new Error("No API key for…")`.
+                return Err(format!("No API key for provider: {}", model.provider));
+            }
+        }
+    };
+    let dynamic_headers = if auth_provider == Some("github-copilot")
+        || model.provider == "github-copilot"
+    {
+        crate::providers::copilot_dynamic_headers(&ctx.messages)
+    } else {
+        Vec::new()
     };
 
-    // ---- build params (is_oauth = false in v1) ----
     Ok(PreparedParams {
         built: build_params_prepared(
             model,
             ctx,
-            false,
+            is_oauth,
             opts,
             std::env::var("RPI_ANTHROPIC_NON_STREAM").ok().as_deref() != Some("1"),
         ),
         api_key_for_header,
+        is_oauth,
+        dynamic_headers,
     })
 }
 
@@ -371,6 +426,8 @@ async fn run_anthropic_stream(
     let PreparedParams {
         mut built,
         api_key_for_header,
+        is_oauth,
+        dynamic_headers,
     } = match params {
         Ok(params) => params,
         Err(error) => {
@@ -412,12 +469,14 @@ async fn run_anthropic_stream(
         built.preencoded_body.take()
     };
 
-    // ---- assemble headers (createClient, API-key arm) ----
-    let headers = assemble_headers(
+    // ---- assemble headers (createClient, API-key/OAuth/Copilot arms) ----
+    let headers = assemble_headers_with_auth(
         model,
         opts,
         built.beta_header.as_deref(),
         api_key_for_header.as_deref(),
+        is_oauth,
+        &dynamic_headers,
     );
 
     let url = format!("{}/v1/messages", model.base_url.trim_end_matches('/'));
@@ -781,18 +840,36 @@ fn has_header_auth(headers: &Option<std::collections::BTreeMap<String, String>>)
 /// `model.headers` and `opts.headers` merged (later wins). `x-api-key` is
 /// applied LAST so caller headers cannot clobber the resolved key (the SDK
 /// attaches it out-of-band from `defaultHeaders`).
+#[allow(dead_code)]
 fn assemble_headers(
     model: &Model,
     opts: &SimpleStreamOptions,
     beta_header: Option<&str>,
     api_key: Option<&str>,
 ) -> Vec<(String, String)> {
+    assemble_headers_with_auth(model, opts, beta_header, api_key, false, &[])
+}
+
+fn assemble_headers_with_auth(
+    model: &Model,
+    opts: &SimpleStreamOptions,
+    beta_header: Option<&str>,
+    api_key: Option<&str>,
+    is_oauth: bool,
+    dynamic_headers: &[(String, String)],
+) -> Vec<(String, String)> {
     let mut headers: Vec<(String, String)> = Vec::new();
     headers.push(("accept".into(), "application/json".into()));
-    // Keep the request identity aligned with the working third-party
-    // Anthropic clients (including matrixcode). Some gateways use this
-    // identity when classifying requests from coding-agent clients.
-    headers.push(("user-agent".into(), "curl/8.0".into()));
+    if is_oauth {
+        // Claude Code OAuth identity. Adapter/model headers may override these.
+        headers.push(("user-agent".into(), "claude-cli/2.1.0".into()));
+        headers.push(("x-app".into(), "cli".into()));
+    } else {
+        // Keep the request identity aligned with the working third-party
+        // Anthropic clients (including matrixcode). Some gateways use this
+        // identity when classifying requests from coding-agent clients.
+        headers.push(("user-agent".into(), "curl/8.0".into()));
+    }
     if std::env::var("RPI_ANTHROPIC_NON_STREAM").ok().as_deref() != Some("1") {
         headers.push((
             "anthropic-dangerous-direct-browser-access".into(),
@@ -824,11 +901,14 @@ fn assemble_headers(
         }
     }
 
-    // model.headers then opts.headers (later wins). Mirrors `mergeHeaders`.
+    // model.headers, dynamic provider headers, then opts.headers (later wins).
     if let Some(model_headers) = &model.headers {
         for (k, v) in model_headers {
             merge_header(&mut headers, k.clone(), v.clone());
         }
+    }
+    for (k, v) in dynamic_headers {
+        merge_header(&mut headers, k.clone(), v.clone());
     }
     if let Some(opt_headers) = &opts.headers {
         for (k, v) in opt_headers {
@@ -836,6 +916,10 @@ fn assemble_headers(
         }
     }
 
+    if is_oauth {
+        // OAuth authenticates with Authorization; never send x-api-key.
+        headers.retain(|(k, _)| !k.eq_ignore_ascii_case("x-api-key"));
+    }
     // x-api-key applied last so it is not overridable by model/opts headers
     // (matches the SDK attaching it out-of-band). When a key is resolved it is
     // authoritative: drop any `x-api-key` a caller injected via `headers` so
@@ -1141,5 +1225,242 @@ mod tests {
             !owned2,
             "non-auth headers on model.headers must not satisfy header-owned auth"
         );
+    }
+
+    #[test]
+    fn oauth_build_params_adds_claude_code_identity_and_oauth_betas() {
+        let model = test_model();
+        let ctx = crate::types::Context {
+            system_prompt: Some("System prompt".into()),
+            messages: Vec::new(),
+            tools: Vec::new(),
+        };
+        let built = crate::providers::anthropic::build_params::build_params(&model, &ctx, true, &SimpleStreamOptions::default());
+        let beta = built.beta_header.as_deref().unwrap_or_default();
+        assert!(beta.contains("claude-code-20250219"), "{beta}");
+        assert!(beta.contains("oauth-2025-04-20"), "{beta}");
+        let body = serde_json::to_value(&built.request).unwrap();
+        let system = body["system"].as_array().unwrap();
+        assert_eq!(system.len(), 2);
+        assert_eq!(
+            system[0]["text"].as_str(),
+            Some("You are Claude Code, Anthropic's official CLI for Claude.")
+        );
+        assert_eq!(system[1]["text"].as_str(), Some("System prompt"));
+
+        // API-key requests keep the plain single system block.
+        let plain = crate::providers::anthropic::build_params::build_params(&model, &ctx, false, &SimpleStreamOptions::default());
+        let plain_body = serde_json::to_value(&plain.request).unwrap();
+        assert_eq!(plain_body["system"].as_array().unwrap().len(), 1);
+        assert!(plain
+            .beta_header
+            .as_deref()
+            .map(|value| !value.contains("oauth-2025-04-20"))
+            .unwrap_or(true));
+
+        // An explicit anthropic-beta header wins and is normalized.
+        let mut configured = model.clone();
+        configured.headers = Some(BTreeMap::from([(
+            "anthropic-beta".into(),
+            "claude-code-20250219,oauth-2025-04-20, custom-beta ".into(),
+        )]));
+        let built = crate::providers::anthropic::build_params::build_params(
+            &configured,
+            &ctx,
+            true,
+            &SimpleStreamOptions::default(),
+        );
+        assert_eq!(
+            built.beta_header.as_deref(),
+            Some("claude-code-20250219,oauth-2025-04-20,custom-beta")
+        );
+    }
+
+    #[test]
+    fn oauth_prepare_params_uses_header_auth_without_x_api_key_or_env_fallback() {
+        let mut model = test_model();
+        model.headers = Some(BTreeMap::from([
+            ("Authorization".into(), "Bearer oauth-access".into()),
+            ("x-api-key".into(), "stale-key".into()),
+        ]));
+        let ctx = crate::types::Context {
+            system_prompt: Some("System prompt".into()),
+            messages: vec![crate::types::Message::User(crate::types::UserMessage::new(
+                "hello", 1,
+            ))],
+            tools: Vec::new(),
+        };
+        let opts = SimpleStreamOptions::default();
+        let prepared = prepare_params(
+            &model,
+            &ctx,
+            &opts,
+            &None,
+            true,
+            true,
+            Some("anthropic"),
+        )
+        .unwrap();
+        assert!(prepared.api_key_for_header.is_none());
+        assert!(prepared.is_oauth);
+        let headers = assemble_headers_with_auth(
+            &model,
+            &opts,
+            prepared.built.beta_header.as_deref(),
+            prepared.api_key_for_header.as_deref(),
+            prepared.is_oauth,
+            &prepared.dynamic_headers,
+        );
+        let find = |name: &str| {
+            headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(find("authorization"), Some("Bearer oauth-access"));
+        assert_eq!(find("x-api-key"), None);
+        assert_eq!(find("user-agent"), Some("claude-cli/2.1.0"));
+        assert_eq!(find("x-app"), Some("cli"));
+        let beta = find("anthropic-beta").unwrap();
+        assert!(beta.contains("claude-code-20250219"));
+        assert!(beta.contains("oauth-2025-04-20"));
+        let body = serde_json::to_value(&prepared.built.request).unwrap();
+        assert_eq!(
+            body["system"][0]["text"].as_str(),
+            Some("You are Claude Code, Anthropic's official CLI for Claude.")
+        );
+
+        // Non-OAuth header auth also avoids overwriting the header with an
+        // environment API key when no explicit key was supplied.
+        let mut plain_model = test_model();
+        plain_model.headers = Some(BTreeMap::from([(
+            "Authorization".into(),
+            "Bearer header-token".into(),
+        )]));
+        let prepared = prepare_params(
+            &plain_model,
+            &ctx,
+            &opts,
+            &None,
+            true,
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(prepared.api_key_for_header.is_none());
+    }
+
+    #[tokio::test]
+    async fn oauth_stream_sends_bearer_identity_headers_and_system_prefix_to_base_url() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (request_tx, request_rx) = tokio::sync::oneshot::channel::<(String, serde_json::Value)>();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let body_start;
+            let content_length;
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert!(read > 0, "client closed before sending request");
+                request.extend_from_slice(&chunk[..read]);
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    body_start = header_end + 4;
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .expect("content-length");
+                    break;
+                }
+            }
+            while request.len() < body_start + content_length {
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let headers = String::from_utf8_lossy(&request[..body_start - 4]).to_string();
+            let body: serde_json::Value =
+                serde_json::from_slice(&request[body_start..body_start + content_length]).unwrap();
+            let _ = request_tx.send((headers, body));
+            let response = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let mut model = test_model();
+        model.base_url = format!("http://{address}");
+        model.headers = Some(BTreeMap::from([
+            (
+                "Authorization".into(),
+                "Bearer oauth-stream-secret".into(),
+            ),
+            (
+                "anthropic-beta".into(),
+                "claude-code-20250219,oauth-2025-04-20".into(),
+            ),
+            ("user-agent".into(), "claude-cli/2.1.0".into()),
+            ("x-app".into(), "cli".into()),
+        ]));
+        let provider = AnthropicProvider::with_models_without_env_api_key(
+            None,
+            reqwest::Client::new(),
+            vec![model.clone()],
+        )
+        .with_oauth(true)
+        .with_auth_provider("anthropic");
+        let ctx = crate::types::Context {
+            system_prompt: Some("ActForce prompt".into()),
+            messages: vec![crate::types::Message::User(crate::types::UserMessage::new(
+                "hello", 1,
+            ))],
+            tools: Vec::new(),
+        };
+        let stream = provider
+            .stream_simple(&model, &ctx, &SimpleStreamOptions::default())
+            .await;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), stream.result())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stop_reason, StopReason::Error);
+        let (headers, body) = request_rx.await.unwrap();
+        let header_map: BTreeMap<String, String> = headers
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                Some((name.trim().to_ascii_lowercase(), value.trim().to_string()))
+            })
+            .collect();
+        assert_eq!(
+            header_map.get("authorization").map(String::as_str),
+            Some("Bearer oauth-stream-secret")
+        );
+        assert!(!header_map.contains_key("x-api-key"));
+        assert_eq!(
+            header_map.get("user-agent").map(String::as_str),
+            Some("claude-cli/2.1.0")
+        );
+        assert_eq!(header_map.get("x-app").map(String::as_str), Some("cli"));
+        assert!(header_map
+            .get("anthropic-beta")
+            .unwrap()
+            .contains("oauth-2025-04-20"));
+        let system = body["system"].as_array().unwrap();
+        assert_eq!(
+            system[0]["text"].as_str(),
+            Some("You are Claude Code, Anthropic's official CLI for Claude.")
+        );
+        assert_eq!(system[1]["text"].as_str(), Some("ActForce prompt"));
+        server.await.unwrap();
     }
 }

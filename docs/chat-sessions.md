@@ -83,8 +83,9 @@ GET    /stream                            WebSocket 通道总线
 ## 结构化事件与流总线
 
 `GET /stream` 帧：`{"op":"ready"}`、`{"op":"sub","id":1,"channel":"agent:<id>","cursor":17}`、
-`sub_ok` / `sub_err`、`ev {channel,seq,data}`、`gap`、`cmd` / `cmd_result`。channel 仅
-`agent:<sessionId>` 与 `sessions:status`；每个 channel 独立 `seq`，内存环形缓冲（agent 8 MiB /
+`sub_ok` / `sub_err`、`ev {channel,seq,data}`、`gap`、`cmd` / `cmd_result`。channel 为
+`agent:<sessionId>`、`sessions:status` 与模型 OAuth 流程的 `auth:<flowId>`（仅 flow 发起管理员可订阅，
+详见 [docs/online-llm-models.md](online-llm-models.md)）；每个 channel 独立 `seq`，内存环形缓冲（agent 8 MiB /
 2048 条），游标过期返回 `gap`，客户端重新 `GET /api/sessions/{id}` 拉快照；服务重启后 seq 归零，
 客户端重连一律先快照。心跳使用 WebSocket 控制帧 Ping/Pong（25s；文本 `ping`/`pong` 仍兼容）。
 `cmd` 可在 WebSocket 上执行 agent 命令并返回 `cmd_result {channel,id,status,body}`，命令执行在独立
@@ -128,10 +129,20 @@ GET    /stream                            WebSocket 通道总线
 
 - 保留 ActForce 现有布局/主题/组件风格；用户消息与附件沿用现有渲染；助手最终回答保留 Markdown。
 - 助手思考块以可折叠卡片展示，首个非空行作为预览，完整内容按需延迟加载，并显示逐块耗时。
+- 活动回合发送后、尚无 assistant 步骤或流式 token 的等待阶段即渲染带边框的 live 处理过程组，
+  标题显示 spinner、实时阶段（`chat.waitingModel` / `chat.responding`，以及工具、压缩
+  `chat.compactingQueued`、排队消息等阶段）和从 anchor 用户消息时间戳（缺失时回退会话
+  `startedAt`）起每秒走动的耗时；不足 1 秒不显示计时，等待态无正文时不渲染空 body/margin。
 - 思考、文本、工具调用、bash、agent-core `actforce:process`、compaction 与图片过程块归入
-  「处理过程」折叠区，最终回答（末尾文本/图片）拆分在折叠区之外；折叠区支持
-  `collapsed`/`expanded`/`peek` 三态并持久化到 localStorage（按会话 + turn 作用域，含 live
-  key 到 canonical entry id 的迁移），live turn 默认展开，折叠切换保持滚动锚点。
+  「处理过程」折叠区，最终回答（末尾文本/图片）拆分在折叠区之外；live 期间流式回答放在 live
+  折叠区 body 的最后并随折叠/peek 一起收敛，回合完成后仍拆分到折叠区外一次，不重复渲染。
+- 折叠区支持 `collapsed`/`expanded`/`peek` 三态并持久化到 localStorage（按会话 + turn 作用域），
+  live 与 settled 组使用同一 canonical key 并在落盘获得正式 entry id / 历史前置时不重挂载，保留
+  折叠状态与滚动锚点；live turn 默认展开，跟随尾部时保持贴底。已存 live key 到 canonical entry id
+  的迁移继续作为兜底。
+- peek 控件门槛按消息数而非步骤数：`messageCount >= 4` 才显示上下「只看最近几步」控件；3 条消息
+  及以内隐藏控件，已存 peek 状态按展开态渲染。标题仅在 `messageCount > 0` / 工具数 > 0 时显示
+  对应统计，live 标题的 `aria-label` 合并阶段、耗时与统计信息。
 - 助手消息头显示解析后的模型展示名；流式时显示估算 token 数与 0.5 秒后的 t/s，完成后显示
   usage（输入/输出/缓存读/缓存写）与未被折叠区重复展示的 turn/消息耗时。
 - 历史按 `tail/before` 分页；新建会话点击只进草稿态，首次发送才创建会话文件；断线重连以

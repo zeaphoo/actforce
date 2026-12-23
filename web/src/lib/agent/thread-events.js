@@ -190,6 +190,14 @@ export function reduceThreadEvent(thread, event, options = {}) {
       let next = withStreamingState(thread, hasMessage
         ? { type: 'snapshot', message: event.message }
         : { type: 'start' })
+      if (
+        Array.isArray(event.message?.content)
+        && event.message.content.length > 0
+      ) {
+        // Model output started: the live phase now reflects the streaming
+        // reply instead of the initial waiting_model state.
+        next = withSessionState(next, { type: 'phase/set', phase: null })
+      }
       next = {
         ...next,
         isRunning: true,
@@ -204,6 +212,9 @@ export function reduceThreadEvent(thread, event, options = {}) {
       const assistantEvent = event.assistantMessageEvent
       if (!assistantEvent) return { thread, effects: [] }
       let next = withStreamingState(thread, { type: 'delta', event: assistantEvent })
+      if (assistantEvent.type !== 'toolcall_start' && assistantEvent.type !== 'toolcall_delta') {
+        next = withSessionState(next, { type: 'phase/set', phase: null })
+      }
       next = {
         ...next,
         isRunning: true,
