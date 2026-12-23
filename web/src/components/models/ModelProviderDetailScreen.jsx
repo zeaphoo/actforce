@@ -249,7 +249,7 @@ export function ModelProviderDetailScreen({
       />
 
       {dirty ? (
-        <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card/95 py-3 backdrop-blur">
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-background/95 py-3 backdrop-blur">
           <div className={`min-w-0 flex-1 truncate text-[11px] ${formError ? 'text-destructive' : 'text-muted-foreground'}`}>
             {formError || t('models.unsavedChanges')}
           </div>

@@ -23,12 +23,12 @@ import {
 function TestStatus({ state }) {
   if (!state || state.phase === 'idle') return null
   const tone = state.phase === 'running'
-    ? 'border-border text-muted-foreground'
+    ? 'bg-surface-2 text-muted-foreground'
     : state.phase === 'success'
-      ? 'border-success/35 bg-success/10 text-success'
-      : 'border-destructive/35 bg-destructive/5 text-destructive'
+      ? 'bg-success/10 text-success'
+      : 'bg-destructive/10 text-destructive'
   return (
-    <div className={`mb-4 flex items-center gap-2 rounded-md border px-3 py-2 text-[11px] ${tone}`} role="status" aria-live="polite">
+    <div className={`mb-4 flex items-center gap-2 rounded-lg px-3 py-2 text-[11px] ${tone}`} role="status" aria-live="polite">
       {state.phase === 'running' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
       <span className="min-w-0 flex-1">{state.message}</span>
     </div>
@@ -361,7 +361,7 @@ export function ProviderDetail({
         )}
 
         {showUsage ? (
-          <div className="rounded-lg border border-border bg-card p-3">
+          <div className="rounded-lg bg-surface-1 p-3">
             <ProviderUsageSummary providerId={provider.id} enabled={usageEnabled} />
           </div>
         ) : null}

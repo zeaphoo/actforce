@@ -768,7 +768,7 @@ export function ModelAdvancedEditor({
           <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <span className="sr-only">{t('models.addProviderFromPreset')}</span>
             <select
-              className="h-8 max-sm:min-h-11 rounded-md border border-border bg-background px-2 text-[12px] text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-8 max-sm:min-h-11 rounded-md border border-border bg-background px-2 text-[12px] text-foreground outline-none focus-visible:border-primary focus-visible:outline-none"
               value=""
               onChange={(event) => {
                 const preset = presets.find((item) => item.id === event.target.value) || null
@@ -809,7 +809,7 @@ export function ModelAdvancedEditor({
           <div className="min-w-0 pb-4 md:pl-5">
             {selection.type === 'none' ? (
               <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 text-center">
-                <span className="grid h-12 w-12 place-items-center rounded-xl border border-border bg-surface-2 text-muted-foreground">
+                <span className="grid h-11 w-11 place-items-center rounded-lg bg-surface-1 text-muted-foreground">
                   <Server className="h-5 w-5" />
                 </span>
                 <div>
@@ -866,7 +866,7 @@ export function ModelAdvancedEditor({
           </div>
 
           {selectionActive ? (
-            <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-card/95 py-3 shadow-popover backdrop-blur md:pl-5">
+            <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-background/95 py-3 backdrop-blur md:pl-5">
               <div className={`min-w-0 flex-1 truncate text-[11px] ${formError ? 'text-destructive' : 'text-muted-foreground'}`}>
                 {statusText}
               </div>

@@ -60,13 +60,13 @@ function LocalStartHints() {
               <h4 className="text-[12px] font-medium text-foreground">{kindName}</h4>
               {command ? (
                 <div className="flex items-center gap-1.5">
-                  <code className="min-w-0 flex-1 overflow-x-auto rounded-md border border-border bg-surface-2 px-2 py-1 font-mono text-[10px] text-foreground">
+                  <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-card px-2 py-1 font-mono text-[10px] text-foreground">
                     {command}
                   </code>
                   <button
                     type="button"
                     onClick={() => void copy(preset.kind, command)}
-                    className="inline-flex min-h-8 max-sm:min-h-11 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 text-[10px] text-muted-foreground hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex min-h-8 max-sm:min-h-11 shrink-0 items-center gap-1 rounded-md px-2 text-[10px] text-muted-foreground hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={`${t('models.setup.local.copyCommand')} ${kindName}`}
                   >
                     {copiedKind === preset.kind ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -107,7 +107,7 @@ function LocalCandidateCard({ candidate, existingProvider, busy, disabled, onCon
       data-base-url={candidate.baseUrl}
     >
       <div className="flex min-w-0 items-start gap-2.5">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-border bg-surface-2 text-[13px] font-semibold text-muted-foreground">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-card text-[13px] font-semibold text-muted-foreground">
           {name.slice(0, 1).toUpperCase()}
         </span>
         <div className="min-w-0 flex-1">
@@ -122,7 +122,7 @@ function LocalCandidateCard({ candidate, existingProvider, busy, disabled, onCon
             : t('models.setup.local.modelCount', { count: candidate.modelCount })}
         </span>
         {connected ? (
-          <span className="inline-flex items-center gap-1 rounded-md border border-success/35 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success">
+          <span className="inline-flex items-center gap-1 rounded bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success">
             <Check className="h-3 w-3" /> {t('models.setup.local.connectedBadge')}
           </span>
         ) : null}
@@ -376,7 +376,7 @@ export function ModelLocalProviders({
       </div>
 
       {isProbing ? (
-        <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-3 text-[12px] text-muted-foreground" role="status" aria-live="polite">
+        <div className="flex items-center gap-2 rounded-lg bg-surface-1 px-3 py-3 text-[12px] text-muted-foreground" role="status" aria-live="polite">
           <Loader2 className="h-4 w-4 animate-spin" /> {t('models.setup.local.probing')}
         </div>
       ) : null}
@@ -395,7 +395,7 @@ export function ModelLocalProviders({
 
       {probe.phase === 'done' && candidates.length === 0 ? (
         <div className="space-y-3">
-          <div className="rounded-lg border border-border bg-surface-2 px-3 py-3" role="status" aria-live="polite">
+          <div className="rounded-lg bg-surface-1 px-3 py-3" role="status" aria-live="polite">
             <h4 className="text-[12px] font-semibold text-foreground">{t('models.setup.local.notFoundTitle')}</h4>
             <p className="mt-1 text-[11px] text-muted-foreground">{t('models.setup.local.notFoundBody')}</p>
           </div>

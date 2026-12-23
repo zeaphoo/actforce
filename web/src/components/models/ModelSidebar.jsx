@@ -31,7 +31,7 @@ export function ModelSidebar({
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
           <input
-            className="h-7 max-sm:min-h-11 w-full rounded-md border border-border bg-background pl-7 pr-2 text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-7 max-sm:min-h-11 w-full rounded-md border border-border bg-background pl-7 pr-2 text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none"
             aria-label={t('models.searchSidebar')}
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}

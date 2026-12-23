@@ -5,48 +5,48 @@ export const focusRingCls =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
 
 export const inputCls =
-  'h-8 max-sm:min-h-11 w-full rounded-md border border-border bg-background px-2 text-[12px] text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
+  'h-8 max-sm:min-h-11 w-full rounded-md border border-border bg-background px-2 text-[12px] text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none disabled:opacity-50'
 
 export const areaCls =
-  'min-h-[72px] w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'min-h-[72px] w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none'
 
 export const primaryBtnCls =
-  `flex min-h-8 max-sm:min-h-11 items-center gap-1.5 rounded-md bg-action px-3 text-[12px] font-medium text-action-foreground hover:bg-action/90 disabled:opacity-50 ${focusRingCls}`
+  `flex min-h-8 max-sm:min-h-11 items-center gap-1.5 rounded-md border border-action bg-surface-1 px-3 text-[12px] font-medium text-action-text hover:bg-surface-2 disabled:opacity-50 ${focusRingCls}`
 
 export const secondaryBtnCls =
-  `flex min-h-8 max-sm:min-h-11 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[11px] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`
+  `flex min-h-8 max-sm:min-h-11 items-center gap-1.5 rounded-md bg-card px-2.5 text-[11px] text-foreground/80 hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`
 
 export const smallSecondaryBtnCls =
-  `flex min-h-7 max-sm:min-h-11 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`
+  `flex min-h-7 max-sm:min-h-11 items-center gap-1 rounded-md bg-card px-2 text-[11px] text-foreground/80 hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`
 
 export const iconBtnCls =
   `grid h-7 w-7 max-sm:h-11 max-sm:w-11 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`
 
 export const softBtnCls =
-  `inline-flex min-h-9 max-sm:min-h-11 items-center justify-center gap-1.5 rounded-lg border border-action/35 bg-action/10 px-3 text-[12px] font-medium text-action-text transition-colors hover:bg-action/15 disabled:cursor-not-allowed disabled:opacity-50 ${focusRingCls}`
+  `inline-flex min-h-9 max-sm:min-h-11 items-center justify-center gap-1.5 rounded-lg border border-action bg-surface-1 px-3 text-[12px] font-medium text-action-text transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50 ${focusRingCls}`
 
 export const subtleBtnCls =
-  `inline-flex min-h-9 max-sm:min-h-11 items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 ${focusRingCls}`
+  `inline-flex min-h-9 max-sm:min-h-11 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-foreground/70 transition-colors hover:bg-surface-2 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 ${focusRingCls}`
 
 export const softDangerBtnCls =
-  `inline-flex min-h-9 max-sm:min-h-11 items-center justify-center gap-1.5 rounded-lg border border-destructive/35 bg-destructive/5 px-3 text-[12px] font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50 ${focusRingCls}`
+  `inline-flex min-h-9 max-sm:min-h-11 items-center justify-center gap-1.5 rounded-lg bg-destructive/10 px-3 text-[12px] font-medium text-destructive transition-colors hover:bg-destructive/15 disabled:cursor-not-allowed disabled:opacity-50 ${focusRingCls}`
 
 export const cardCls =
-  'rounded-xl border border-border bg-card p-3 shadow-sm transition-colors'
+  'rounded-lg bg-surface-2/60 p-3 transition-colors'
 
 export const chipCls =
-  'inline-flex items-center rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground'
+  'inline-flex items-center rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground'
 
 export const alertErrorCls =
-  'rounded-lg border border-destructive/35 bg-destructive/5 px-3 py-2 text-[12px] text-destructive'
+  'rounded-lg bg-destructive/10 px-3 py-2 text-[12px] text-destructive'
 
 export const alertWarningCls =
-  'rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning'
+  'rounded-lg bg-warning/10 px-3 py-2 text-[12px] text-warning'
 
 export const alertInfoCls =
-  'rounded-lg border border-border bg-surface-2 px-3 py-2 text-[12px] text-muted-foreground'
+  'rounded-lg bg-surface-2 px-3 py-2 text-[12px] text-muted-foreground'
 
-export const skeletonCls = 'animate-pulse rounded-lg border border-border bg-surface-2'
+export const skeletonCls = 'animate-pulse rounded-lg bg-surface-2'
 
 export function Field({ label, children, hint }) {
   return (
@@ -63,7 +63,7 @@ export function Section({ title, description, action, children }) {
     <section className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">{title}</h3>
+          <h3 className="text-[12px] font-semibold text-foreground">{title}</h3>
           {description ? <p className="mt-1 text-[11px] text-muted-foreground">{description}</p> : null}
         </div>
         {action ? <div className="flex shrink-0 items-center gap-1.5">{action}</div> : null}
@@ -75,13 +75,13 @@ export function Section({ title, description, action, children }) {
 
 export function Badge({ children, tone = 'muted' }) {
   const tones = {
-    muted: 'border-border bg-surface-2 text-muted-foreground',
-    primary: 'border-primary/30 bg-primary-soft text-primary-text',
-    success: 'border-success/30 bg-success/10 text-success',
-    danger: 'border-destructive/30 bg-destructive/10 text-destructive',
+    muted: 'bg-surface-2 text-muted-foreground',
+    primary: 'bg-primary-soft text-primary-text',
+    success: 'bg-success/10 text-success',
+    danger: 'bg-destructive/10 text-destructive',
   }
   return (
-    <span className={`inline-flex h-5 items-center rounded border px-1.5 text-[10px] font-medium leading-none ${tones[tone] || tones.muted}`}>
+    <span className={`inline-flex h-5 items-center rounded px-1.5 text-[10px] font-medium leading-none ${tones[tone] || tones.muted}`}>
       {children}
     </span>
   )

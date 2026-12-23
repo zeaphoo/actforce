@@ -25,9 +25,9 @@ const AUTH_METHOD_KEYS = {
 }
 
 function statusToneClass(service) {
-  if (service.status === 'reauth') return 'border-destructive/35 bg-destructive/10 text-destructive'
-  if (service.status === 'disabled') return 'border-border bg-surface-2 text-muted-foreground'
-  return 'border-success/35 bg-success/10 text-success'
+  if (service.status === 'reauth') return 'bg-destructive/10 text-destructive'
+  if (service.status === 'disabled') return 'bg-surface-2 text-muted-foreground'
+  return 'bg-success/10 text-success'
 }
 
 function OverviewCard({ service, onManage }) {
@@ -36,7 +36,7 @@ function OverviewCard({ service, onManage }) {
   return (
     <article className={`${cardCls} flex min-w-0 flex-col gap-3`} data-provider-id={service.id}>
       <div className="flex min-w-0 items-start gap-2.5">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-border bg-surface-2">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-card">
           <ProviderIcon id={service.id} name={service.name} size={24} />
         </span>
         <div className="min-w-0 flex-1">
@@ -44,7 +44,7 @@ function OverviewCard({ service, onManage }) {
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <span className={chipCls}>{t(ACCESS_TYPE_KEYS[service.accessType] || 'models.overview.typeCustom')}</span>
             <span className={chipCls}>{t(AUTH_METHOD_KEYS[service.authMethod] || 'models.auth.methodNone')}</span>
-            <span className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-none ${statusToneClass(service)}`}>
+            <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none ${statusToneClass(service)}`}>
               <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
               {statusLabel}
             </span>
@@ -60,7 +60,7 @@ function OverviewCard({ service, onManage }) {
       </div>
 
       {service.isDefault ? (
-        <div className="w-full rounded-lg border border-border bg-surface-2/70 px-2.5 py-1.5 text-[11px] text-foreground">
+        <div className="w-full rounded-lg bg-card px-2.5 py-1.5 text-[11px] text-foreground">
           <span className="text-muted-foreground">{t('models.overview.defaultLabel')}</span>{' '}
           <span className="break-all font-mono text-[11px]">
             {service.defaultModelId || t('models.overview.defaultBadge')}
@@ -83,7 +83,7 @@ function OverviewSkeleton() {
       {[0, 1, 2, 3].map((index) => (
         <div key={index} className={`${skeletonCls} space-y-3 p-3`}>
           <div className="flex items-center gap-2.5">
-            <span className="h-10 w-10 rounded-lg bg-background" />
+            <span className="h-9 w-9 rounded-lg bg-background" />
             <span className="h-3 w-1/2 rounded bg-background" />
           </div>
           <span className="block h-3 w-2/3 rounded bg-background" />
@@ -111,10 +111,10 @@ export function ModelsOverview({
   const isEmpty = Boolean(overview?.isEmpty)
 
   return (
-    <div className="space-y-4">
+    <div className={isEmpty ? 'flex h-full min-h-0 flex-col space-y-4' : 'space-y-4'}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="text-[14px] font-semibold text-foreground">{t('models.overview.heading')}</h2>
+          <h2 className="text-[15px] font-semibold text-foreground">{t('models.overview.heading')}</h2>
           <button
             ref={advancedButtonRef}
             type="button"
@@ -149,7 +149,7 @@ export function ModelsOverview({
           <OverviewSkeleton />
         </div>
       ) : isEmpty ? (
-        <div className="min-w-0">{emptyAdd}</div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{emptyAdd}</div>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-3 max-sm:grid-cols-1">
           {(overview?.services || []).map((service) => (

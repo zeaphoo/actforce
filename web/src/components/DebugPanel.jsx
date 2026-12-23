@@ -38,12 +38,12 @@ function formatClock(value) {
 function statusTone(status) {
   switch (status) {
     case 'open':
-      return 'border-success/30 bg-success/10 text-success'
+      return 'bg-success/10 text-success'
     case 'connecting':
     case 'reconnecting':
-      return 'border-warning/30 bg-warning/10 text-warning'
+      return 'bg-warning/10 text-warning'
     default:
-      return 'border-border bg-surface-1 text-muted-foreground'
+      return 'bg-surface-2 text-muted-foreground'
   }
 }
 
@@ -51,8 +51,8 @@ function Badge({ children, className }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px]',
-        className || 'border-border bg-surface-1 text-muted-foreground',
+        'inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px]',
+        className || 'bg-surface-2 text-muted-foreground',
       )}
     >
       {children}
@@ -62,8 +62,8 @@ function Badge({ children, className }) {
 
 function Section({ title, icon: Icon, hint, children, actions }) {
   return (
-    <section className="rounded-xl border border-border bg-card">
-      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+    <section className="rounded-lg bg-surface-1">
+      <div className="flex items-center gap-2 px-4 pb-2 pt-3">
         {Icon ? <Icon className="h-4 w-4 shrink-0 text-muted-foreground" /> : null}
         <div className="min-w-0 flex-1">
           <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>
@@ -71,7 +71,7 @@ function Section({ title, icon: Icon, hint, children, actions }) {
         </div>
         {actions}
       </div>
-      <div className="p-4">{children}</div>
+      <div className="px-4 pb-4">{children}</div>
     </section>
   )
 }
@@ -202,7 +202,7 @@ export function DebugPanel() {
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <span
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] font-medium',
+              'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium',
               statusTone(snapshot.status),
             )}
           >
@@ -293,13 +293,13 @@ export function DebugPanel() {
               {gaps.map((entry, index) => (
                 <div
                   key={`${entry.time}-${entry.kind}-${entry.channel}-${index}`}
-                  className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-surface-1/50 px-2.5 py-2 text-[12px]"
+                  className="flex flex-wrap items-center gap-2 rounded-lg bg-card px-2.5 py-2 text-[12px]"
                 >
                   <Badge
                     className={
                       entry.kind === 'resync'
-                        ? 'border-primary/25 bg-primary/10 text-primary-text'
-                        : 'border-warning/30 bg-warning/10 text-warning'
+                        ? 'bg-primary/10 text-primary-text'
+                        : 'bg-warning/10 text-warning'
                     }
                   >
                     {entry.kind}
@@ -337,7 +337,7 @@ export function DebugPanel() {
             {events.map((entry, index) => (
               <div
                 key={`${entry.time}-${entry.channel}-${entry.seq}-${index}`}
-                className="grid grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-border/60 bg-surface-1/40 px-2.5 py-1.5 text-[11px] sm:grid-cols-[76px_120px_minmax(0,1fr)_auto]"
+                className="grid grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-2 rounded-lg bg-card/70 px-2.5 py-1.5 text-[11px] sm:grid-cols-[76px_120px_minmax(0,1fr)_auto]"
               >
                 <span className="font-mono text-muted-foreground">{formatClock(entry.time)}</span>
                 <span className="hidden truncate font-mono text-muted-foreground sm:block">
@@ -367,7 +367,7 @@ export function DebugPanel() {
         }
       >
         {backendError ? (
-          <div className="mb-3 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
+          <div className="mb-3 flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 break-words">{backendError}</span>
           </div>
@@ -381,7 +381,7 @@ export function DebugPanel() {
           </div>
         ) : null}
         {backend ? (
-          <pre className="max-h-[360px] overflow-auto rounded-lg border border-border bg-surface-1/60 p-3 font-mono text-[11px] leading-5 text-foreground">
+          <pre className="max-h-[360px] overflow-auto rounded-lg bg-card p-3 font-mono text-[11px] leading-5 text-foreground">
             {JSON.stringify(backend, null, 2)}
           </pre>
         ) : backendLoading ? (

@@ -53,7 +53,7 @@ export function AddProviderModal({ open, presets, onClose, onSelect }) {
       key={preset.id}
       type="button"
       onClick={() => onSelect(preset)}
-      className="flex w-full items-center gap-3 rounded-md border border-transparent px-2 py-2 text-left transition-colors hover:border-border hover:bg-surface-2"
+      className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-surface-1"
     >
       <ProviderIcon id={preset.id} name={preset.name || preset.id} size={32} />
       <span className="min-w-0 flex-1">
@@ -81,7 +81,7 @@ export function AddProviderModal({ open, presets, onClose, onSelect }) {
         className="flex h-[min(680px,calc(100vh-96px))] w-full max-w-[600px] flex-col overflow-hidden rounded-lg border border-border bg-background shadow-dialog"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+        <div className="flex items-center justify-between px-4 pb-2 pt-4">
           <div>
             <h3 className="text-[13px] font-semibold">{t('models.addProviderTitle')}</h3>
             <p className="mt-0.5 text-[10px] text-muted-foreground">
@@ -93,7 +93,7 @@ export function AddProviderModal({ open, presets, onClose, onSelect }) {
           </button>
         </div>
 
-        <div className="border-b border-border px-3 py-2">
+        <div className="px-3 py-2">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
             <input
@@ -111,9 +111,9 @@ export function AddProviderModal({ open, presets, onClose, onSelect }) {
             <button
               type="button"
               onClick={() => onSelect(null)}
-              className="mb-2 flex w-full items-center gap-3 rounded-md border border-dashed border-border px-2 py-2 text-left hover:bg-surface-2"
+              className="mb-2 flex w-full items-center gap-3 rounded-lg bg-surface-1 px-2 py-2 text-left transition-colors hover:bg-surface-2"
             >
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-dashed border-border text-muted-foreground">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-card text-muted-foreground">
                 <Plus className="h-4 w-4" />
               </span>
               <span className="min-w-0 flex-1">
@@ -125,7 +125,7 @@ export function AddProviderModal({ open, presets, onClose, onSelect }) {
 
           {recommended.length > 0 ? (
             <>
-              <div className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground/80">
+              <div className="px-2 pb-1 pt-1.5 text-[11px] font-semibold text-muted-foreground">
                 {t('models.recommendedProviders')}
               </div>
               {recommended.map(renderRow)}
@@ -134,7 +134,7 @@ export function AddProviderModal({ open, presets, onClose, onSelect }) {
 
           {rest.length > 0 ? (
             <>
-              <div className="px-2 pb-1 pt-2.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground/80">
+              <div className="px-2 pb-1 pt-2.5 text-[11px] font-semibold text-muted-foreground">
                 {t('models.allProviders')}
               </div>
               {rest.map(renderRow)}

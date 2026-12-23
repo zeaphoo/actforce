@@ -328,7 +328,7 @@ export function ModelCustomEndpoint({
       </div>
       <FieldError code={fieldErrors.models} id="models-custom-models-error" />
       {manualRows.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border px-3 py-2 text-[11px] text-muted-foreground">
+        <p className="rounded-lg bg-surface-1 px-3 py-2 text-[11px] text-muted-foreground">
           {manualMode ? t('models.setup.custom.manualContinueHint') : t('models.setup.custom.manualModelsEmpty')}
         </p>
       ) : null}
@@ -339,7 +339,7 @@ export function ModelCustomEndpoint({
             <button
               type="button"
               onClick={() => removeManualRow(row.key)}
-              className="inline-flex min-h-8 max-sm:min-h-11 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground hover:border-destructive/40 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-8 max-sm:min-h-11 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-label={t('models.setup.custom.removeModel')}
             >
               <Trash2 className="h-3 w-3" /> {t('models.setup.custom.removeModel')}
@@ -626,7 +626,7 @@ export function ModelCustomEndpoint({
           </p>
         ) : null}
 
-        <div className="rounded-lg border border-border bg-card">
+        <div className="rounded-lg bg-surface-1">
           <button
             type="button"
             className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -641,7 +641,7 @@ export function ModelCustomEndpoint({
             <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
           </button>
           {advancedOpen ? (
-            <div id="models-custom-advanced" className="space-y-4 border-t border-border px-3 py-3">
+            <div id="models-custom-advanced" className="space-y-4 px-3 pb-3 pt-1">
               <div>
                 <div className="mb-1 text-[11px] font-medium text-muted-foreground">{t('models.headers')}</div>
                 <KeyValueEditor

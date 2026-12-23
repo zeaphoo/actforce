@@ -14,6 +14,7 @@ import { Input, Select, Textarea } from '../../components/ui/input'
 import { Modal } from '../../components/ui/modal'
 import { NumberInput } from '../../components/ui/number-input'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { Switch } from '../../components/ui/switch'
 import { toast } from '../../components/Toast'
 import { useI18n } from '../../lib/i18n'
 import {
@@ -32,35 +33,11 @@ import {
 } from '../../lib/subagent.js'
 import { cn } from '../../lib/utils'
 
-function Switch({ checked, onChange, disabled, label }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50',
-        checked ? 'border-primary bg-primary' : 'border-border bg-surface-2',
-      )}
-    >
-      <span
-        className={cn(
-          'inline-block h-3.5 w-3.5 rounded-full bg-background shadow-sm transition-transform',
-          checked ? 'translate-x-[18px]' : 'translate-x-[2px]',
-        )}
-      />
-    </button>
-  )
-}
-
 function Badge({ children, className }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded border border-border bg-surface-1 px-1.5 py-0.5 text-[10px] text-muted-foreground',
+        'inline-flex items-center rounded bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted-foreground',
         className,
       )}
     >
@@ -83,7 +60,7 @@ function ProfileRow({
     ? profile.resolvedTools
     : (Array.isArray(profile.tools) ? profile.tools : [])
   return (
-    <div className="py-3.5 first:pt-0 last:pb-0">
+    <div className="px-2 py-3.5 transition-colors hover:bg-surface-1/70">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -93,11 +70,11 @@ function ProfileRow({
             <span className="font-mono text-[11px] text-muted-foreground">
               {profile.name}
             </span>
-            <Badge className={isBuiltin ? 'border-primary/20 bg-primary/10 text-primary-text' : 'border-border bg-surface-1'}>
+            <Badge className={isBuiltin ? 'bg-primary/10 text-primary-text' : 'bg-surface-2'}>
               {isBuiltin ? t('subagentSettings.builtin') : t('subagentSettings.custom')}
             </Badge>
             {profile.readOnly ? (
-              <Badge className="border-warning/25 bg-warning/10 text-warning">
+              <Badge className="bg-warning/10 text-warning">
                 {t('subagentSettings.readOnly')}
               </Badge>
             ) : null}
@@ -332,7 +309,7 @@ export default function SubagentsPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl p-6 sm:p-8">
-      <div className="mb-6 flex items-start gap-3">
+      <div className="mb-8 flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-[-0.02em]">{t('settings.subagents')}</h1>
           <p className="mt-1 text-[13px] text-muted-foreground">
@@ -345,12 +322,12 @@ export default function SubagentsPage() {
       </div>
 
       {error ? (
-        <div className="mb-3 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">
+        <div className="mb-4 rounded-lg bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
           {error}
         </div>
       ) : null}
 
-      <section className="mb-5 rounded-xl border border-border bg-card p-5">
+      <section className="mb-8">
         <div className="mb-3 flex items-center gap-2">
           <Bot className="h-4 w-4 text-muted-foreground" />
           <h2 className="text-[13px] font-semibold">{t('subagentSettings.runtimeSection')}</h2>
@@ -371,7 +348,7 @@ export default function SubagentsPage() {
               {t('subagentSettings.maxConcurrentHint', { max: maxMaxConcurrent })}
             </span>
           </label>
-          <div className="flex items-start justify-between gap-3 rounded-lg border border-border bg-surface-1 px-3 py-2.5">
+          <div className="flex items-start justify-between gap-3 rounded-lg bg-surface-1 px-3 py-2.5">
             <div className="min-w-0">
               <div className="text-[12px] font-medium text-foreground">
                 {t('subagentSettings.builtInEnabled')}
@@ -388,17 +365,17 @@ export default function SubagentsPage() {
           </div>
         </div>
         <div className="mt-4 flex justify-end">
-          <Button type="button" size="sm" disabled={savingSettings} onClick={() => void saveSettings()}>
+          <Button type="button" size="sm" variant="outlineAction" disabled={savingSettings} onClick={() => void saveSettings()}>
             {savingSettings ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             {savingSettings ? t('common.saving') : t('subagentSettings.saveSettings')}
           </Button>
         </div>
       </section>
 
-      <section className="rounded-xl border border-border bg-card p-5">
+      <section>
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="text-[13px] font-semibold">{t('subagentSettings.profiles')}</h2>
-          <Button type="button" size="sm" variant="secondary" onClick={openNew}>
+          <Button type="button" size="sm" variant="outlineAction" onClick={openNew}>
             <Plus className="h-3.5 w-3.5" />
             {t('subagentSettings.newProfile')}
           </Button>
@@ -413,7 +390,7 @@ export default function SubagentsPage() {
             {t('subagentSettings.empty')}
           </div>
         ) : (
-          <div className="divide-y divide-border/60">
+          <div className="divide-y divide-border/50">
             {sortedProfiles.map((profile) => (
               <ProfileRow
                 key={profile.name}
@@ -442,7 +419,7 @@ export default function SubagentsPage() {
             <Button type="button" size="sm" variant="secondary" onClick={closeEditor} disabled={savingProfile}>
               {t('common.cancel')}
             </Button>
-            <Button type="button" size="sm" onClick={() => void saveProfile()} disabled={savingProfile}>
+            <Button type="button" size="sm" variant="outlineAction" onClick={() => void saveProfile()} disabled={savingProfile}>
               {savingProfile ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               {savingProfile ? t('common.saving') : t('common.save')}
             </Button>
@@ -452,7 +429,7 @@ export default function SubagentsPage() {
         {form ? (
           <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
             {formErrors.length || formError ? (
-              <div className="flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">
+              <div className="flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <div className="min-w-0 flex-1 space-y-0.5">
                   {formError ? <div>{formError}</div> : null}

@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { LogIn, LogOut, Settings, User as UserIcon } from 'lucide-react'
+import { LogIn, LogOut, User as UserIcon } from 'lucide-react'
 import { useAuth } from '../lib/AuthContext'
 import { useI18n } from '../lib/i18n'
 import {
@@ -70,12 +70,6 @@ export function UserMenu() {
           <Link to="/settings/profile" state={{ from: location.pathname + location.search }}>
             <UserIcon className="h-4 w-4 text-muted-foreground" />
             {t('auth.profile')}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild className="h-8 cursor-pointer">
-          <Link to="/settings/preferences" state={{ from: location.pathname + location.search }}>
-            <Settings className="h-4 w-4 text-muted-foreground" />
-            {t('common.settings')}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />

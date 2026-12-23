@@ -121,7 +121,7 @@ export default function ProjectsPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl p-6 sm:p-8">
-      <div className="mb-6 flex items-start gap-3">
+      <div className="mb-8 flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-[-0.02em]">{t('settings.projects')}</h1>
           <p className="mt-1 text-[13px] text-muted-foreground">{t('settings.projectsDesc')}</p>
@@ -136,29 +136,28 @@ export default function ProjectsPage() {
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           </Button>
-          <Button size="sm" onClick={openCreate}>
+          <Button size="sm" variant="outlineAction" onClick={openCreate}>
             <Plus className="h-3.5 w-3.5" />
             {t('projects.newProject')}
           </Button>
         </span>
       </div>
 
-      <p className="mb-4 rounded-lg border border-border bg-surface-1/60 px-3 py-2 text-[12px] leading-5 text-muted-foreground">
+      <p className="mb-5 rounded-lg bg-surface-1 px-3 py-2 text-[12px] leading-5 text-muted-foreground">
         {t('projects.rootHint')}
       </p>
 
       {error ? <div className="mb-3 text-[12px] text-danger">{error}</div> : null}
 
-      <div className="rounded-xl border border-border bg-card p-5">
-        {loading && !projects.length ? (
-          <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {t('common.loading')}
-          </div>
-        ) : projects.length ? (
-          <div className="divide-y divide-border/50">
-            {projects.map((project) => (
-              <div key={project.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+      {loading && !projects.length ? (
+        <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {t('common.loading')}
+        </div>
+      ) : projects.length ? (
+        <div className="divide-y divide-border/50">
+          {projects.map((project) => (
+            <div key={project.id} className="flex items-start gap-3 px-2 py-3 transition-colors hover:bg-surface-1/70">
                 <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-md bg-surface-2 text-muted-foreground">
                   <Folder className="h-4 w-4" />
                 </span>
@@ -202,13 +201,12 @@ export default function ProjectsPage() {
                     </Button>
                   ) : null}
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[12px] text-muted-foreground">{t('projects.empty')}</p>
-        )}
-      </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[12px] text-muted-foreground">{t('projects.empty')}</p>
+      )}
 
       <Modal
         open={modalOpen}
@@ -226,7 +224,7 @@ export default function ProjectsPage() {
             >
               {t('common.cancel')}
             </Button>
-            <Button onClick={() => void save()} disabled={saving}>
+            <Button variant="outlineAction" onClick={() => void save()} disabled={saving}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {t('common.save')}
             </Button>

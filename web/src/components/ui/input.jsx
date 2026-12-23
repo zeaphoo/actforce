@@ -8,7 +8,7 @@ const Input = React.forwardRef(({ className, type = 'text', ...props }, ref) => 
     className={cn(
       'h-9 w-full rounded-md border border-input bg-background px-3 text-[13px] text-foreground',
       'placeholder:text-muted-foreground/70',
-      'transition-[border-color,box-shadow] duration-150 focus:border-primary focus:outline-none focus-visible:outline-none focus:ring-2 focus:ring-primary/15',
+      'transition-colors duration-150 focus:border-primary focus:outline-none focus-visible:outline-none',
       'disabled:cursor-not-allowed disabled:opacity-50',
       className,
     )}
@@ -23,7 +23,7 @@ const Textarea = React.forwardRef(({ className, ...props }, ref) => (
     className={cn(
       'w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-[13px] leading-5 text-foreground',
       'placeholder:text-muted-foreground/70',
-      'transition-[border-color,box-shadow] duration-150 focus:border-primary focus:outline-none focus-visible:outline-none focus:ring-2 focus:ring-primary/15',
+      'transition-colors duration-150 focus:border-primary focus:outline-none focus-visible:outline-none',
       'disabled:cursor-not-allowed disabled:opacity-50',
       className,
     )}
@@ -37,7 +37,7 @@ const Select = React.forwardRef(({ className, children, ...props }, ref) => (
     ref={ref}
     className={cn(
       'h-9 w-full rounded-md border border-input bg-background px-3 text-[13px] text-foreground',
-      'focus:border-primary focus:outline-none focus-visible:outline-none focus:ring-2 focus:ring-primary/15',
+      'transition-colors duration-150 focus:border-primary focus:outline-none focus-visible:outline-none',
       className,
     )}
     {...props}

@@ -137,7 +137,7 @@ function ProviderUsageContent({ providerId, className = '' }) {
           disabled={querying}
           title={querying ? t('providerUsage.refreshing') : t('providerUsage.refresh')}
           aria-label={querying ? t('providerUsage.refreshing') : t('providerUsage.refresh')}
-          className={`grid h-9 w-9 max-sm:h-11 max-sm:w-11 place-items-center rounded-lg border border-border bg-background text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`}
+          className={`grid h-9 w-9 max-sm:h-11 max-sm:w-11 place-items-center rounded-lg text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50 ${focusRingCls}`}
         >
           {refreshDone
             ? <Check className="h-3.5 w-3.5 text-success" />
@@ -151,14 +151,14 @@ function ProviderUsageContent({ providerId, className = '' }) {
           </span>
         ) : null}
         {statusMessage ? (
-          <span className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+          <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted-foreground">
             {t(providerUsageStatusLabelKey(statusMessage.status))}
           </span>
         ) : null}
       </div>
 
       {error ? (
-        <div role="alert" aria-live="assertive" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">
+        <div role="alert" aria-live="assertive" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
           <span className="flex min-w-0 items-start gap-1.5">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 break-words">{error}</span>
@@ -222,7 +222,7 @@ function ProviderUsageContent({ providerId, className = '' }) {
           ) : null}
 
           {formatted.otherBuckets.length > 0 || formatted.metrics.length > 0 ? (
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 rounded-lg border border-border bg-surface-2/60 p-2.5 text-[11px]">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 rounded-lg bg-surface-2 p-2.5 text-[11px]">
               {formatted.otherBuckets.map((bucket) => (
                 <div key={bucket.id || bucket.label} className="contents">
                   <span className="min-w-0 truncate text-muted-foreground">

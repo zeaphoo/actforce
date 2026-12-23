@@ -23,17 +23,15 @@ export default function ExtensionPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl p-6">
-      <div className="mb-4">
-        <h1 className="text-base font-semibold">{title}</h1>
-        <p className="mt-0.5 text-xs text-muted-foreground">{t('admin.extensionDesc')}</p>
+    <div className="mx-auto w-full max-w-5xl p-6 sm:p-8">
+      <div className="mb-5">
+        <h1 className="text-xl font-semibold tracking-[-0.02em]">{title}</h1>
+        <p className="mt-1 text-[13px] text-muted-foreground">{t('admin.extensionDesc')}</p>
       </div>
-      <div className="rounded-lg border border-border bg-card p-4">
-        <Component
-          onError={(message) => toast.error(message)}
-          onSuccess={(message) => toast.success(message)}
-        />
-      </div>
+      <Component
+        onError={(message) => toast.error(message)}
+        onSuccess={(message) => toast.success(message)}
+      />
     </div>
   )
 }

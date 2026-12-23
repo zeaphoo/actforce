@@ -53,7 +53,7 @@ function ProviderCatalogCard({ card, onChooseAuth, onManage, onConnectNone }) {
   return (
     <article className={`${cardCls} flex min-w-0 flex-col gap-3`} data-provider-id={card.id}>
       <div className="flex min-w-0 items-start gap-2.5">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-border bg-surface-2">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-card">
           <ProviderIcon id={card.id} name={card.name} size={24} />
         </span>
         <div className="min-w-0 flex-1">
@@ -108,7 +108,7 @@ function SearchEntryCard({ iconId, title, actionLabel, onClick }) {
   return (
     <article className={`${cardCls} flex min-w-0 flex-col gap-3`}>
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-border bg-surface-2">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-card">
           <ProviderIcon id={iconId} name={title} size={24} />
         </span>
         <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{title}</h3>
@@ -348,7 +348,7 @@ export function AddModelService({
     if (!cards || cards.length === 0) return null
     return (
       <section key={key} className="space-y-2" aria-labelledby={`models-search-${key}`}>
-        <h3 id={`models-search-${key}`} className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+        <h3 id={`models-search-${key}`} className="text-[12px] font-semibold text-foreground/80">
           {t(SEARCH_GROUP_KEYS[key] || 'models.setup.groupExtended')}
         </h3>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3 max-sm:grid-cols-1">
@@ -375,7 +375,7 @@ export function AddModelService({
     if ((!cards || cards.length === 0) && !trailing) return null
     return (
       <section className="space-y-2" aria-labelledby={id}>
-        <h3 id={id} className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+        <h3 id={id} className="text-[12px] font-semibold text-foreground/80">
           {t(titleKey)}
         </h3>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3 max-sm:grid-cols-1">
@@ -406,11 +406,11 @@ export function AddModelService({
     const groups = view.search || []
     const hasResults = groups.length > 0 || localMatch || customMatch
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         {groups.map((group) => renderGroup(group.key, group.cards))}
         {localMatch ? (
           <section className="space-y-2" aria-labelledby="models-search-local">
-            <h3 id="models-search-local" className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+            <h3 id="models-search-local" className="text-[12px] font-semibold text-foreground/80">
               {t('models.setup.groupLocal')}
             </h3>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3 max-sm:grid-cols-1">
@@ -425,7 +425,7 @@ export function AddModelService({
         ) : null}
         {customMatch ? (
           <section className="space-y-2" aria-labelledby="models-search-custom">
-            <h3 id="models-search-custom" className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+            <h3 id="models-search-custom" className="text-[12px] font-semibold text-foreground/80">
               {t('models.setup.groupCustom')}
             </h3>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3 max-sm:grid-cols-1">
@@ -439,7 +439,7 @@ export function AddModelService({
           </section>
         ) : null}
         {!hasResults ? (
-          <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-[12px] text-muted-foreground" role="status" aria-live="polite">
+          <p className="rounded-lg bg-surface-1 px-3 py-6 text-center text-[12px] text-muted-foreground" role="status" aria-live="polite">
             {t('models.setup.noSearchResults')}
           </p>
         ) : null}
@@ -456,14 +456,14 @@ export function AddModelService({
       <button
         type="button"
         onClick={() => dispatch({ type: 'open-all' })}
-        className={`flex min-h-[108px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border-strong bg-transparent p-3 text-[12px] text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground ${focusRingCls}`}
+        className={`flex min-h-[108px] flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-transparent p-3 text-[12px] text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground ${focusRingCls}`}
       >
         <Plus className="h-4 w-4" />
         <span>{t('models.setup.showAllServices', { count: rest.length })}</span>
       </button>
     ) : null
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         {renderCardSection('models-section-recommended', 'models.setup.sectionRecommended', view.recommended)}
         {renderCardSection('models-section-common', 'models.setup.sectionCommon', common)}
         {renderCardSection('models-section-all', 'models.setup.sectionAll', visibleRest, showAllCard)}
@@ -542,7 +542,7 @@ export function AddModelService({
 
   const renderConnecting = () => (
     <div className="mx-auto flex w-full max-w-lg flex-col items-center justify-center gap-3 py-12 text-center" role="status" aria-live="polite" aria-busy="true">
-      <span className="grid h-12 w-12 place-items-center rounded-xl border border-border bg-surface-2">
+      <span className="grid h-11 w-11 place-items-center rounded-lg bg-surface-1">
         <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
       </span>
       {state.selection?.providerName || state.summary?.providerName ? (
@@ -570,7 +570,7 @@ export function AddModelService({
     return (
       <div className="mx-auto w-full max-w-2xl space-y-4" role="status" aria-live="polite">
         <div className="flex items-center gap-3">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-border bg-surface-2">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-card">
             <ProviderIcon id={summary.providerId} name={summary.providerName} size={24} />
           </span>
           <div className="min-w-0 flex-1">
@@ -708,19 +708,19 @@ export function AddModelService({
 
   return (
     <div
-      className="flex min-h-[360px] max-h-[calc(100vh-13rem)] min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       aria-busy={state.step === 'connecting' || undefined}
       onKeyDown={handleRootKeyDown}
       data-add-step={state.step}
       data-add-segment={state.segment}
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 py-2.5">
         {showBack ? (
           <button type="button" onClick={() => dispatch({ type: 'back' })} className={subtleBtnCls}>
             <ChevronLeft className="h-3.5 w-3.5" /> {t('models.setup.back')}
           </button>
         ) : null}
-        <h2 ref={headingRef} tabIndex={-1} className="min-w-0 flex-1 truncate text-[14px] font-semibold text-foreground outline-none">
+        <h2 ref={headingRef} tabIndex={-1} className="min-w-0 flex-1 truncate text-[15px] font-semibold text-foreground outline-none">
           {t('models.setup.title')}
         </h2>
         {state.step === 'choose' && state.segment === 'recommended' ? (
@@ -732,8 +732,12 @@ export function AddModelService({
       </div>
 
       {state.step === 'choose' ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-1/60 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('models.setup.segmentsLabel')}>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 py-2">
+          <div
+            className="inline-flex items-center gap-0.5 rounded-lg bg-surface-2/60 p-0.5"
+            role="group"
+            aria-label={t('models.setup.segmentsLabel')}
+          >
             {SEGMENTS.map((segment) => {
               const active = state.segment === segment.value
               return (
@@ -742,10 +746,10 @@ export function AddModelService({
                   type="button"
                   aria-pressed={active}
                   onClick={() => dispatch({ type: 'segment', segment: segment.value })}
-                  className={`min-h-9 max-sm:min-h-11 rounded-lg px-3 text-[12px] font-medium transition-colors ${focusRingCls} ${
+                  className={`min-h-8 max-sm:min-h-11 rounded-md px-3 text-[12px] font-medium transition-colors ${focusRingCls} ${
                     active
-                      ? 'border border-action/35 bg-action/10 text-action-text'
-                      : 'border border-transparent text-muted-foreground hover:bg-surface-2 hover:text-foreground'
+                      ? 'bg-card text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   {t(segment.labelKey)}
@@ -771,7 +775,7 @@ export function AddModelService({
 
       <div
         ref={scrollRef}
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [scrollbar-gutter:stable]"
+        className="min-h-0 flex-1 overflow-y-auto py-4 [scrollbar-gutter:stable]"
         onScroll={(event) => dispatch({ type: 'scroll', scrollTop: event.currentTarget.scrollTop })}
       >
         {state.step === 'choose' && renderChoose()}

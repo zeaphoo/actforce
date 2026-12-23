@@ -110,17 +110,16 @@ export default function ConnectorsPage() {
 
       {error ? <div className="mb-3 text-[12px] text-danger">{error}</div> : null}
 
-      <div className="rounded-xl border border-border bg-card p-5">
-        {loading && !connectors.length ? (
-          <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {t('common.loading')}
-          </div>
-        ) : visible.length ? (
-          <div className="divide-y divide-border/50">
-            {visible.map((connector) => (
+      {loading && !connectors.length ? (
+        <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {t('common.loading')}
+        </div>
+      ) : visible.length ? (
+        <div className="divide-y divide-border/50">
+          {visible.map((connector) => (
+            <div key={connector.id} className="px-2 transition-colors hover:bg-surface-1/70">
               <ConnectorRow
-                key={connector.id}
                 connector={connector}
                 testing={testingId === connector.id}
                 canManage
@@ -128,12 +127,12 @@ export default function ConnectorsPage() {
                 onRemove={(entry) => setDeleteTarget(entry)}
                 removeTitle={t('common.delete')}
               />
-            ))}
-          </div>
-        ) : (
-          <p className="text-[12px] text-muted-foreground">{t('settings.noConnectors')}</p>
-        )}
-      </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[12px] text-muted-foreground">{t('settings.noConnectors')}</p>
+      )}
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}

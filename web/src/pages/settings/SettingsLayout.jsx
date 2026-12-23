@@ -76,7 +76,7 @@ export default function SettingsLayout() {
     cn(
       'flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors duration-150',
       isActive
-        ? 'bg-surface-2 font-medium text-foreground shadow-sm'
+        ? 'bg-surface-2 font-medium text-foreground'
         : 'text-muted-foreground hover:bg-surface-2/70 hover:text-foreground',
     )
 
@@ -90,8 +90,13 @@ export default function SettingsLayout() {
           state={{ from: location.state?.from }}
           className={linkClass}
         >
-          {Icon ? <Icon className="h-4 w-4 shrink-0 opacity-70" /> : null}
-          <span className="truncate">{item.label}</span>
+          {({ isActive }) => (
+            <>
+              {Icon ? <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'opacity-100' : 'opacity-70'}`} /> : null}
+              <span className="truncate">{item.label}</span>
+              {isActive ? <span aria-hidden="true" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-primary" /> : null}
+            </>
+          )}
         </NavLink>
       )
     })
@@ -106,7 +111,7 @@ export default function SettingsLayout() {
         aria-label={t('settings.title')}
         className="flex h-[calc(100vh-1rem)] w-full max-w-[1440px] overflow-hidden rounded-2xl border border-border bg-background shadow-2xl sm:h-[calc(100vh-2rem)]"
       >
-        <aside className="hidden w-[220px] shrink-0 flex-col border-r border-border bg-surface-1 md:flex">
+        <aside className="hidden w-[220px] shrink-0 flex-col bg-surface-1 md:flex md:border-r md:border-border/60">
           <div className="px-5 pb-3 pt-5 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
             {t('settings.title')}
           </div>
@@ -121,7 +126,7 @@ export default function SettingsLayout() {
               </>
             ) : null}
           </nav>
-          <div className="border-t border-border px-5 py-3.5 text-[12px] text-muted-foreground">
+          <div className="px-5 py-4 text-[12px] text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="h-3.5 w-3.5" />
               <span className="truncate">{user?.display_name || user?.login_id || t('auth.guest')}</span>
@@ -130,7 +135,7 @@ export default function SettingsLayout() {
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
+          <header className="flex h-11 shrink-0 items-center gap-3 px-4">
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground md:hidden">
               {t('settings.title')}
             </span>
@@ -146,7 +151,7 @@ export default function SettingsLayout() {
             </button>
           </header>
 
-          <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-surface-1/60 px-3 py-2 md:hidden">
+          <div className="flex shrink-0 items-center gap-1 overflow-x-auto bg-surface-1/60 px-3 py-2 md:hidden">
             {[...personal, ...admin].map((item) => (
               <NavLink
                 key={item.path}

@@ -3,6 +3,7 @@ import { Bell, Check, Languages, Lightbulb, Monitor, Moon, Sun, Volume2 } from '
 import { useI18n } from '../../lib/i18n'
 import { useTheme } from '../../lib/theme'
 import { cn } from '../../lib/utils'
+import { Switch } from '../../components/ui/switch'
 import {
   getNotificationsEnabled,
   getSoundEnabled,
@@ -56,10 +57,12 @@ export default function PreferencesPage() {
 
   return (
     <div className="mx-auto w-full max-w-2xl p-6 sm:p-8">
-      <h1 className="mb-1 text-xl font-semibold tracking-[-0.02em]">{t('settings.preferences')}</h1>
-      <p className="mb-6 text-[13px] text-muted-foreground">{t('settings.appearance')}</p>
+      <div className="mb-8">
+        <h1 className="text-xl font-semibold tracking-[-0.02em]">{t('settings.preferences')}</h1>
+        <p className="mt-1 text-[13px] text-muted-foreground">{t('settings.appearance')}</p>
+      </div>
 
-      <div className="space-y-7 rounded-xl border border-border bg-card p-6">
+      <div className="space-y-8">
         <section>
           <h2 className="mb-3 text-[14px] font-semibold">{t('settings.theme')}</h2>
           <div className="grid gap-2 sm:grid-cols-3">
@@ -72,10 +75,10 @@ export default function PreferencesPage() {
                   type="button"
                   onClick={() => setMode(item.value)}
                   className={cn(
-                    'flex h-20 flex-col items-start justify-between rounded-lg border p-3 text-left transition-colors duration-150',
+                    'flex h-20 flex-col items-start justify-between rounded-lg p-3 text-left transition-colors duration-150',
                     active
-                      ? 'border-foreground/30 bg-surface-2 text-foreground'
-                      : 'border-border bg-background text-muted-foreground hover:border-border-strong hover:bg-surface-1 hover:text-foreground',
+                      ? 'bg-primary-soft text-foreground'
+                      : 'bg-surface-1 text-muted-foreground hover:bg-surface-2/70 hover:text-foreground',
                   )}
                 >
                   <span className="flex w-full items-center justify-between">
@@ -89,7 +92,7 @@ export default function PreferencesPage() {
           </div>
         </section>
 
-        <section className="border-t border-border pt-5">
+        <section>
           <h2 className="mb-3 text-[14px] font-semibold">{t('settings.language')}</h2>
           <div className="grid gap-2 sm:grid-cols-2">
             {[
@@ -103,13 +106,13 @@ export default function PreferencesPage() {
                   type="button"
                   onClick={() => setLang(item.value)}
                   className={cn(
-                    'flex items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150',
+                    'flex items-center gap-3 rounded-lg p-3 text-left transition-colors duration-150',
                     active
-                      ? 'border-foreground/30 bg-surface-2'
-                      : 'border-border bg-background hover:border-border-strong hover:bg-surface-1',
+                      ? 'bg-primary-soft text-foreground'
+                      : 'bg-surface-1 text-muted-foreground hover:bg-surface-2/70 hover:text-foreground',
                   )}
                 >
-                  <Languages className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <Languages className="h-4 w-4 shrink-0" />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[13px] font-medium">{item.label}</span>
                     <span className="block text-[12px] text-muted-foreground">{item.hint}</span>
@@ -121,106 +124,49 @@ export default function PreferencesPage() {
           </div>
         </section>
 
-        <section className="border-t border-border pt-5">
-          <h2 className="mb-1 text-[14px] font-semibold">{t('settings.thinkingDisplay')}</h2>
-          <p className="mb-3 text-[12px] text-muted-foreground">{t('settings.thinkingDisplayDescription')}</p>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={thinkingExpanded}
-            onClick={toggleThinkingExpanded}
-            className={cn(
-              'flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150',
-              thinkingExpanded
-                ? 'border-foreground/30 bg-surface-2'
-                : 'border-border bg-background hover:border-border-strong hover:bg-surface-1',
-            )}
-          >
+        <section>
+          <h2 className="text-[14px] font-semibold">{t('settings.thinkingDisplay')}</h2>
+          <p className="mb-2 mt-1 text-[12px] text-muted-foreground">{t('settings.thinkingDisplayDescription')}</p>
+          <div className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5">
             <Lightbulb className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-[13px] font-medium">{t('settings.thinkingExpandedDefault')}</span>
+            <span className="min-w-0 flex-1 text-[13px] font-medium">
+              {t('settings.thinkingExpandedDefault')}
             </span>
-            <span
-              className={cn(
-                'relative h-5 w-9 shrink-0 rounded-full transition-colors',
-                thinkingExpanded ? 'bg-primary' : 'bg-surface-2',
-              )}
-            >
-              <span
-                className={cn(
-                  'absolute top-0.5 h-4 w-4 rounded-full bg-card shadow transition-transform',
-                  thinkingExpanded ? 'translate-x-[18px]' : 'translate-x-0.5',
-                )}
-              />
-            </span>
-          </button>
+            <Switch
+              checked={thinkingExpanded}
+              onChange={toggleThinkingExpanded}
+              label={t('settings.thinkingExpandedDefault')}
+            />
+          </div>
         </section>
 
-        <section className="border-t border-border pt-5">
-          <h2 className="mb-3 text-[14px] font-semibold">{t('settings.notifications')}</h2>
-          <div className="space-y-2">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={notificationsEnabled}
-              onClick={toggleNotifications}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150',
-                notificationsEnabled
-                  ? 'border-foreground/30 bg-surface-2'
-                  : 'border-border bg-background hover:border-border-strong hover:bg-surface-1',
-              )}
-            >
+        <section>
+          <h2 className="mb-2 text-[14px] font-semibold">{t('settings.notifications')}</h2>
+          <div className="space-y-1">
+            <div className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5">
               <Bell className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
                 <span className="block text-[13px] font-medium">{t('settings.notificationBrowser')}</span>
                 <span className="block text-[12px] text-muted-foreground">{t('settings.notificationBrowserHint')}</span>
               </span>
-              <span
-                className={cn(
-                  'relative h-5 w-9 shrink-0 rounded-full transition-colors',
-                  notificationsEnabled ? 'bg-primary' : 'bg-surface-2',
-                )}
-              >
-                <span
-                  className={cn(
-                    'absolute top-0.5 h-4 w-4 rounded-full bg-card shadow transition-transform',
-                    notificationsEnabled ? 'translate-x-[18px]' : 'translate-x-0.5',
-                  )}
-                />
-              </span>
-            </button>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={soundEnabled}
-              onClick={toggleSound}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150',
-                soundEnabled
-                  ? 'border-foreground/30 bg-surface-2'
-                  : 'border-border bg-background hover:border-border-strong hover:bg-surface-1',
-              )}
-            >
+              <Switch
+                checked={notificationsEnabled}
+                onChange={toggleNotifications}
+                label={t('settings.notificationBrowser')}
+              />
+            </div>
+            <div className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5">
               <Volume2 className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
                 <span className="block text-[13px] font-medium">{t('settings.notificationSound')}</span>
                 <span className="block text-[12px] text-muted-foreground">{t('settings.notificationSoundHint')}</span>
               </span>
-              <span
-                className={cn(
-                  'relative h-5 w-9 shrink-0 rounded-full transition-colors',
-                  soundEnabled ? 'bg-primary' : 'bg-surface-2',
-                )}
-              >
-                <span
-                  className={cn(
-                    'absolute top-0.5 h-4 w-4 rounded-full bg-card shadow transition-transform',
-                    soundEnabled ? 'translate-x-[18px]' : 'translate-x-0.5',
-                  )}
-                />
-              </span>
-            </button>
+              <Switch
+                checked={soundEnabled}
+                onChange={toggleSound}
+                label={t('settings.notificationSound')}
+              />
+            </div>
           </div>
         </section>
       </div>

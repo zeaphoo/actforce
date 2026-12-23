@@ -11,7 +11,7 @@ import { UserAvatar } from '../../components/UserAvatar'
 
 function Section({ title, children }) {
   return (
-    <section className="border-t border-border pt-6 first:border-t-0 first:pt-0">
+    <section>
       <h2 className="mb-3 text-[14px] font-semibold">{title}</h2>
       {children}
     </section>
@@ -90,7 +90,7 @@ export default function ProfilePage() {
 
   return (
     <div className="mx-auto w-full max-w-2xl p-6 sm:p-8">
-      <div className="mb-6 flex items-center gap-3.5">
+      <div className="mb-8 flex items-center gap-3.5">
         <UserAvatar user={user} size="lg" />
         <div className="min-w-0">
           <h1 className="truncate text-xl font-semibold tracking-[-0.02em]">{t('settings.profile')}</h1>
@@ -101,7 +101,7 @@ export default function ProfilePage() {
         </div>
       </div>
 
-      <div className="space-y-7 rounded-xl border border-border bg-card p-6">
+      <div className="space-y-8">
         <Section title={t('settings.profile')}>
           <form onSubmit={saveProfile} className="space-y-3">
             <label className="block">
@@ -122,7 +122,7 @@ export default function ProfilePage() {
               <Input value={user?.email || ''} readOnly className="bg-surface-1 text-muted-foreground" />
             </label>
             <div className="flex justify-end">
-              <Button type="submit" size="sm" disabled={savingProfile}>
+              <Button type="submit" size="sm" variant="outlineAction" disabled={savingProfile}>
                 {savingProfile ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                 {savingProfile ? t('settings.saving') : t('settings.save')}
               </Button>

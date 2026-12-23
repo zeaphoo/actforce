@@ -124,22 +124,33 @@ export default function AdminPage() {
 
   const { Component } = config
   return (
-    <div className={`mx-auto w-full ${isModels ? 'max-w-6xl' : 'max-w-5xl'} p-6 sm:p-8`}>
-      <div className="mb-6">
+    <div
+      className={`mx-auto w-full p-6 sm:p-8 ${
+        isModels
+          ? 'flex h-full min-h-0 max-w-6xl flex-col overflow-hidden'
+          : 'max-w-5xl'
+      }`}
+    >
+      <div className={`mb-5 ${isModels ? 'shrink-0' : ''}`}>
         <h1 className="text-xl font-semibold tracking-[-0.02em]">{t(config.titleKey)}</h1>
         <p className="mt-1 text-[13px] text-muted-foreground">{t(config.descKey)}</p>
       </div>
-      <div className="rounded-xl border border-border bg-card p-5">
+      {isModels ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <Component
+            onError={(message) => toast.error(message)}
+            onSuccess={(message) => toast.success(message)}
+            initialView={modelsEntry.view}
+            initialAddSegment={modelsEntry.segment}
+            initialProviderId={modelsEntry.providerId}
+          />
+        </div>
+      ) : (
         <Component
           onError={(message) => toast.error(message)}
           onSuccess={(message) => toast.success(message)}
-          {...(isModels ? {
-            initialView: modelsEntry.view,
-            initialAddSegment: modelsEntry.segment,
-            initialProviderId: modelsEntry.providerId,
-          } : {})}
         />
-      </div>
+      )}
     </div>
   )
 }

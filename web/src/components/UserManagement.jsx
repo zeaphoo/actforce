@@ -53,7 +53,7 @@ function ResetPasswordDialog({ isOpen, userName, onClose, onConfirm }) {
               type="password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
               placeholder={lt('输入新密码')}
               autoFocus
             />
@@ -64,7 +64,7 @@ function ResetPasswordDialog({ isOpen, userName, onClose, onConfirm }) {
               type="password"
               value={confirmPassword}
               onChange={e => setConfirmPassword(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
               placeholder={lt('再次输入新密码')}
             />
           </div>
@@ -72,7 +72,7 @@ function ResetPasswordDialog({ isOpen, userName, onClose, onConfirm }) {
         </div>
         <div className="flex justify-end gap-2 mt-4">
           <button onClick={handleClose} className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground rounded-md">{lt('取消')}</button>
-          <button onClick={handleSubmit} className="px-4 py-2 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90">{lt('确认重置')}</button>
+          <button onClick={handleSubmit} className="px-4 py-2 text-sm rounded-md border border-action bg-surface-1 text-action-text hover:bg-surface-2">{lt('确认重置')}</button>
         </div>
       </div>
     </div>
@@ -122,7 +122,7 @@ function AddUserDialog({ isOpen, onClose, onConfirm }) {
               type="text"
               value={loginId}
               onChange={e => setLoginId(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
               placeholder={lt('登录用户名')}
               autoFocus
             />
@@ -133,7 +133,7 @@ function AddUserDialog({ isOpen, onClose, onConfirm }) {
               type="password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
               placeholder={lt('初始密码')}
             />
           </div>
@@ -143,7 +143,7 @@ function AddUserDialog({ isOpen, onClose, onConfirm }) {
               type="text"
               value={displayName}
               onChange={e => setDisplayName(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
               placeholder={lt('可选')}
             />
           </div>
@@ -152,7 +152,7 @@ function AddUserDialog({ isOpen, onClose, onConfirm }) {
             <select
               value={role}
               onChange={e => setRole(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+              className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
             >
               <option value="user">{lt('普通用户')}</option>
               <option value="admin">{lt('管理员')}</option>
@@ -162,7 +162,7 @@ function AddUserDialog({ isOpen, onClose, onConfirm }) {
         </div>
         <div className="flex justify-end gap-2 mt-4">
           <button onClick={handleClose} className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground rounded-md">{lt('取消')}</button>
-          <button onClick={handleSubmit} className="px-4 py-2 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90">{lt('创建')}</button>
+          <button onClick={handleSubmit} className="px-4 py-2 text-sm rounded-md border border-action bg-surface-1 text-action-text hover:bg-surface-2">{lt('创建')}</button>
         </div>
       </div>
     </div>
@@ -311,7 +311,7 @@ export function UserManagement({ onError, onSuccess }) {
         <h3 className="text-sm font-medium text-foreground">{lt('用户列表')} ({users.length})</h3>
         <button
           onClick={() => setIsAddUserOpen(true)}
-          className="flex items-center gap-1 px-3 py-1.5 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90"
+          className="flex items-center gap-1 px-3 py-1.5 text-sm rounded-md border border-action bg-surface-1 text-action-text hover:bg-surface-2"
         >
           <Plus className="h-4 w-4" />{lt('添加用户')}</button>
       </div>
@@ -322,9 +322,9 @@ export function UserManagement({ onError, onSuccess }) {
       ) : users.length === 0 ? (
         <p className="text-center text-muted-foreground py-8">{lt('暂无用户')}</p>
       ) : (
-        <div className="space-y-2">
+        <div className="divide-y divide-border/50">
           {users.map((u) => (
-            <div key={u.id} className={`p-3 rounded-md border border-border hover:bg-muted/50 ${u.is_active === false ? 'opacity-60' : ''}`}>
+            <div key={u.id} className={`px-2 py-3 transition-colors hover:bg-surface-1/70 ${u.is_active === false ? 'opacity-60' : ''}`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <UserAvatar user={u} size="md" />

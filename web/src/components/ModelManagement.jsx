@@ -352,7 +352,7 @@ export function ModelManagement({
 
   if (screen === 'advanced') {
     return (
-      <div className="min-w-0">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto pr-1">
         <ModelAdvancedEditor
           key={advancedRequest.nonce}
           providers={providers}
@@ -374,7 +374,7 @@ export function ModelManagement({
 
   if (screen === 'detail') {
     return (
-      <div className="min-w-0">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto pr-1">
         <ModelProviderDetailScreen
           key={detailProviderId || 'detail'}
           provider={selectedDetailProvider}
@@ -393,11 +393,11 @@ export function ModelManagement({
   }
 
   if (screen === 'add') {
-    return <div className="min-w-0">{addService}</div>
+    return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{addService}</div>
   }
 
   return (
-    <div className="min-w-0">
+    <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${overview.isEmpty ? 'overflow-hidden' : 'overflow-y-auto pr-1'}`}>
       <ModelsOverview
         overview={overview}
         loading={loading}

@@ -78,10 +78,10 @@ export function SystemSettings({ onError, onSuccess }) {
   }, [])
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       {/* 数据保留 */}
-      <div className="p-4 rounded-md border border-border">
-        <h3 className="font-medium text-foreground mb-4">{lt('数据保留')}</h3>
+      <section>
+        <h3 className="mb-3 text-[14px] font-semibold text-foreground">{lt('数据保留')}</h3>
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-foreground mb-2">{lt('会话历史记录保留时间（天）')}</label>
@@ -103,11 +103,11 @@ export function SystemSettings({ onError, onSuccess }) {
             )}
           </div>
         </div>
-      </div>
+      </section>
 
       {/* 会话控制 */}
-      <div className="p-4 rounded-md border border-border">
-        <h3 className="font-medium text-foreground mb-4">{lt('会话控制')}</h3>
+      <section>
+        <h3 className="mb-3 text-[14px] font-semibold text-foreground">{lt('会话控制')}</h3>
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-foreground mb-2">{lt('最大并发会话数量')}</label>
@@ -150,13 +150,13 @@ export function SystemSettings({ onError, onSuccess }) {
             )}
           </div>
         </div>
-      </div>
+      </section>
 
       {/* 保存按钮 */}
-      <div className="flex justify-end pt-4 border-t border-border">
+      <div className="flex justify-end">
         <button
           onClick={handleSaveSettings}
-          className="px-4 py-2 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90 flex items-center gap-2"
+          className="px-4 py-2 text-sm rounded-md flex items-center gap-2 border border-action bg-surface-1 text-action-text hover:bg-surface-2"
           disabled={isSavingSettings}
         >
           {isSavingSettings ? (

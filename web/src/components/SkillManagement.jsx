@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
-import { ToggleLeft, ToggleRight, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { getAuthHeaders } from '../lib/auth'
 import { useLegacyT } from '../lib/legacy'
 import { useI18n } from '../lib/i18n'
+import { Switch } from './ui/switch'
 
 /**
  * 技能管理组件
@@ -107,11 +108,11 @@ function BuiltinSkillsTab({ skills, isLoading, onToggle }) {
   }
 
   return (
-    <div className="space-y-2">
+    <div className="divide-y divide-border/50">
       {skills.map((skill) => (
         <div
           key={skill.id}
-          className="p-4 rounded-md border border-border hover:bg-muted/50 transition-colors"
+          className="px-2 py-3 transition-colors hover:bg-surface-1/70"
         >
           <div className="flex items-start justify-between gap-4">
             <div className="flex-1">
@@ -122,17 +123,11 @@ function BuiltinSkillsTab({ skills, isLoading, onToggle }) {
                 </p>
               )}
             </div>
-            <button
-              onClick={() => onToggle(skill.id, skill.is_enabled)}
-              className="flex-shrink-0"
-              title={skill.is_enabled ? lt('停用') : lt('启用')}
-            >
-              {skill.is_enabled ? (
-                <ToggleRight className="h-6 w-6 text-success" />
-              ) : (
-                <ToggleLeft className="h-6 w-6 text-muted-foreground" />
-              )}
-            </button>
+            <Switch
+              checked={Boolean(skill.is_enabled)}
+              onChange={() => onToggle(skill.id, skill.is_enabled)}
+              label={skill.is_enabled ? lt('停用') : lt('启用')}
+            />
           </div>
         </div>
       ))}

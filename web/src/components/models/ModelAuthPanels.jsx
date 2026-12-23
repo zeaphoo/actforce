@@ -394,7 +394,7 @@ export function OAuthLoginPanel({
         <div className="space-y-2" role="status" aria-live="polite">
           {state.instructions ? <p className="text-[12px] text-muted-foreground">{state.instructions}</p> : null}
           {state.authUrl ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-2 p-2">
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 p-2">
               <a
                 href={state.authUrl}
                 target="_blank"
@@ -441,10 +441,10 @@ export function OAuthLoginPanel({
       )}
 
       {phase === 'device' && state.deviceCode && (
-        <div className="space-y-2 rounded-lg border border-border bg-surface-2 p-3" role="status" aria-live="polite">
+        <div className="space-y-2 rounded-lg bg-surface-2 p-3" role="status" aria-live="polite">
           <p className="text-[12px] text-muted-foreground">{t('models.auth.deviceCodeHint')}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <code className="rounded-md border border-border bg-background px-2 py-1 font-mono text-[14px] font-semibold tracking-wider text-foreground">
+            <code className="rounded-md bg-background px-2 py-1 font-mono text-[14px] font-semibold tracking-wider text-foreground">
               {state.deviceCode.userCode}
             </code>
             <CopyButton value={state.deviceCode.userCode} label={t('models.auth.copyCode')} />
@@ -526,7 +526,7 @@ export function OAuthLoginPanel({
       )}
 
       {phase === 'success' && (
-        <p className="flex items-center gap-2 rounded-lg border border-success/35 bg-success/10 px-3 py-2 text-[12px] text-success" role="status" aria-live="polite">
+        <p className="flex items-center gap-2 rounded-lg bg-success/10 px-3 py-2 text-[12px] text-success" role="status" aria-live="polite">
           <Check className="h-4 w-4 shrink-0" /> {t('models.auth.success')}
         </p>
       )}
@@ -594,7 +594,7 @@ export function OAuthConnectStep({ provider, onConnected }) {
   return (
     <section className="mx-auto w-full max-w-2xl space-y-4" aria-label={t('models.auth.oauthTitle', { provider: providerName })}>
       <div className="flex items-center gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-border bg-surface-2">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-card">
           <ProviderIcon id={providerId} name={providerName} size={24} />
         </span>
         <div className="min-w-0">
@@ -606,7 +606,7 @@ export function OAuthConnectStep({ provider, onConnected }) {
           ) : null}
         </div>
       </div>
-      <div className="rounded-xl border border-border bg-card p-4">
+      <div className="rounded-lg bg-surface-1 p-4">
         <OAuthLoginPanel
           providerId={providerId}
           providerName={providerName}
@@ -660,7 +660,7 @@ export function ApiKeyConnectStep({ provider, onConnect }) {
       aria-busy={submitting || undefined}
     >
       <div className="flex items-center gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-border bg-surface-2">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-card">
           <ProviderIcon id={providerId} name={providerName} size={24} />
         </span>
         <div className="min-w-0 flex-1">
@@ -686,7 +686,7 @@ export function ApiKeyConnectStep({ provider, onConnect }) {
           </a>
         ) : null}
       </div>
-      <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+      <div className="space-y-3 rounded-lg bg-surface-1 p-4">
         <ApiKeyField
           value={apiKey}
           onChange={(value) => { setApiKey(value); if (error) setError(null) }}
@@ -738,19 +738,19 @@ export function ProviderAuthSummary({ provider, authMethods }) {
       ? t('models.auth.oauthReauth')
       : t('models.auth.oauthNotConnected')
   return (
-    <div className="rounded-lg border border-border bg-surface-2/60 px-3 py-2.5 text-[12px]">
+    <div className="rounded-lg bg-surface-1 px-3 py-2.5 text-[12px]">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-foreground">{t('models.auth.currentAuth')}</span>
-        <span className="rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+        <span className="rounded bg-card px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
           {authLabel}
         </span>
         {authType === 'oauth' || supportsOAuth ? (
-          <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
             oauthConnected
-              ? 'border-success/35 bg-success/10 text-success'
+              ? 'bg-success/10 text-success'
               : oauthStatus === 'error' || oauthStatus === 'expired'
-                ? 'border-destructive/35 bg-destructive/10 text-destructive'
-                : 'border-border bg-background text-muted-foreground'
+                ? 'bg-destructive/10 text-destructive'
+                : 'bg-card text-muted-foreground'
           }`}>
             {oauthStateLabel}
           </span>

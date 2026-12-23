@@ -165,7 +165,7 @@ export function AddModelsModal({ open, provider, presets, initialTab = 'catalog'
         className="flex h-[min(700px,calc(100vh-96px))] w-full max-w-[720px] flex-col overflow-hidden rounded-lg border border-border bg-background shadow-dialog"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+        <div className="flex items-center justify-between px-4 pb-2 pt-4">
           <div className="min-w-0">
             <h3 className="truncate text-[13px] font-semibold">{t('models.addModelsTitle', { provider: provider.name })}</h3>
             <p className="mt-0.5 text-[10px] text-muted-foreground">{t('models.addModelsHint')}</p>
@@ -180,7 +180,7 @@ export function AddModelsModal({ open, provider, presets, initialTab = 'catalog'
           </button>
         </div>
 
-        <div className="flex items-center gap-1 border-b border-border px-3 py-2">
+        <div className="flex items-center gap-1 px-3 py-1.5">
           {[
             ['catalog', t('models.offlineCatalog')],
             ['discover', t('models.upstreamDiscover')],
@@ -204,7 +204,7 @@ export function AddModelsModal({ open, provider, presets, initialTab = 'catalog'
           </span>
         </div>
 
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <div className="flex items-center gap-2 px-3 py-2">
           <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
             <input
@@ -243,7 +243,7 @@ export function AddModelsModal({ open, provider, presets, initialTab = 'catalog'
               <Loader2 className="h-4 w-4 animate-spin" /> {t('common.loading')}
             </div>
           ) : error ? (
-            <div className="m-2 rounded-md border border-destructive/30 px-3 py-2 text-[11px] text-destructive">{error}</div>
+            <div className="m-2 rounded-lg bg-destructive/10 px-3 py-2 text-[11px] text-destructive">{error}</div>
           ) : shown.length === 0 ? (
             <div className="p-4 text-[12px] text-muted-foreground">{t('models.noMatches')}</div>
           ) : shown.map((entry) => {
@@ -288,7 +288,7 @@ export function AddModelsModal({ open, provider, presets, initialTab = 'catalog'
           })}
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-2.5">
+        <div className="flex items-center justify-between gap-3 px-4 py-3">
           <span className="min-w-0 truncate text-[11px] text-muted-foreground">
             {t('models.selectedCount', { count: selected.length })}
           </span>

@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
-import { Plus, Trash2, Edit2, ToggleRight, ToggleLeft, ChevronUp, ChevronDown, Sparkles, Code, FileQuestion, Lightbulb, Book, MessageSquare, Pen, Search, Star, Zap, Brain, Rocket, Target, Award, Heart } from 'lucide-react'
+import { Plus, Trash2, Edit2, ChevronUp, ChevronDown, Sparkles, Code, FileQuestion, Lightbulb, Book, MessageSquare, Pen, Search, Star, Zap, Brain, Rocket, Target, Award, Heart } from 'lucide-react'
 import { getAuthHeaders } from '../lib/auth'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useLegacyT } from '../lib/legacy'
+import { Switch } from './ui/switch'
 
 /**
  * 快捷提示管理组件
@@ -227,14 +228,14 @@ export function QuickPromptManagement({ onError, onSuccess }) {
         <h3 className="text-sm font-medium text-foreground">{lt('快捷提示列表')} ({prompts.length})</h3>
         <button
           onClick={() => { resetForm(); setShowAddForm(!showAddForm); setEditingId(null) }}
-          className="flex items-center gap-1 px-3 py-1.5 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90"
+          className="flex items-center gap-1 px-3 py-1.5 text-sm rounded-md border border-action bg-surface-1 text-action-text hover:bg-surface-2"
         >
           <Plus className="h-4 w-4" />{lt('添加提示')}</button>
       </div>
 
       {/* 添加/编辑表单 */}
       {(showAddForm || editingId) && (
-        <form onSubmit={editingId ? (e) => handleUpdate(editingId) : handleCreate} className="p-4 rounded-md border border-border bg-muted/30 space-y-3">
+        <form onSubmit={editingId ? (e) => handleUpdate(editingId) : handleCreate} className="space-y-4 rounded-lg bg-surface-1 p-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-muted-foreground mb-1">{lt('标题 *')}</label>
@@ -242,7 +243,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
                 type="text"
                 value={formData.title}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
                 placeholder={lt('例如：创意写作')}
                 required
               />
@@ -255,10 +256,10 @@ export function QuickPromptManagement({ onError, onSuccess }) {
                     key={name}
                     type="button"
                     onClick={() => setFormData({ ...formData, icon: name })}
-                    className={`flex flex-col items-center justify-center p-2 rounded-md border-2 transition-all ${
+                    className={`flex flex-col items-center justify-center rounded-md p-2 transition-colors ${
                       formData.icon === name
-                        ? 'border-primary bg-primary/10 text-primary'
-                        : 'border-border hover:border-primary/50 hover:bg-muted'
+                        ? 'bg-primary/10 text-primary'
+                        : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground'
                     }`}
                     title={name}
                   >
@@ -274,7 +275,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
                 type="text"
                 value={formData.description}
                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
                 placeholder={lt('简短描述')}
               />
             </div>
@@ -283,7 +284,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
               <textarea
                 value={formData.prompt}
                 onChange={(e) => setFormData({ ...formData, prompt: e.target.value })}
-                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background resize-none"
+                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none resize-none"
                 placeholder={lt('用户点击后发送的消息内容')}
                 rows={3}
                 required
@@ -295,7 +296,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
                 type="text"
                 value={formData.category}
                 onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
                 placeholder={lt('可选')}
               />
             </div>
@@ -305,7 +306,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
                 type="number"
                 value={formData.sort_order}
                 onChange={(e) => setFormData({ ...formData, sort_order: parseInt(e.target.value) || 0 })}
-                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background"
+                className="w-full px-3 py-2 text-sm rounded-md border border-input bg-background focus:border-primary focus:outline-none"
                 min="0"
               />
             </div>
@@ -318,7 +319,7 @@ export function QuickPromptManagement({ onError, onSuccess }) {
             >{lt('取消')}</button>
             <button
               type="submit"
-              className="px-3 py-1.5 text-sm bg-action text-action-foreground rounded-md hover:bg-action/90"
+              className="px-3 py-1.5 text-sm rounded-md border border-action bg-surface-1 text-action-text hover:bg-surface-2"
             >
               {editingId ? lt('更新') : lt('创建')}
             </button>
@@ -332,9 +333,9 @@ export function QuickPromptManagement({ onError, onSuccess }) {
       ) : prompts.length === 0 ? (
         <p className="text-center text-muted-foreground py-8">{lt('暂无快捷提示')}</p>
       ) : (
-        <div className="space-y-2">
+        <div className="divide-y divide-border/50">
           {prompts.map((p) => (
-            <div key={p.id} className={`p-3 rounded-md border border-border hover:bg-muted/50 ${!p.is_enabled ? 'opacity-60' : ''}`}>
+            <div key={p.id} className={`px-2 py-3 transition-colors hover:bg-surface-1/70 ${!p.is_enabled ? 'opacity-60' : ''}`}>
               <div className="flex items-start justify-between">
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
@@ -364,17 +365,12 @@ export function QuickPromptManagement({ onError, onSuccess }) {
                   >
                     <ChevronDown className="h-4 w-4" />
                   </button>
-                  <button
-                    onClick={() => handleToggleEnabled(p.id, p.is_enabled)}
-                    className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded"
-                    title={p.is_enabled ? lt('禁用') : lt('启用')}
-                  >
-                    {p.is_enabled ? (
-                      <ToggleRight className="h-4 w-4 text-success" />
-                    ) : (
-                      <ToggleLeft className="h-4 w-4 text-muted-foreground" />
-                    )}
-                  </button>
+                  <Switch
+                    className="mx-1.5"
+                    checked={Boolean(p.is_enabled)}
+                    onChange={() => handleToggleEnabled(p.id, p.is_enabled)}
+                    label={p.is_enabled ? lt('禁用') : lt('启用')}
+                  />
                   <button
                     onClick={() => handleEdit(p)}
                     className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded"

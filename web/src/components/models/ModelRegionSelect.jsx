@@ -21,7 +21,7 @@ export function ModelRegionSelect({ value, onChange, className = '' }) {
         onChange={(event) => {
           if (isProviderRegionPreference(event.target.value)) onChange?.(event.target.value)
         }}
-        className="h-9 max-sm:min-h-11 rounded-lg border border-border bg-background px-2 text-[12px] text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-9 max-sm:min-h-11 rounded-lg border border-border bg-background px-2 text-[12px] text-foreground outline-none focus-visible:border-primary focus-visible:outline-none"
       >
         {OPTIONS.map((option) => (
           <option key={option.value} value={option.value}>{t(option.labelKey)}</option>

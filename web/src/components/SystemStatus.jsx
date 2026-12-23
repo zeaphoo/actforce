@@ -63,10 +63,10 @@ export function SystemStatus({ onError }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       {/* 软件信息 */}
-      <div className="p-4 rounded-md border border-border">
-        <h3 className="font-medium text-foreground mb-3">{lt('软件信息')}</h3>
+      <section>
+        <h3 className="mb-3 text-[14px] font-semibold text-foreground">{lt('软件信息')}</h3>
         {isLoading && !systemMetrics ? (
           <p className="text-sm text-muted-foreground">{lt('加载中...')}</p>
         ) : systemMetrics ? (
@@ -78,11 +78,11 @@ export function SystemStatus({ onError }) {
         ) : (
           <p className="text-sm text-muted-foreground">{lt('无法获取软件信息')}</p>
         )}
-      </div>
+      </section>
 
       {/* 系统资源 */}
-      <div className="p-4 rounded-md border border-border">
-        <h3 className="font-medium text-foreground mb-3">{lt('系统资源')}</h3>
+      <section>
+        <h3 className="mb-3 text-[14px] font-semibold text-foreground">{lt('系统资源')}</h3>
         {isLoading && !systemMetrics ? (
           <p className="text-sm text-muted-foreground">{lt('加载中...')}</p>
         ) : systemMetrics ? (
@@ -126,7 +126,7 @@ export function SystemStatus({ onError }) {
 
             {/* GPU */}
             {systemMetrics.gpu_info && (
-              <div className="pt-2 border-t border-border">
+              <div className="mt-4">
                 <div className="flex items-center gap-2 mb-3">
                   <span className="text-sm font-medium text-foreground">GPU:</span>
                   <span className="text-sm text-foreground">{systemMetrics.gpu_info.name}</span>
@@ -173,11 +173,11 @@ export function SystemStatus({ onError }) {
         ) : (
           <p className="text-sm text-muted-foreground">{lt('无法获取系统资源信息')}</p>
         )}
-      </div>
+      </section>
 
       {/* 推理引擎 */}
-      <div className="p-4 rounded-md border border-border">
-        <h3 className="font-medium text-foreground mb-3">{lt('推理引擎')}</h3>
+      <section>
+        <h3 className="mb-3 text-[14px] font-semibold text-foreground">{lt('推理引擎')}</h3>
         {isLoading && !systemStatus?.inference ? (
           <p className="text-sm text-muted-foreground">{lt('加载中...')}</p>
         ) : systemStatus?.inference ? (
@@ -208,7 +208,7 @@ export function SystemStatus({ onError }) {
         ) : (
           <p className="text-sm text-muted-foreground">{lt('未运行')}</p>
         )}
-      </div>
+      </section>
     </div>
   )
 }
