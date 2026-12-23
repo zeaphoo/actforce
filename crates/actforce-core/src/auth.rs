@@ -116,6 +116,7 @@ pub struct UserInfo {
     pub login_id: Option<String>,
     pub role: String,
     pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
     pub is_active: bool,
 }
 
@@ -142,6 +143,8 @@ pub struct CurrentUserResponse {
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateProfileRequest {
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -164,6 +167,7 @@ pub struct UserInfoAdmin {
     pub login_id: Option<String>,
     pub role: String,
     pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
     pub is_active: bool,
 }
 
@@ -194,6 +198,7 @@ struct UserRow {
     login_id: Option<String>,
     role: String,
     display_name: Option<String>,
+    avatar_url: Option<String>,
     password_hash: Option<String>,
     password_salt: Option<String>,
     password_hash_iterations: Option<i32>,
@@ -477,6 +482,7 @@ fn user_info(user: &UserRow) -> UserInfo {
         login_id: user.login_id.clone(),
         role: user.role.clone(),
         display_name: user.display_name.clone(),
+        avatar_url: user.avatar_url.clone(),
         is_active: user.is_active,
     }
 }
@@ -509,7 +515,7 @@ async fn login(
 ) -> Result<(HeaderMap, Json<LoginResponse>), (StatusCode, Json<Value>)> {
     let user: UserRow = sqlx::query_as(
         r#"
-        SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active
+        SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active
         FROM users
         WHERE login_id = ?
         "#,
@@ -567,7 +573,7 @@ async fn desktop_login(
     }
 
     let user: UserRow = sqlx::query_as(
-        "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE login_id = 'admin' LIMIT 1",
+        "SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE login_id = 'admin' LIMIT 1",
     )
     .fetch_optional(&state.db_pool)
     .await
@@ -620,7 +626,7 @@ async fn refresh_token(
     }
 
     let user: UserRow = sqlx::query_as(
-        "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
+        "SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
     )
     .bind(&claims.sub)
     .fetch_optional(&state.db_pool)
@@ -681,7 +687,7 @@ async fn get_me(
                 identity_id = claims.identity_id.clone();
             }
             let user: Option<UserRow> = sqlx::query_as(
-                "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
+                "SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
             )
             .bind(&claims.sub)
             .fetch_optional(&state.db_pool)
@@ -708,6 +714,38 @@ async fn get_me(
     })
 }
 
+const MAX_AVATAR_DATA_URL_LEN: usize = 2 * 1024 * 1024;
+const AVATAR_DATA_URL_PREFIXES: [&str; 5] = [
+    "data:image/png;base64,",
+    "data:image/jpeg;base64,",
+    "data:image/jpg;base64,",
+    "data:image/webp;base64,",
+    "data:image/gif;base64,",
+];
+
+fn normalize_avatar_url(raw: &str) -> Result<Option<String>, (StatusCode, Json<Value>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > MAX_AVATAR_DATA_URL_LEN {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"detail": "头像文件过大"})),
+        ));
+    }
+    if !AVATAR_DATA_URL_PREFIXES
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"detail": "头像格式不支持"})),
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
 async fn update_profile(
     State(state): State<AuthState>,
     headers: HeaderMap,
@@ -732,10 +770,23 @@ async fn update_profile(
                 (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to update profile"})))
             })?;
     }
+
+    if let Some(avatar_url) = request.avatar_url {
+        let normalized = normalize_avatar_url(&avatar_url)?;
+        sqlx::query("UPDATE users SET avatar_url = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+            .bind(&normalized)
+            .bind(&claims.sub)
+            .execute(&state.db_pool)
+            .await
+            .map_err(|e| {
+                tracing::error!("Failed to update avatar: {}", e);
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Failed to update avatar"})))
+            })?;
+    }
     
     // Get updated user
     let user: UserRow = sqlx::query_as(
-        "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
+        "SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
     )
     .bind(&claims.sub)
     .fetch_one(&state.db_pool)
@@ -749,13 +800,7 @@ async fn update_profile(
     
     Ok(Json(json!({
         "message": "Profile updated successfully",
-        "user": {
-            "id": user.id,
-            "login_id": user.login_id,
-            "role": user.role,
-            "display_name": user.display_name,
-            "is_active": user.is_active,
-        }
+        "user": user_info(&user),
     })))
 }
 
@@ -775,7 +820,7 @@ async fn change_password(
         })?;
 
     let user: UserRow = sqlx::query_as(
-        "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
+        "SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
     )
     .bind(&claims.sub)
     .fetch_one(&state.db_pool)
@@ -847,7 +892,7 @@ async fn list_users(
     }
     
     let users: Vec<UserRow> = sqlx::query_as(
-        "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users",
+        "SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active FROM users",
     )
     .fetch_all(&state.db_pool)
     .await
@@ -862,6 +907,7 @@ async fn list_users(
             login_id: u.login_id,
             role: u.role,
             display_name: u.display_name,
+            avatar_url: u.avatar_url,
             is_active: u.is_active,
         }).collect(),
     }))
@@ -922,7 +968,7 @@ async fn create_user(
     
     // Get the created user to return
     let created_user: UserRow = sqlx::query_as(
-        "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE login_id = ?",
+        "SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE login_id = ?",
     )
     .bind(&request.login_id)
     .fetch_one(&state.db_pool)
@@ -939,6 +985,7 @@ async fn create_user(
         login_id: created_user.login_id,
         role: created_user.role,
         display_name: created_user.display_name,
+        avatar_url: created_user.avatar_url,
         is_active: created_user.is_active,
     }))
 }
@@ -963,7 +1010,7 @@ async fn update_user(
     
     // Get target user
     let user: UserRow = sqlx::query_as(
-        "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
+        "SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
     )
     .bind(&user_id)
     .fetch_optional(&state.db_pool)
@@ -1004,6 +1051,7 @@ async fn update_user(
         login_id: user.login_id,
         role: new_role,
         display_name: new_display_name,
+        avatar_url: user.avatar_url,
         is_active: new_is_active,
     }))
 }
@@ -1132,7 +1180,7 @@ pub async fn extract_user_from_token(
         .ok_or_else(|| "Invalid or expired token".to_string())?;
     
     let user: UserRow = sqlx::query_as(
-        "SELECT id, login_id, role, display_name, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
+        "SELECT id, login_id, role, display_name, avatar_url, password_hash, password_salt, password_hash_iterations, is_active FROM users WHERE id = ?",
     )
     .bind(&claims.sub)
     .fetch_optional(db_pool)

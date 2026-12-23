@@ -2,6 +2,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { LogIn, LogOut, User as UserIcon } from 'lucide-react'
 import { useAuth } from '../lib/AuthContext'
 import { useI18n } from '../lib/i18n'
+import { UserAvatar } from '../components/UserAvatar'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,7 +41,6 @@ export function UserMenu() {
 
   const isAdmin = user?.role === 'admin'
   const displayName = user?.display_name || user?.login_id || t('auth.account')
-  const initial = displayName.slice(0, 1).toUpperCase()
 
   return (
     <DropdownMenu>
@@ -51,11 +51,7 @@ export function UserMenu() {
           aria-label={displayName}
           className="ml-1 grid h-8 w-8 place-items-center rounded-md transition-colors hover:bg-surface-2"
         >
-          <span
-            className="grid h-6 w-6 place-items-center rounded-full bg-primary-soft text-[11px] font-semibold leading-none text-primary-text ring-1 ring-primary/15 transition-colors hover:ring-primary/30"
-          >
-            {initial}
-          </span>
+          <UserAvatar user={user} size="md" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">

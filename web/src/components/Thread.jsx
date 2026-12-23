@@ -22,7 +22,6 @@ import {
   Sparkles,
   Square,
   Star,
-  User,
   X,
   Code,
   FileQuestion,
@@ -32,6 +31,7 @@ import {
 import { useThreadStore, createDefaultThread } from '../lib/threadStore'
 import { useInferenceHealthContext } from '../lib/inferenceHealth'
 import { useI18n } from '../lib/i18n'
+import { UserAvatar } from './UserAvatar'
 import { useAuth } from '../lib/AuthContext'
 import { useNavigate } from 'react-router-dom'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -254,6 +254,7 @@ function UserMessage({ message, onFillToInput, onOpenSession }) {
   // Edit-and-resend reuses the composer fill path so users can modify text
   // before sending.
   const { t } = useI18n()
+  const { user } = useAuth()
   const [copied, setCopied] = useState(false)
   const text = userTextOf(message)
   const segments = useMemo(() => messageSegments(text), [text])
@@ -328,9 +329,7 @@ function UserMessage({ message, onFillToInput, onOpenSession }) {
           ) : null}
         </div>
       </div>
-      <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-border bg-surface-2 text-muted-foreground">
-        <User className="h-3.5 w-3.5" />
-      </div>
+      <UserAvatar user={user} size="md" />
     </div>
   )
 }
