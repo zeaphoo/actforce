@@ -30,10 +30,11 @@ use super::WRITE_CAPABLE_TOOLS;
 
 /// Tools a script may not reach: subagent control tools are model-only, so a
 /// codemode script should not start or steer children either.
-pub const MODEL_ONLY_TOOLS: [&str; 8] = [
+pub const MODEL_ONLY_TOOLS: [&str; 9] = [
     "Agent",
     "subagent",
     "get_subagent_result",
+    "get_subagent_results",
     "steer_subagent",
     "stop_subagent",
     "resume",

@@ -163,6 +163,14 @@ pub fn read_entry(path: &Path, wanted: &str) -> Result<Option<Value>> {
 }
 
 pub fn append_lines(path: &Path, values: &[Value]) -> Result<()> {
+    // Serialize appends across concurrent writers (e.g. multiple child
+    // subagents settling into the same parent session, plus the wake
+    // dispatcher's acks). O_APPEND alone is not enough because a JSON value is
+    // written through several syscalls and can interleave with another line.
+    static APPEND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = APPEND_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)

@@ -43,6 +43,7 @@ use quickpi_harness::watcher::HarnessWatcher;
 use quickpi_harness::events::HarnessEvent;
 
 use crate::config::{AgentBackend, CONFIG};
+use crate::agent_features::subagent_wake::{is_subagent_wake_envelope, SubagentWakeDispatcher};
 use crate::sessions::custom::{
     append_backend_entry, append_tool_selection_entry, backend_from_entries,
     compaction_settings_data, ToolSelection, COMPACTION_SETTINGS_CUSTOM_TYPE,
@@ -129,6 +130,7 @@ pub struct AgentRegistry {
     pub extra_roots: Vec<PathBuf>,
     runtimes: Mutex<HashMap<String, Arc<SessionRuntime>>>,
     subagent_parents: Mutex<HashMap<String, usize>>,
+    pub(crate) subagent_wake: Arc<SubagentWakeDispatcher>,
     model_override: RwLock<Option<ModelOverride>>,
 }
 
@@ -138,14 +140,31 @@ impl AgentRegistry {
         db_pool: crate::database::DbPool,
         extra_roots: Vec<PathBuf>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        let subagent_wake = SubagentWakeDispatcher::new();
+        let registry = Arc::new(Self {
             session_config,
             db_pool,
             extra_roots,
             runtimes: Mutex::new(HashMap::new()),
             subagent_parents: Mutex::new(HashMap::new()),
+            subagent_wake: Arc::clone(&subagent_wake),
             model_override: RwLock::new(None),
-        })
+        });
+        subagent_wake.bind_registry(Arc::downgrade(&registry));
+        registry
+    }
+
+    pub fn subagent_wake_dispatcher(&self) -> Arc<SubagentWakeDispatcher> {
+        Arc::clone(&self.subagent_wake)
+    }
+
+    pub(crate) fn schedule_pending_parent_wake_for_id(&self, parent_session_id: &str) {
+        if parent_session_id.trim().is_empty() || !self.subagent_wake.wake_enabled(parent_session_id) {
+            return;
+        }
+        if let Some(runtime) = self.get(parent_session_id) {
+            self.subagent_wake.schedule(runtime);
+        }
     }
 
     pub fn from_global(db_pool: crate::database::DbPool) -> Arc<Self> {
@@ -179,19 +198,23 @@ impl AgentRegistry {
     pub fn open(self: &Arc<Self>, path: &Path) -> Result<Arc<SessionRuntime>, RuntimeError> {
         let header = crate::sessions::codec::read_header(path)
             .map_err(|error| RuntimeError::not_found(error.to_string()))?;
-        if let Some(runtime) = self.runtimes.lock().get(&header.id).cloned() {
+        let existing = self.runtimes.lock().get(&header.id).cloned();
+        if let Some(runtime) = existing {
             runtime.touch();
+            self.schedule_pending_parent_wake_for_id(&header.id);
             return Ok(runtime);
         }
         let runtime = Arc::new(SessionRuntime::new(Arc::clone(self), path.to_path_buf()));
         self.runtimes.lock().insert(header.id.clone(), runtime.clone());
         runtime.touch();
+        self.subagent_wake.on_parent_runtime_opened(&header.id);
         Ok(runtime)
     }
 
     pub fn open_by_id(self: &Arc<Self>, id: &str) -> Result<Arc<SessionRuntime>, RuntimeError> {
         if let Some(runtime) = self.get(id) {
             runtime.touch();
+            self.schedule_pending_parent_wake_for_id(id);
             return Ok(runtime);
         }
         let path = crate::sessions::resolve_session_path(&self.session_config, id)
@@ -540,6 +563,9 @@ impl SessionRuntime {
     }
 
     pub fn abort_sync(&self) {
+        self.registry
+            .subagent_wake
+            .on_parent_aborted(&self.id);
         if let Some(core) = self.agentcore.read().as_ref() {
             core.abort_sync();
         }
@@ -589,6 +615,7 @@ impl SessionRuntime {
                 }
             }
         }
+        self.registry.schedule_pending_parent_wake_for_id(&self.id);
         Ok(())
     }
 
@@ -815,9 +842,23 @@ impl SessionRuntime {
     }
 
     pub async fn send_command(&self, command: Value) -> Result<Value, RuntimeError> {
-        if command.get("type").and_then(Value::as_str) == Some("setBackend") {
+        let command_kind = command.get("type").and_then(Value::as_str).unwrap_or("");
+        if command_kind == "setBackend" {
             self.touch();
             return self.set_backend(&command).await;
+        }
+        let wake_envelope = command_kind == "prompt"
+            && command
+                .get("message")
+                .and_then(Value::as_str)
+                .is_some_and(is_subagent_wake_envelope);
+        match command_kind {
+            "abort" => self.registry.subagent_wake.on_parent_aborted(&self.id),
+            "clearQueue" => self.registry.subagent_wake.on_parent_queue_cleared(&self.id),
+            "prompt" | "steer" | "followUp" if !wake_envelope => {
+                self.registry.subagent_wake.on_parent_user_prompt(&self.id);
+            }
+            _ => {}
         }
         let running_core = self.agentcore.read().as_ref().cloned();
         if let Some(core) = running_core {
@@ -1360,6 +1401,7 @@ impl QuickPiInner {
             // follow-up the send returns after queueing.
             this.running.store(false, Ordering::SeqCst);
             this.compacting.store(false, Ordering::SeqCst);
+            this.registry.subagent_wake.on_parent_idle(&this.id);
             let (error, aborted) = prompt_run_error(&result);
             // `agent_end` was already forwarded by the harness when the agent
             // loop ended. This task owns the command settlement events only.

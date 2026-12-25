@@ -9,11 +9,19 @@
 pub mod codemode_tool;
 pub mod mcp_runtime;
 pub mod subagent_runtime;
+pub mod subagent_wake;
 pub mod subagents;
 
 pub use codemode_tool::{CodemodeTool, NestedEventSink};
 pub use mcp_runtime::{McpRuntime, McpTool, ServerConfig as McpServerConfig};
-pub use subagent_runtime::{RunInfo, RunStatus, StartRequest, SubagentController};
+pub use subagent_runtime::{
+    RunInfo, RunStatus, StartRequest, SubagentController, SubagentResultSnapshot,
+    SubagentWaitOutcome, WaitMode,
+};
+pub use subagent_wake::{
+    SubagentWakeDispatcher, SUBAGENT_EVENTS_ENVELOPE_MARKER,
+    SUBAGENT_WAKE_DEBOUNCE, MAX_PENDING_SUBAGENT_EVENTS,
+};
 pub use subagents::SubagentProfile;
 
 use std::collections::HashSet;
@@ -34,7 +42,13 @@ pub const READ_ONLY_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
 pub const PRESET_READONLY: &str = "readonly";
 pub const PRESET_NONE: &str = "none";
 
-const FEATURE_TOOL_NAMES: [&str; 4] = ["codemode", "Agent", "get_subagent_result", "stop_subagent"];
+const FEATURE_TOOL_NAMES: [&str; 5] = [
+    "codemode",
+    "Agent",
+    "get_subagent_result",
+    "get_subagent_results",
+    "stop_subagent",
+];
 const FEATURE_RESUME_TOOL: &str = "resume";
 
 #[derive(Debug, Clone, Default)]
@@ -404,6 +418,8 @@ mod tests {
     fn feature_tool_names_are_identified() {
         assert!(is_feature_tool("codemode"));
         assert!(is_feature_tool("Agent"));
+        assert!(is_feature_tool("get_subagent_result"));
+        assert!(is_feature_tool("get_subagent_results"));
         assert!(is_feature_tool("resume"));
         assert!(is_feature_tool("mcp__demo__search"));
         assert!(!is_feature_tool("read"));
@@ -514,6 +530,7 @@ mod tests {
             "codemode",
             "Agent",
             "get_subagent_result",
+            "get_subagent_results",
             "stop_subagent",
             "resume",
         ] {

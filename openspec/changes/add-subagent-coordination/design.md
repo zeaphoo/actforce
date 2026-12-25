@@ -276,3 +276,10 @@ run，产生新的事件与终态，不能复用旧 `run_id`；旧文件缺 `run
   崩溃可能留下「子已完成、父无事件」，但批量轮询仍可读到终态（可接受的降级）。
 - **自动唤醒成本**：事件队列有界、批处理防抖、单飞；不对子任务数量/递归做新限制，
   成本护栏由上层调度器负责。
+
+## 归档说明
+
+主 spec `openspec/specs/agent-runtime/spec.md` 现有「codemode、MCP 与 subagent profile」条目
+仅描述旧的单查工具与状态/结果 entry，尚未包含 `get_subagent_results`、终态事件 inbox 与
+`wake_parent` 唤醒语义。本 change 归档时需把 `specs/subagent-coordination/spec.md` 的增量与
+该主 spec 条目合并更新；归档前不直接修改主 spec，避免与 change delta 冲突。

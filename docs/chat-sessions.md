@@ -26,6 +26,9 @@ AI 对话以 pi v3 JSONL 会话文件为唯一事实来源，不再使用 SQLite
   - `actforce:checkpoints` — 每轮 checkpoint 记录（`format/kind/turn/oid/parent/afterEntryId/files`）
   - `actforce:process` — agent-core 步骤过程消息（`custom_message`）
   - `actforce:subagent-status` / `actforce:subagent-result` / `actforce:subagent-meta`
+  - `actforce:subagent-notification` — 子代理终态可见通知（`custom_message`，进入 transcript）
+  - `actforce:subagent-event` / `actforce:subagent-event-ack` — 子代理终态 inbox 事件与确认
+    （普通 `custom`，隐藏控制面，不进入模型上下文或聊天 transcript）
 - 改名写 `session_info` entry；标题可由首条消息自动生成。模型、思考等级、工具选择也写 entry，
   重开会话时恢复；运行中不允许切换模型/思考等级/工具/引擎。
 - 会话文件支持多分支：切换当前 leaf 追加只追加的 `{"type":"leaf_pointer","leafId":...}` 控制行
@@ -46,6 +49,23 @@ AI 对话以 pi v3 JSONL 会话文件为唯一事实来源，不再使用 SQLite
   {type:"setBackend",backend:"quickpi"|"agentcore"}` 仅在空闲且非压缩中时生效：写入
   `actforce:backend` entry 并重建运行时，保留会话模型/思考级别/工具等设置；运行中返回
   `409 session_busy` 且不写入。
+
+## 子代理协作
+
+- 批量查询/等待：`get_subagent_results(agent_ids?: string[], wait?: "none"|"any"|"all",
+  wait_timeout?: 秒)` 一次返回或等待当前父会话下的多个子代理（省略/空 `agent_ids` 表示全部
+  子代理，未知或非本会话 id 报错）；原有单查 `get_subagent_result`、`stop_subagent`、`resume`
+  的契约保持不变。等待基于状态通知而非固定间隔轮询，超时返回 `timed_out: true` 与当前快照。
+- 后台唤醒：`Agent`/`resume` 的 `run_in_background=true` 默认 `wake_parent=true`，子代理终态除
+  写入子会话状态/结果与父会话可见 `actforce:subagent-notification` 外，还会向父会话追加隐藏
+  `actforce:subagent-event`；前景调用不产生事件，`wake_parent=false` 可 opt-out。父会话可
+  暂停/恢复自动唤醒（显式 abort/停止时暂停），恢复或重新打开会话时续投 pending 事件。
+- 投递语义：短窗口内的多个终态事件合并成一个 `[actforce:subagent-events]` 信封，异步以
+  `followUp` 投递给运行中或空闲的父会话（不默认 steer 打断）；信封持久化进入 transcript 后
+  才写 `actforce:subagent-event-ack`。未落盘或被停止/清队列丢弃时事件保持 pending，之后以
+  同一 `event_id` 重投（至少一次）；每个父会话 pending 队列有界（256），溢出丢弃最旧事件并
+  写 `outcome=overflow` 的 ack 与 warning。事件只保存有界摘要/错误，完整结果通过批量查询或
+  子会话读取。
 
 ## HTTP API（单用户，无 identity/JWT）
 

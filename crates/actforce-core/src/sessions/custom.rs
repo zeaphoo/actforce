@@ -1,6 +1,6 @@
 //! `actforce:*` custom entry schemas and read/write helpers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -23,6 +23,8 @@ pub const SUBAGENT_STATUS_CUSTOM_TYPE: &str = "actforce:subagent-status";
 pub const SUBAGENT_RESULT_CUSTOM_TYPE: &str = "actforce:subagent-result";
 pub const SUBAGENT_META_CUSTOM_TYPE: &str = "actforce:subagent-meta";
 pub const SUBAGENT_NOTIFICATION_CUSTOM_TYPE: &str = "actforce:subagent-notification";
+pub const SUBAGENT_EVENT_CUSTOM_TYPE: &str = "actforce:subagent-event";
+pub const SUBAGENT_EVENT_ACK_CUSTOM_TYPE: &str = "actforce:subagent-event-ack";
 pub const COMPACTION_SETTINGS_CUSTOM_TYPE: &str = "actforce:compaction-settings";
 
 // ---------------------------------------------------------------------------
@@ -112,6 +114,28 @@ pub fn is_subagent_notification_type(custom_type: Option<&str>) -> bool {
     )
 }
 
+pub fn is_subagent_event_type(custom_type: Option<&str>) -> bool {
+    matches!(
+        custom_type,
+        Some(
+            "actforce:subagent-event"
+                | "pi-star:subagent-event"
+                | "pi-web:subagent-event"
+        )
+    )
+}
+
+pub fn is_subagent_event_ack_type(custom_type: Option<&str>) -> bool {
+    matches!(
+        custom_type,
+        Some(
+            "actforce:subagent-event-ack"
+                | "pi-star:subagent-event-ack"
+                | "pi-web:subagent-event-ack"
+        )
+    )
+}
+
 fn canonical_custom_type(custom_type: &str) -> Option<&'static str> {
     match custom_type {
         "actforce:backend" | "pi-star:agent-backend" | "pi-web:agent-backend"
@@ -139,6 +163,12 @@ fn canonical_custom_type(custom_type: &str) -> Option<&'static str> {
         | "pi-star:subagent-notification"
         | "pi-web:subagent-notification"
         | "subagent-notification" => Some(SUBAGENT_NOTIFICATION_CUSTOM_TYPE),
+        "actforce:subagent-event" | "pi-star:subagent-event" | "pi-web:subagent-event" => {
+            Some(SUBAGENT_EVENT_CUSTOM_TYPE)
+        }
+        "actforce:subagent-event-ack"
+        | "pi-star:subagent-event-ack"
+        | "pi-web:subagent-event-ack" => Some(SUBAGENT_EVENT_ACK_CUSTOM_TYPE),
         _ => None,
     }
 }
@@ -659,6 +689,10 @@ pub struct SubagentStatusData {
     pub version: u32,
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_parent: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
@@ -671,6 +705,8 @@ impl SubagentStatusData {
         Self {
             version: 1,
             status: status.into(),
+            run_id: None,
+            wake_parent: None,
             parent_session_id: None,
             profile: None,
             description: None,
@@ -688,6 +724,16 @@ impl SubagentStatusData {
         self.description = description;
         self
     }
+
+    pub fn with_run_id(mut self, run_id: Option<String>) -> Self {
+        self.run_id = run_id;
+        self
+    }
+
+    pub fn with_wake_parent(mut self, wake_parent: Option<bool>) -> Self {
+        self.wake_parent = wake_parent;
+        self
+    }
 }
 
 pub fn append_subagent_status(path: &Path, data: &SubagentStatusData) -> Result<()> {
@@ -703,6 +749,8 @@ pub fn append_subagent_status(path: &Path, data: &SubagentStatusData) -> Result<
 pub struct SubagentResultData {
     pub version: u32,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
     #[serde(default)]
     pub result: Option<String>,
     #[serde(default)]
@@ -716,6 +764,7 @@ impl SubagentResultData {
         Self {
             version: 1,
             status: status.into(),
+            run_id: None,
             result: None,
             error: None,
             completed_at: Some(now_iso()),
@@ -726,6 +775,7 @@ impl SubagentResultData {
         Self {
             version: 1,
             status: "completed".to_string(),
+            run_id: None,
             result: Some(result.into()),
             error: None,
             completed_at: Some(now_iso()),
@@ -736,10 +786,16 @@ impl SubagentResultData {
         Self {
             version: 1,
             status: "failed".to_string(),
+            run_id: None,
             result: None,
             error: Some(error.into()),
             completed_at: Some(now_iso()),
         }
+    }
+
+    pub fn with_run_id(mut self, run_id: Option<String>) -> Self {
+        self.run_id = run_id;
+        self
     }
 }
 
@@ -807,6 +863,270 @@ pub fn append_subagent_notification(
         true,
         serde_json::to_value(data)?,
     )
+}
+
+// ---------------------------------------------------------------------------
+// actforce:subagent-event / actforce:subagent-event-ack (hidden control plane)
+// ---------------------------------------------------------------------------
+
+pub const SUBAGENT_EVENT_KIND_TERMINAL: &str = "terminal";
+pub const SUBAGENT_EVENT_TEXT_MAX_CHARS: usize = 1000;
+pub const SUBAGENT_EVENT_ACK_OUTCOMES: &[&str] =
+    &["delivered", "suppressed", "overflow"];
+
+pub fn is_valid_subagent_event_kind(kind: &str) -> bool {
+    matches!(kind, "terminal" | "progress" | "question")
+}
+
+pub fn is_valid_subagent_event_ack_outcome(outcome: &str) -> bool {
+    SUBAGENT_EVENT_ACK_OUTCOMES.contains(&outcome)
+}
+
+fn default_subagent_event_kind() -> String {
+    SUBAGENT_EVENT_KIND_TERMINAL.to_string()
+}
+
+pub fn truncate_subagent_event_text(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(max_chars - 1).collect();
+    out.push('…');
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentEventData {
+    pub version: u32,
+    pub event_id: String,
+    #[serde(default)]
+    pub run_id: String,
+    pub child_session_id: String,
+    pub parent_session_id: String,
+    #[serde(default = "default_subagent_event_kind")]
+    pub kind: String,
+    pub status: String,
+    #[serde(default)]
+    pub profile: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    pub created_at: String,
+    #[serde(default)]
+    pub wake: bool,
+}
+
+impl SubagentEventData {
+    pub fn is_terminal(&self) -> bool {
+        self.kind == SUBAGENT_EVENT_KIND_TERMINAL
+    }
+
+    fn bounded(mut self) -> Self {
+        self.summary = self
+            .summary
+            .map(|text| truncate_subagent_event_text(&text, SUBAGENT_EVENT_TEXT_MAX_CHARS));
+        self.error = self
+            .error
+            .map(|text| truncate_subagent_event_text(&text, SUBAGENT_EVENT_TEXT_MAX_CHARS));
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentEventAckData {
+    pub version: u32,
+    pub event_id: String,
+    pub acked_at: String,
+    pub outcome: String,
+}
+
+impl SubagentEventAckData {
+    pub fn new(event_id: impl Into<String>, outcome: impl Into<String>) -> Result<Self> {
+        let outcome = outcome.into();
+        if !is_valid_subagent_event_ack_outcome(&outcome) {
+            bail!("invalid subagent event ack outcome: {outcome}");
+        }
+        Ok(Self {
+            version: 1,
+            event_id: event_id.into(),
+            acked_at: now_iso(),
+            outcome,
+        })
+    }
+
+    pub fn delivered(event_id: impl Into<String>) -> Self {
+        Self {
+            version: 1,
+            event_id: event_id.into(),
+            acked_at: now_iso(),
+            outcome: "delivered".to_string(),
+        }
+    }
+}
+
+/// Append a hidden terminal event to a parent session. Event entries are
+/// plain `custom` entries (never `custom_message`), so they stay out of the
+/// model context and transcript UI.
+pub fn append_subagent_event(path: &Path, data: &SubagentEventData) -> Result<()> {
+    let mut normalized = data.clone().bounded();
+    normalized.event_id = normalized.event_id.trim().to_string();
+    if normalized.event_id.is_empty() {
+        bail!("subagent event_id is required");
+    }
+    if !is_valid_subagent_event_kind(&normalized.kind) {
+        bail!("invalid subagent event kind: {}", normalized.kind);
+    }
+    normalized.version = if normalized.version == 0 {
+        1
+    } else {
+        normalized.version
+    };
+    append_custom_entry(
+        path,
+        SUBAGENT_EVENT_CUSTOM_TYPE,
+        serde_json::to_value(&normalized)?,
+    )
+}
+
+/// Append an idempotent ack for a subagent event. Re-acking an already
+/// acknowledged event is a no-op and does not append another entry.
+pub fn append_subagent_event_ack(path: &Path, data: &SubagentEventAckData) -> Result<()> {
+    let event_id = data.event_id.trim();
+    if event_id.is_empty() {
+        bail!("subagent event_id is required");
+    }
+    if !is_valid_subagent_event_ack_outcome(&data.outcome) {
+        bail!("invalid subagent event ack outcome: {}", data.outcome);
+    }
+    if subagent_event_acked(path, event_id)? {
+        return Ok(());
+    }
+    let mut normalized = data.clone();
+    normalized.event_id = event_id.to_string();
+    normalized.version = if normalized.version == 0 {
+        1
+    } else {
+        normalized.version
+    };
+    append_custom_entry(
+        path,
+        SUBAGENT_EVENT_ACK_CUSTOM_TYPE,
+        serde_json::to_value(&normalized)?,
+    )
+}
+
+fn parse_subagent_event(entry: &Value) -> Option<SubagentEventData> {
+    if entry.get("type").and_then(Value::as_str) != Some("custom") {
+        return None;
+    }
+    if !custom_type_matches(entry, SUBAGENT_EVENT_CUSTOM_TYPE) {
+        return None;
+    }
+    let data = entry.get("data")?;
+    match serde_json::from_value::<SubagentEventData>(data.clone()) {
+        Ok(event)
+            if !event.event_id.trim().is_empty()
+                && is_valid_subagent_event_kind(&event.kind) =>
+        {
+            Some(event.bounded())
+        }
+        Ok(event) => {
+            tracing::warn!(
+                parent_session_id = %event.parent_session_id,
+                child_session_id = %event.child_session_id,
+                run_id = %event.run_id,
+                event_id = %event.event_id,
+                status = %event.status,
+                kind = %event.kind,
+                "ignoring invalid subagent event entry"
+            );
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "skipping malformed subagent event entry");
+            None
+        }
+    }
+}
+
+fn parse_subagent_event_ack(entry: &Value) -> Option<SubagentEventAckData> {
+    if entry.get("type").and_then(Value::as_str) != Some("custom") {
+        return None;
+    }
+    if !custom_type_matches(entry, SUBAGENT_EVENT_ACK_CUSTOM_TYPE) {
+        return None;
+    }
+    let data = entry.get("data")?;
+    match serde_json::from_value::<SubagentEventAckData>(data.clone()) {
+        Ok(ack) if !ack.event_id.trim().is_empty() => Some(ack),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::warn!(%error, "skipping malformed subagent event ack entry");
+            None
+        }
+    }
+}
+
+pub fn subagent_events_from_entries(entries: &[Value]) -> Vec<SubagentEventData> {
+    entries.iter().filter_map(parse_subagent_event).collect()
+}
+
+pub fn subagent_event_acks_from_entries(entries: &[Value]) -> Vec<SubagentEventAckData> {
+    entries
+        .iter()
+        .filter_map(parse_subagent_event_ack)
+        .collect()
+}
+
+/// Scan a parent's entries in append order and return un-acked events.
+/// Duplicate `event_id`s are collapsed to their first occurrence.
+pub fn pending_subagent_events_from_entries(entries: &[Value]) -> Vec<SubagentEventData> {
+    let acked: HashSet<String> = subagent_event_acks_from_entries(entries)
+        .into_iter()
+        .map(|ack| ack.event_id)
+        .collect();
+    let mut seen = HashSet::new();
+    let mut pending = Vec::new();
+    for event in subagent_events_from_entries(entries) {
+        if !seen.insert(event.event_id.clone()) {
+            continue;
+        }
+        if acked.contains(&event.event_id) {
+            continue;
+        }
+        pending.push(event);
+    }
+    pending
+}
+
+pub fn subagent_events(path: &Path) -> Result<Vec<SubagentEventData>> {
+    let session = read_session(path)?;
+    Ok(subagent_events_from_entries(&session.entries))
+}
+
+pub fn subagent_event_acks(path: &Path) -> Result<Vec<SubagentEventAckData>> {
+    let session = read_session(path)?;
+    Ok(subagent_event_acks_from_entries(&session.entries))
+}
+
+pub fn pending_subagent_events(path: &Path) -> Result<Vec<SubagentEventData>> {
+    let session = read_session(path)?;
+    Ok(pending_subagent_events_from_entries(&session.entries))
+}
+
+pub fn subagent_event_acked(path: &Path, event_id: &str) -> Result<bool> {
+    Ok(subagent_event_acks(path)?
+        .iter()
+        .any(|ack| ack.event_id == event_id))
 }
 
 #[allow(dead_code)]
@@ -969,6 +1289,34 @@ mod tests {
     }
 
     #[test]
+    fn subagent_run_id_round_trips_and_legacy_defaults_to_none() {
+        let legacy_status: SubagentStatusData = serde_json::from_value(json!({
+            "version": 1,
+            "status": "completed",
+            "parentSessionId": "parent-1"
+        }))
+        .unwrap();
+        assert_eq!(legacy_status.run_id, None);
+        let legacy_result: SubagentResultData = serde_json::from_value(json!({
+            "version": 1,
+            "status": "completed",
+            "result": "old result"
+        }))
+        .unwrap();
+        assert_eq!(legacy_result.run_id, None);
+
+        let status = SubagentStatusData::new("running").with_run_id(Some("run-1".into()));
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["runId"], json!("run-1"));
+        let result = SubagentResultData::completed("ok").with_run_id(Some("run-1".into()));
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["runId"], json!("run-1"));
+
+        let without_run = serde_json::to_value(SubagentStatusData::new("queued")).unwrap();
+        assert!(without_run.get("runId").is_none());
+    }
+
+    #[test]
     fn subagent_notification_is_appended_as_visible_custom_message() {
         let (_temp, path) = temp_session();
         // Simulate a branch pointer that is not the latest physical entry.
@@ -1015,5 +1363,146 @@ mod tests {
         assert_eq!(found[0]["details"]["result"], "looks good");
         assert_eq!(found[0]["details"]["durationMs"], 1234);
         assert_eq!(found[0]["details"]["error"], Value::Null);
+    }
+
+    fn event(event_id: &str, summary: Option<String>, error: Option<String>) -> SubagentEventData {
+        SubagentEventData {
+            version: 1,
+            event_id: event_id.into(),
+            run_id: "run-1".into(),
+            child_session_id: "child-1".into(),
+            parent_session_id: "parent-1".into(),
+            kind: "terminal".into(),
+            status: "completed".into(),
+            profile: "general".into(),
+            description: "Inspect".into(),
+            summary,
+            error,
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            wake: true,
+        }
+    }
+
+    #[test]
+    fn subagent_event_fields_round_trip_and_text_is_bounded() {
+        let (_temp, path) = temp_session();
+        let long_summary = "a".repeat(1500);
+        let long_error = "b".repeat(1500);
+        let data = event("evt_1", Some(long_summary), Some(long_error));
+        append_subagent_event(&path, &data).unwrap();
+        let entries = custom_entries(&path, SUBAGENT_EVENT_CUSTOM_TYPE).unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry["type"], "custom");
+        assert_eq!(entry["customType"], SUBAGENT_EVENT_CUSTOM_TYPE);
+        let emitted = &entry["data"];
+        for key in [
+            "version",
+            "eventId",
+            "runId",
+            "childSessionId",
+            "parentSessionId",
+            "kind",
+            "status",
+            "profile",
+            "description",
+            "summary",
+            "error",
+            "createdAt",
+            "wake",
+        ] {
+            assert!(emitted.get(key).is_some(), "missing {key}: {emitted}");
+        }
+        let parsed = subagent_events(&path).unwrap();
+        assert_eq!(parsed.len(), 1);
+        let parsed = &parsed[0];
+        assert_eq!(parsed.kind, "terminal");
+        assert!(parsed.is_terminal());
+        assert!(parsed.wake);
+        let summary = parsed.summary.as_deref().unwrap();
+        let error = parsed.error.as_deref().unwrap();
+        assert!(summary.chars().count() <= 1000);
+        assert!(error.chars().count() <= 1000);
+        assert!(summary.ends_with('…'));
+        assert!(error.ends_with('…'));
+
+        let short = event("evt_short", Some("  short  ".into()), None);
+        append_subagent_event(&path, &short).unwrap();
+        let events = subagent_events(&path).unwrap();
+        assert_eq!(events[1].summary.as_deref(), Some("short"));
+        assert_eq!(events[1].error, None);
+    }
+
+    #[test]
+    fn pending_events_dedupe_and_ack_is_idempotent() {
+        let (_temp, path) = temp_session();
+        append_subagent_event(&path, &event("evt_1", Some("one".into()), None)).unwrap();
+        append_subagent_event(&path, &event("evt_1", Some("duplicate".into()), None)).unwrap();
+        append_subagent_event(&path, &event("evt_2", Some("two".into()), None)).unwrap();
+        let pending = pending_subagent_events(&path).unwrap();
+        let ids: Vec<&str> = pending.iter().map(|event| event.event_id.as_str()).collect();
+        assert_eq!(ids, vec!["evt_1", "evt_2"]);
+        assert_eq!(pending[0].summary.as_deref(), Some("one"));
+
+        let ack = SubagentEventAckData::new("evt_1", "delivered").unwrap();
+        append_subagent_event_ack(&path, &ack).unwrap();
+        append_subagent_event_ack(&path, &ack).unwrap();
+        let acks = custom_entries(&path, SUBAGENT_EVENT_ACK_CUSTOM_TYPE).unwrap();
+        assert_eq!(acks.len(), 1);
+        assert_eq!(acks[0]["type"], "custom");
+        let stored = subagent_event_acks(&path).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].event_id, "evt_1");
+        assert_eq!(stored[0].outcome, "delivered");
+        assert_eq!(stored[0].version, 1);
+        assert!(!stored[0].acked_at.is_empty());
+        assert!(subagent_event_acked(&path, "evt_1").unwrap());
+        assert!(!subagent_event_acked(&path, "evt_2").unwrap());
+
+        let pending = pending_subagent_events(&path).unwrap();
+        let ids: Vec<&str> = pending.iter().map(|event| event.event_id.as_str()).collect();
+        assert_eq!(ids, vec!["evt_2"]);
+
+        // Invalid outcomes are rejected before writing.
+        let err = SubagentEventAckData::new("evt_2", "bogus").unwrap_err();
+        assert!(err.to_string().contains("invalid subagent event ack outcome"));
+        let mut bad = ack.clone();
+        bad.event_id = "evt_2".into();
+        bad.outcome = "bogus".into();
+        assert!(append_subagent_event_ack(&path, &bad).is_err());
+        assert_eq!(pending_subagent_events(&path).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn hidden_subagent_event_entries_do_not_enter_context_projection() {
+        let (_temp, path) = temp_session();
+        append_subagent_event(&path, &event("evt_1", Some("summary".into()), None)).unwrap();
+        append_subagent_event_ack(
+            &path,
+            &SubagentEventAckData::new("evt_1", "delivered").unwrap(),
+        )
+        .unwrap();
+        let session = read_session(&path).unwrap();
+        assert!(session
+            .entries
+            .iter()
+            .all(|entry| entry["type"] == "custom"));
+        let context = crate::sessions::build_context(
+            "session-1",
+            &session.entries,
+            session.leaf_id().as_deref(),
+            50,
+            None,
+            false,
+            false,
+        );
+        assert!(context.messages.is_empty(), "{:?}", context.messages);
+        assert!(context.entry_ids.is_empty(), "{:?}", context.entry_ids);
+        // Session-list projection also ignores hidden control-plane entries.
+        let info = crate::sessions::read_session_info(&path).unwrap();
+        assert!(info.relation.is_none());
+        assert!(info.parent_session_id.is_none());
+        assert!(info.subagent_status.is_none());
+        assert_eq!(info.message_count, 0);
     }
 }
