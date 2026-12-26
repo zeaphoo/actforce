@@ -30,7 +30,7 @@ use super::WRITE_CAPABLE_TOOLS;
 
 /// Tools a script may not reach: subagent control tools are model-only, so a
 /// codemode script should not start or steer children either.
-pub const MODEL_ONLY_TOOLS: [&str; 9] = [
+pub const MODEL_ONLY_TOOLS: [&str; 13] = [
     "Agent",
     "subagent",
     "get_subagent_result",
@@ -40,6 +40,10 @@ pub const MODEL_ONLY_TOOLS: [&str; 9] = [
     "resume",
     "resume_subagent",
     "stopSubagent",
+    crate::autonomy::roles::AUTONOMY_STATE_READ_TOOL,
+    crate::autonomy::roles::AUTONOMY_STATE_UPDATE_TOOL,
+    crate::autonomy::roles::AUTONOMY_REQUEST_NOTIFICATION_TOOL,
+    crate::autonomy::roles::AUTONOMY_CONTROL_TOOL,
 ];
 
 const DESCRIPTION: &str = "Run JavaScript in a sandbox: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: the tools you are offered. Calls resolve to JSON values, or text for tools without an output type, and reject on failure. Only what you `return` or `text()` comes back, so filter, join and count inside the script. Also: `console.log()`, `image(dataUrlOrImageBlock)`, `exit()`, `store(key, value)`/`load(key)` across calls, an optional first line `// @options: {\"max_output_tokens\": 10000, \"timeout_ms\": 60000}`.";

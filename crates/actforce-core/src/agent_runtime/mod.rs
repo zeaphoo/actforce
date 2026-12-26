@@ -131,6 +131,7 @@ pub struct AgentRegistry {
     runtimes: Mutex<HashMap<String, Arc<SessionRuntime>>>,
     subagent_parents: Mutex<HashMap<String, usize>>,
     pub(crate) subagent_wake: Arc<SubagentWakeDispatcher>,
+    autonomy_controllers: Mutex<HashMap<String, std::sync::Weak<crate::autonomy::AutonomyController>>>,
     model_override: RwLock<Option<ModelOverride>>,
 }
 
@@ -148,6 +149,7 @@ impl AgentRegistry {
             runtimes: Mutex::new(HashMap::new()),
             subagent_parents: Mutex::new(HashMap::new()),
             subagent_wake: Arc::clone(&subagent_wake),
+            autonomy_controllers: Mutex::new(HashMap::new()),
             model_override: RwLock::new(None),
         });
         subagent_wake.bind_registry(Arc::downgrade(&registry));
@@ -156,6 +158,39 @@ impl AgentRegistry {
 
     pub fn subagent_wake_dispatcher(&self) -> Arc<SubagentWakeDispatcher> {
         Arc::clone(&self.subagent_wake)
+    }
+
+    /// Register the shared autonomy controller for an agent id. Stored as a
+    /// `Weak` reference so the registry never creates an ownership cycle with
+    /// the controller (which holds an `Arc<AgentRegistry>`).
+    pub fn register_autonomy_controller(
+        &self,
+        agent_id: &str,
+        controller: std::sync::Weak<crate::autonomy::AutonomyController>,
+    ) {
+        self.autonomy_controllers
+            .lock()
+            .insert(agent_id.to_string(), controller);
+    }
+
+    /// Look up the live autonomy controller responsible for an agent id.
+    pub fn autonomy_controller(
+        &self,
+        agent_id: &str,
+    ) -> Option<Arc<crate::autonomy::AutonomyController>> {
+        let weak = self.autonomy_controllers.lock().get(agent_id).cloned()?;
+        match weak.upgrade() {
+            Some(controller) => Some(controller),
+            None => {
+                self.autonomy_controllers.lock().remove(agent_id);
+                None
+            }
+        }
+    }
+
+    /// Remove a registered autonomy controller reference.
+    pub fn unregister_autonomy_controller(&self, agent_id: &str) {
+        self.autonomy_controllers.lock().remove(agent_id);
     }
 
     pub(crate) fn schedule_pending_parent_wake_for_id(&self, parent_session_id: &str) {
@@ -496,6 +531,7 @@ struct QuickPiInner {
     context_files: RwLock<Vec<Value>>,
     parking: Mutex<Vec<Value>>,
     prompt_persisted: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    subagents: Option<Arc<crate::agent_features::SubagentController>>,
     _compaction_watcher: HarnessWatcher,
 }
 
@@ -547,6 +583,15 @@ impl SessionRuntime {
 
     pub fn idle_for(&self) -> Duration {
         self.last_activity.lock().elapsed()
+    }
+
+    /// Live subagent controller attached to this session's tool bundle, when
+    /// the session has been opened with feature tools.
+    pub fn subagent_controller(&self) -> Option<Arc<crate::agent_features::SubagentController>> {
+        self.quickpi
+            .read()
+            .as_ref()
+            .and_then(|inner| inner.subagents.clone())
     }
 
     pub fn is_running(&self) -> bool {
@@ -754,6 +799,7 @@ impl SessionRuntime {
         });
         let harness_session = harness.session().clone();
         let tools_value = Value::Array(tool_definitions);
+        let subagents = bundle.subagents.clone();
         Ok(Arc::new(QuickPiInner {
             id: self.id.clone(),
             path: self.path.clone(),
@@ -778,6 +824,7 @@ impl SessionRuntime {
             context_files: RwLock::new(context_file_summaries),
             parking: Mutex::new(Vec::new()),
             prompt_persisted,
+            subagents,
             _compaction_watcher: compaction_watcher,
         }))
     }

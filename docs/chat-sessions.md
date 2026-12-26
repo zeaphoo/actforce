@@ -66,6 +66,8 @@ AI 对话以 pi v3 JSONL 会话文件为唯一事实来源，不再使用 SQLite
   同一 `event_id` 重投（至少一次）；每个父会话 pending 队列有界（256），溢出丢弃最旧事件并
   写 `outcome=overflow` 的 ack 与 warning。事件只保存有界摘要/错误，完整结果通过批量查询或
   子会话读取。
+- AutonomyAgent 的执行会话复用上述批量查询与终态唤醒能力，详见
+  [autonomy-agent.md](autonomy-agent.md)。
 
 ## HTTP API（单用户，无 identity/JWT）
 

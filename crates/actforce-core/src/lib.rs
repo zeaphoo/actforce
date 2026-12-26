@@ -52,6 +52,7 @@ mod stream;
 mod system_metrics;
 
 pub mod agent_features;
+pub mod autonomy;
 
 pub mod app;
 

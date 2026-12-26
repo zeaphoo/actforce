@@ -42,12 +42,16 @@ pub const READ_ONLY_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
 pub const PRESET_READONLY: &str = "readonly";
 pub const PRESET_NONE: &str = "none";
 
-const FEATURE_TOOL_NAMES: [&str; 5] = [
+const FEATURE_TOOL_NAMES: [&str; 9] = [
     "codemode",
     "Agent",
     "get_subagent_result",
     "get_subagent_results",
     "stop_subagent",
+    crate::autonomy::roles::AUTONOMY_STATE_READ_TOOL,
+    crate::autonomy::roles::AUTONOMY_STATE_UPDATE_TOOL,
+    crate::autonomy::roles::AUTONOMY_REQUEST_NOTIFICATION_TOOL,
+    crate::autonomy::roles::AUTONOMY_CONTROL_TOOL,
 ];
 const FEATURE_RESUME_TOOL: &str = "resume";
 
@@ -251,6 +255,21 @@ pub async fn build_session_tools(
         Vec::new()
     };
     all_tools.extend(subagent_tools);
+
+    // Autonomy role tools are injected only when the session carries a hidden
+    // `actforce:autonomy-role` claim that resolves to a live controller. Plain
+    // sessions never see them.
+    if let Some((agent_id, role)) =
+        crate::autonomy::roles::session_role_claim(session_path)
+    {
+        if let Some(controller) = registry.autonomy_controller(&agent_id) {
+            all_tools.extend(crate::autonomy::tools::harness_tools(
+                role,
+                agent_id,
+                Arc::downgrade(&controller),
+            ));
+        }
+    }
 
     let mut available: Vec<String> = all_tools
         .iter()

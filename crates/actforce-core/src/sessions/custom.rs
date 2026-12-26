@@ -26,6 +26,7 @@ pub const SUBAGENT_NOTIFICATION_CUSTOM_TYPE: &str = "actforce:subagent-notificat
 pub const SUBAGENT_EVENT_CUSTOM_TYPE: &str = "actforce:subagent-event";
 pub const SUBAGENT_EVENT_ACK_CUSTOM_TYPE: &str = "actforce:subagent-event-ack";
 pub const COMPACTION_SETTINGS_CUSTOM_TYPE: &str = "actforce:compaction-settings";
+pub const AUTONOMY_ROLE_CUSTOM_TYPE: &str = "actforce:autonomy-role";
 
 // ---------------------------------------------------------------------------
 // Type predicates (new writes are always `actforce:*`; reads tolerate legacy
@@ -60,6 +61,10 @@ pub fn is_checkpoints_type(custom_type: Option<&str>) -> bool {
 
 pub fn is_process_type(custom_type: Option<&str>) -> bool {
     matches!(custom_type, Some("actforce:process"))
+}
+
+pub fn is_autonomy_role_type(custom_type: Option<&str>) -> bool {
+    matches!(custom_type, Some(AUTONOMY_ROLE_CUSTOM_TYPE))
 }
 
 pub fn is_compaction_settings_type(custom_type: Option<&str>) -> bool {
