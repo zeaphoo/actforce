@@ -19,6 +19,8 @@ pub enum ChannelKind {
     Category,
     /// Support inbox: a container whose conversations are tickets (threads).
     Support,
+    /// Proactive work channel bound 1:1 to an [`crate::autonomy::AutonomyAgent`].
+    Work,
 }
 
 impl ChannelKind {
@@ -29,6 +31,7 @@ impl ChannelKind {
             Self::GroupDm => "group_dm",
             Self::Category => "category",
             Self::Support => "support",
+            Self::Work => "work",
         }
     }
 
@@ -41,6 +44,7 @@ impl ChannelKind {
             "group_dm" => Some(Self::GroupDm),
             "category" => Some(Self::Category),
             "support" => Some(Self::Support),
+            "work" => Some(Self::Work),
             _ => None,
         }
     }
@@ -203,6 +207,8 @@ pub struct ChannelCreateRequest {
     pub position: Option<i32>,
     pub recipients: Option<Vec<String>>,
     pub settings: Option<serde_json::Value>,
+    /// Optional initial `channels.agent` section (validated per kind).
+    pub agent: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -295,6 +301,7 @@ mod tests {
             ChannelKind::GroupDm,
             ChannelKind::Category,
             ChannelKind::Support,
+            ChannelKind::Work,
         ] {
             assert_eq!(ChannelKind::parse(kind.as_str()), Some(kind));
         }

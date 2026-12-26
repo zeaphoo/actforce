@@ -49,6 +49,7 @@ pub enum Presentation {
     VoiceRoom,
     Stage,
     Grouping,
+    Workbench,
 }
 
 /// Which configuration sections a kind accepts.
@@ -67,6 +68,7 @@ const SUPPORT_SECTIONS: &[SettingSection] = &[
     SettingSection::Agent,
     SettingSection::Appearance,
 ];
+const WORK_SECTIONS: &[SettingSection] = &[SettingSection::Settings, SettingSection::Agent];
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct KindCapabilities {
@@ -109,6 +111,14 @@ pub fn capabilities(kind: ChannelKind) -> KindCapabilities {
             threads: POSTS,
             presentation: Presentation::ThreadList,
             sections: SUPPORT_SECTIONS,
+        },
+        ChannelKind::Work => KindCapabilities {
+            channel_messages: ChannelMessagePolicy::Allowed,
+            // Execution records are system-created public threads; interactive
+            // messages stay on the main timeline.
+            threads: &[ThreadPolicy::Public],
+            presentation: Presentation::Workbench,
+            sections: WORK_SECTIONS,
         },
     }
 }
@@ -168,6 +178,27 @@ pub const DEFAULT_THREAD_SILENCE_MINUTES: i64 = 42 * 24 * 60; // 60480
 #[serde(deny_unknown_fields)]
 pub struct SupportSettings {
     pub thread_silence_minutes: Option<i64>,
+}
+
+pub const MIN_WORK_THINKING_INTERVAL_SECS: i64 = 5;
+pub const MAX_WORK_THINKING_INTERVAL_SECS: i64 = 86_400;
+pub const DEFAULT_WORK_THINKING_INTERVAL_SECS: i64 = 300;
+
+/// Core settings for `work` channels: only the proactive thinking cadence.
+/// Goals, rules, plan and lifecycle live in the bound AutonomyAgent state.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkSettings {
+    pub thinking_interval_secs: Option<i64>,
+}
+
+/// Effective thinking interval for a work channel's stored settings, falling
+/// back to the explicit default when unset (or unreadable legacy data).
+pub fn effective_work_thinking_interval_secs(settings: &Value) -> i64 {
+    serde_json::from_value::<WorkSettings>(settings.clone())
+        .ok()
+        .and_then(|settings| settings.thinking_interval_secs)
+        .unwrap_or(DEFAULT_WORK_THINKING_INTERVAL_SECS)
 }
 
 // ---------------------------------------------------------------------------
@@ -252,6 +283,20 @@ pub fn validate_settings(kind: ChannelKind, value: &Value) -> Result<(), String>
             if let Some(minutes) = parsed.thread_silence_minutes {
                 if !(0..=525_600).contains(&minutes) {
                     return Err("thread_silence_minutes must be between 0 and 525600".to_string());
+                }
+            }
+            Ok(())
+        }
+        ChannelKind::Work => {
+            let parsed: WorkSettings =
+                serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+            if let Some(secs) = parsed.thinking_interval_secs {
+                if !(MIN_WORK_THINKING_INTERVAL_SECS..=MAX_WORK_THINKING_INTERVAL_SECS)
+                    .contains(&secs)
+                {
+                    return Err(format!(
+                        "thinking_interval_secs must be between {MIN_WORK_THINKING_INTERVAL_SECS} and {MAX_WORK_THINKING_INTERVAL_SECS}"
+                    ));
                 }
             }
             Ok(())
@@ -389,6 +434,7 @@ pub fn settings_fields(kind: ChannelKind) -> Vec<String> {
     match kind {
         ChannelKind::Chat => fields_of::<ChatSettings>(),
         ChannelKind::Support => fields_of::<SupportSettings>(),
+        ChannelKind::Work => fields_of::<WorkSettings>(),
         _ => fields_of::<EmptySettings>(),
     }
 }
@@ -428,6 +474,7 @@ pub fn all_kinds() -> Vec<KindInfo> {
         ChannelKind::GroupDm,
         ChannelKind::Category,
         ChannelKind::Support,
+        ChannelKind::Work,
     ];
     ORDER
         .iter()
@@ -515,7 +562,10 @@ mod tests {
     #[test]
     fn all_kinds_is_stable() {
         let kinds: Vec<&str> = all_kinds().iter().map(|info| info.kind).collect();
-        assert_eq!(kinds, vec!["chat", "dm", "group_dm", "category", "support"]);
+        assert_eq!(
+            kinds,
+            vec!["chat", "dm", "group_dm", "category", "support", "work"]
+        );
     }
 
     #[test]
@@ -616,6 +666,65 @@ mod tests {
             serde_json::json!({ "enabled": true, "system_prompt": "q" })
         );
         assert!(merge_patch(&base, &serde_json::json!([])).is_err());
+    }
+
+    #[test]
+    fn work_has_workbench_capabilities_and_no_appearance() {
+        let caps = capabilities(ChannelKind::Work);
+        assert_eq!(caps.channel_messages, ChannelMessagePolicy::Allowed);
+        assert_eq!(caps.threads, &[ThreadPolicy::Public]);
+        assert_eq!(caps.presentation, Presentation::Workbench);
+        assert_eq!(
+            caps.sections,
+            &[SettingSection::Settings, SettingSection::Agent]
+        );
+        assert!(allows_public_threads(ChannelKind::Work));
+        assert!(!allows_private_threads(ChannelKind::Work));
+        assert!(validate_agent(ChannelKind::Work, &serde_json::json!({})).is_ok());
+        assert!(validate_appearance(ChannelKind::Work, &serde_json::json!({})).is_err());
+        let info = all_kinds()
+            .into_iter()
+            .find(|info| info.kind == "work")
+            .expect("work kind info");
+        let caps = serde_json::to_value(info.capabilities).unwrap();
+        assert_eq!(caps["presentation"], "workbench");
+        assert_eq!(caps["threads"], serde_json::json!(["public"]));
+        assert_eq!(
+            caps["sections"],
+            serde_json::json!(["settings", "agent"])
+        );
+    }
+
+    #[test]
+    fn work_settings_validate_thinking_interval_strictly() {
+        assert!(validate_settings(ChannelKind::Work, &serde_json::json!({})).is_ok());
+        assert!(validate_settings(
+            ChannelKind::Work,
+            &serde_json::json!({ "thinking_interval_secs": 5 })
+        )
+        .is_ok());
+        assert!(validate_settings(
+            ChannelKind::Work,
+            &serde_json::json!({ "thinking_interval_secs": 86400 })
+        )
+        .is_ok());
+        for invalid in [
+            serde_json::json!({ "thinking_interval_secs": 0 }),
+            serde_json::json!({ "thinking_interval_secs": -5 }),
+            serde_json::json!({ "thinking_interval_secs": 86401 }),
+            serde_json::json!({ "thinking_interval_secs": "60" }),
+            serde_json::json!({ "thinking_interval_secs": 60.5 }),
+            serde_json::json!({ "unknown": 60 }),
+        ] {
+            assert!(
+                validate_settings(ChannelKind::Work, &invalid).is_err(),
+                "should reject {invalid}"
+            );
+        }
+        assert_eq!(
+            settings_fields(ChannelKind::Work),
+            vec!["thinking_interval_secs".to_string()]
+        );
     }
 
     #[test]

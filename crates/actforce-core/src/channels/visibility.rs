@@ -43,9 +43,23 @@ pub trait ChannelVisibility: Send + Sync {
         pool: &DbPool,
         identity_id: &str,
     ) -> anyhow::Result<Visibility>;
+
+    /// Delivery-time check for one channel event. Implementations backed by
+    /// dynamic membership should override this so live pushes see membership
+    /// changes immediately instead of waiting for the cached visible set.
+    async fn allows_channel(
+        &self,
+        pool: &DbPool,
+        identity_id: &str,
+        _is_admin: bool,
+        channel_id: &str,
+    ) -> anyhow::Result<bool> {
+        Ok(self.visible(pool, identity_id).await?.allows(channel_id))
+    }
 }
 
-/// v1 policy: workspace-wide visibility.
+/// Legacy workspace-wide policy (non-work channels remain workspace-visible
+/// under [`ParticipantVisibility`]).
 pub struct WorkspaceVisible;
 
 #[async_trait]
@@ -56,6 +70,46 @@ impl ChannelVisibility for WorkspaceVisible {
         _identity_id: &str,
     ) -> anyhow::Result<Visibility> {
         Ok(Visibility::All)
+    }
+}
+
+/// Default policy: non-work channels stay workspace-visible; work channels are
+/// visible only to their owner, stored human members and workspace admins.
+pub struct ParticipantVisibility;
+
+#[async_trait]
+impl ChannelVisibility for ParticipantVisibility {
+    async fn visible(
+        &self,
+        pool: &DbPool,
+        identity_id: &str,
+    ) -> anyhow::Result<Visibility> {
+        let is_admin = crate::channels::work::is_workspace_admin(pool, identity_id)
+            .await
+            .map_err(|error| anyhow::anyhow!(error))?;
+        let channels = crate::channels::store::list_channels(pool, true)
+            .await
+            .map_err(|error| anyhow::anyhow!(error))?;
+        let ids = channels
+            .into_iter()
+            .filter(|channel| {
+                crate::channels::work::channel_visible_to(channel, identity_id, is_admin)
+            })
+            .map(|channel| channel.id)
+            .collect();
+        Ok(Visibility::Only(ids))
+    }
+
+    async fn allows_channel(
+        &self,
+        pool: &DbPool,
+        identity_id: &str,
+        is_admin: bool,
+        channel_id: &str,
+    ) -> anyhow::Result<bool> {
+        crate::channels::work::can_view_work_channel(pool, identity_id, is_admin, channel_id)
+            .await
+            .map_err(|error| anyhow::anyhow!(error))
     }
 }
 
@@ -84,17 +138,34 @@ impl ThreadVisibility for InheritChannel {
         is_admin: bool,
         thread_id: &str,
     ) -> anyhow::Result<bool> {
-        let row: Option<(i64, String)> = sqlx::query_as(
-            "SELECT is_private, owner_identity_id FROM threads WHERE id = ?",
+        let row: Option<(String, i64, String)> = sqlx::query_as(
+            "SELECT channel_id, is_private, owner_identity_id FROM threads WHERE id = ?",
         )
         .bind(thread_id)
         .fetch_optional(pool)
         .await?;
 
         // A missing row means the thread was deleted: deliver the tombstone.
-        let Some((is_private, owner_identity_id)) = row else {
+        let Some((channel_id, is_private, owner_identity_id)) = row else {
             return Ok(true);
         };
+
+        // Work channels inherit participant visibility onto all their threads.
+        // Non-work channels keep the workspace-wide behavior.
+        if let Some(channel) = crate::channels::store::get_channel(pool, &channel_id).await? {
+            if channel.kind == crate::channels::models::ChannelKind::Work
+                && !crate::channels::work::can_view_channel(
+                    pool,
+                    &channel,
+                    identity_id,
+                    is_admin,
+                )
+                .await?
+            {
+                return Ok(false);
+            }
+        }
+
         if is_private == 0 || is_admin || owner_identity_id == identity_id {
             return Ok(true);
         }

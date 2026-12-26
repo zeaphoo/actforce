@@ -340,3 +340,133 @@ async fn unread_and_read_endpoints_agree() {
     let unread = server.get("/api/channels/unread", "ui_a").await;
     assert!(unread["channels"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removed_work_participant_stops_receiving_live_events_and_readd_recovers() {
+    use crate::channels::models::ChannelKind;
+    use crate::channels::store::{create_channel, NewChannel};
+
+    let server = spawn_server().await;
+    sqlx::query(
+        "INSERT INTO user_identities (id) VALUES ('ui_owner'), ('ui_bob'), ('ui_other')",
+    )
+    .execute(&server.pool)
+    .await
+    .unwrap();
+
+    let recipients = vec!["ui_bob".to_string()];
+    let (channel, _) = create_channel(
+        &server.pool,
+        NewChannel {
+            owner_identity_id: "ui_owner",
+            kind: ChannelKind::Work,
+            name: Some("work ws"),
+            icon: None,
+            icon_color: None,
+            topic: None,
+            position: 0,
+            recipients: &recipients,
+            settings: &json!({}),
+            agent: None,
+        },
+    )
+    .await
+    .unwrap();
+    let channel_id = channel.id;
+
+    let (mut owner, _) = connect(&server, "ui_owner", None).await;
+    let (mut bob, _) = connect(&server, "ui_bob", None).await;
+
+    let before_removal = server
+        .post(
+            &format!("/api/channels/{channel_id}/messages"),
+            "ui_owner",
+            json!({ "content": "visible before removal" }),
+        )
+        .await;
+    let before_id = before_removal["id"].as_str().unwrap();
+    let owner_frames = drain(&mut owner, Duration::from_millis(400)).await;
+    let bob_frames = drain(&mut bob, Duration::from_millis(400)).await;
+    assert!(message_ids(&owner_frames).contains(&before_id));
+    assert!(
+        message_ids(&bob_frames).contains(&before_id),
+        "participant receives work channel events before removal"
+    );
+
+    let response = reqwest::Client::new()
+        .delete(format!(
+            "{}/api/channels/{channel_id}/participants/ui_bob",
+            server.http
+        ))
+        .header("X-Identity-Id", "ui_owner")
+        .send()
+        .await
+        .expect("delete participant");
+    assert!(response.status().is_success(), "{}", response.text().await.unwrap());
+
+    let bob_removal_frames = drain(&mut bob, Duration::from_millis(400)).await;
+    assert!(
+        bob_removal_frames
+            .iter()
+            .all(|frame| frame["channel_id"] != channel_id.as_str()),
+        "removed participant must not receive the channel.update event: {bob_removal_frames:?}"
+    );
+    let _ = drain(&mut owner, Duration::from_millis(200)).await;
+
+    // Revoked immediately over REST as well.
+    let response = reqwest::Client::new()
+        .get(format!("{}/api/channels/{channel_id}", server.http))
+        .header("X-Identity-Id", "ui_bob")
+        .send()
+        .await
+        .expect("get channel after removal");
+    assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
+
+    let after_removal = server
+        .post(
+            &format!("/api/channels/{channel_id}/messages"),
+            "ui_owner",
+            json!({ "content": "hidden after removal" }),
+        )
+        .await;
+    let hidden_id = after_removal["id"].as_str().unwrap();
+    let owner_frames = drain(&mut owner, Duration::from_millis(400)).await;
+    let bob_frames = drain(&mut bob, Duration::from_millis(400)).await;
+    assert!(
+        message_ids(&owner_frames).contains(&hidden_id),
+        "owner still receives channel events"
+    );
+    assert!(
+        !message_ids(&bob_frames).contains(&hidden_id),
+        "old connection must not receive events after removal: {bob_frames:?}"
+    );
+
+    // Re-add on the same live connection: subsequent events are delivered.
+    let readded = server
+        .post(
+            &format!("/api/channels/{channel_id}/participants"),
+            "ui_owner",
+            json!({ "identity_id": "ui_bob" }),
+        )
+        .await;
+    assert_eq!(readded["identity_id"], "ui_bob");
+    assert_eq!(readded["role"], "member");
+    let _ = drain(&mut bob, Duration::from_millis(300)).await;
+    let _ = drain(&mut owner, Duration::from_millis(300)).await;
+
+    let restored = server
+        .post(
+            &format!("/api/channels/{channel_id}/messages"),
+            "ui_owner",
+            json!({ "content": "visible after re-add" }),
+        )
+        .await;
+    let restored_id = restored["id"].as_str().unwrap();
+    let bob_frames = drain(&mut bob, Duration::from_millis(400)).await;
+    assert!(
+        message_ids(&bob_frames).contains(&restored_id),
+        "re-added member receives live events again: {bob_frames:?}"
+    );
+    let owner_frames = drain(&mut owner, Duration::from_millis(400)).await;
+    assert!(message_ids(&owner_frames).contains(&restored_id));
+}

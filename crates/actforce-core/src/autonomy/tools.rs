@@ -316,6 +316,11 @@ impl AgentTool for ControlTool {
         _on_update: Arc<dyn Fn(quickpi_agent::types::ToolResultPartial) + Send + Sync>,
     ) -> Result<AgentToolResult, AgentError> {
         let controller = self.base.controller()?;
+        if !controller.interaction_control_allowed(&self.base.agent_id) {
+            return Err(AgentError::tool(
+                "permission denied: current chat sender is not allowed to control this agent",
+            ));
+        }
         let action = params
             .get("action")
             .or_else(|| params.get("command"))

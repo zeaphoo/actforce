@@ -45,9 +45,10 @@ pub use contract::{
     UpdateAutonomyRequirementsResponse, AUTONOMY_MANAGEMENT_CONTRACT_VERSION,
 };
 pub use controller::{
-    AutonomyController, AutonomyControllerConfig, AutonomyControllerError, AutonomySchedulerHandle,
-    ReceiveOutcome, RoleDispatchMode, RoleRunner, RoleTurn, RouteOutcome, SessionRoleRunner,
-    TickOutcome,
+    AutonomyAgentOptions, AutonomyController, AutonomyControllerConfig, AutonomyControllerError,
+    AutonomyExecutionObserver, AutonomySchedulerHandle, AutonomyStateObserver,
+    ExecutionRunFinished, ExecutionRunStarted, ReceiveOutcome, RoleDispatchMode, RoleRunner,
+    RoleTurn, RouteOutcome, SessionRoleRunner, TickOutcome,
 };
 pub use events::{new_event_id, AutonomyEvent, AutonomyEventKind};
 pub use journal::{
@@ -57,7 +58,7 @@ pub use journal::{
 pub use roles::{
     role_allowed_tools, role_system_prompt, AUTONOMY_CONTROL_TOOL,
     AUTONOMY_REQUEST_NOTIFICATION_TOOL, AUTONOMY_STATE_READ_TOOL, AUTONOMY_STATE_UPDATE_TOOL,
-    AUTONOMY_TOOL_NAMES,
+    AUTONOMY_TOOL_NAMES, AUTONOMY_OPTIONS_CUSTOM_TYPE,
 };
 pub use state::{
     now_iso, AutonomyActor, AutonomyAgent, AutonomyError, AutonomyPatch, AutonomyRole,

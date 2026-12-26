@@ -218,6 +218,7 @@ pub async fn create_case(
             owner_identity_id: new.owner_identity_id,
             name: new.subject,
             is_private: false,
+            locked: false,
             auto_archive_duration: 10080,
             settings: json!({}),
         },
@@ -495,6 +496,7 @@ pub(crate) async fn create_support_channel_for_test(pool: &DbPool, name: &str) -
             position: 0,
             recipients: &[],
             settings: &settings,
+            agent: None,
         },
     )
     .await

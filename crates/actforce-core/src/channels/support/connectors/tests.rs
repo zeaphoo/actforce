@@ -118,6 +118,7 @@ async fn email_connector_lifecycle_encrypts_and_redacts() {
             position: 0,
             recipients: &[],
             settings: &json!({}),
+            agent: None,
         },
     )
     .await
@@ -430,6 +431,7 @@ async fn one_connector_can_be_reused_by_several_channels() {
             position: 0,
             recipients: &[],
             settings: &json!({}),
+            agent: None,
         },
     )
     .await

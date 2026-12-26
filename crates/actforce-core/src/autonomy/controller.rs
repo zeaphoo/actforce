@@ -22,6 +22,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -58,6 +59,7 @@ const DEFAULT_MAX_CONSECUTIVE_FAILURES: u32 = 5;
 const DEFAULT_SCHEDULER_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const DEFAULT_THINKING_BACKOFF_FACTOR: u32 = 2;
 const MAX_EXECUTION_SUMMARY_CHARS: usize = 2000;
+const MAX_EXECUTION_RUN_SUMMARY_CHARS: usize = 4000;
 
 /// Controller-level error combining state, runtime and session errors.
 #[derive(Debug, Error)]
@@ -242,6 +244,22 @@ impl AutonomyControllerConfig {
     }
 }
 
+/// Shared per-agent defaults used when creating the three role sessions.
+///
+/// Channel configuration (`channels.agent`) maps onto this struct. `tools` is
+/// a further restriction on top of the role allow-list (it can never grant a
+/// role a tool its policy does not allow); `system_prompt` is appended to the
+/// role instructions in every wake prompt; `model` overrides the controller's
+/// default model row; `max_turns` is persisted as initial session metadata.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AutonomyAgentOptions {
+    pub system_prompt: Option<String>,
+    pub tools: Option<Vec<String>>,
+    pub model: Option<String>,
+    pub max_turns: Option<u32>,
+}
+
 /// How a controller turn should be delivered to the role session.
 /// Batch 2 only sends `Prompt`; later batches use `FollowUp` / `Steer` for
 /// adjustments while an execution turn is already running.
@@ -276,6 +294,53 @@ impl RoleTurn {
 #[async_trait]
 pub trait RoleRunner: Send + Sync {
     async fn run_turn(&self, turn: RoleTurn) -> Result<(), String>;
+}
+
+/// Observer invoked after a successful controller-authoritative state write.
+///
+/// The callback is synchronous and must stay cheap/non-blocking (for example,
+/// it may only schedule an asynchronous low-volume notification). It must never
+/// call back into controller state-writing APIs.
+pub trait AutonomyStateObserver: Send + Sync {
+    fn on_state_update(&self, agent_id: &str, state: &AutonomyState);
+}
+
+/// Snapshot delivered when an execution role turn starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionRunStarted {
+    pub agent_id: String,
+    pub channel_id: Option<String>,
+    pub run_id: String,
+    pub session_id: String,
+    pub directive: String,
+    pub started_at: String,
+    pub entry_start: usize,
+}
+
+/// Snapshot delivered when an execution role turn finishes (any outcome).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionRunFinished {
+    pub agent_id: String,
+    pub channel_id: Option<String>,
+    pub run_id: String,
+    pub session_id: String,
+    pub directive: String,
+    pub started_at: String,
+    pub entry_start: usize,
+    pub entry_end: usize,
+    /// One of `succeeded`, `failed`, `aborted`, `interrupted`.
+    pub status: String,
+    pub summary: String,
+    pub error: Option<String>,
+    pub finished_at: String,
+}
+
+/// Async observer notified before/after every execution role turn. It is
+/// isolated from the autonomy state observer and only observes execution runs.
+#[async_trait]
+pub trait AutonomyExecutionObserver: Send + Sync {
+    async fn on_execution_started(&self, run: ExecutionRunStarted);
+    async fn on_execution_finished(&self, run: ExecutionRunFinished);
 }
 
 /// Default runner: sends commands to the role's QuickPI session and waits for
@@ -418,19 +483,21 @@ impl RoleSlot {
 
 struct AutonomyAgentHandle {
     agent_id: String,
+    options: AutonomyAgentOptions,
     sessions: Mutex<HashMap<AutonomyRole, Arc<SessionRuntime>>>,
     slots: HashMap<AutonomyRole, Arc<RoleSlot>>,
     journal_ids: Mutex<AgentJournalIds>,
 }
 
 impl AutonomyAgentHandle {
-    fn new(agent_id: impl Into<String>) -> Self {
+    fn new(agent_id: impl Into<String>, options: AutonomyAgentOptions) -> Self {
         let mut slots = HashMap::new();
         for role in AutonomyRole::ALL {
             slots.insert(role, Arc::new(RoleSlot::new(role)));
         }
         Self {
             agent_id: agent_id.into(),
+            options,
             sessions: Mutex::new(HashMap::new()),
             slots,
             journal_ids: Mutex::new(AgentJournalIds::default()),
@@ -537,6 +604,19 @@ pub struct AutonomyController {
     journal_lock: Mutex<()>,
     tick_lock: Mutex<()>,
     agent_clocks: Mutex<HashMap<String, DateTime<Utc>>>,
+    /// Per-agent proactive thinking interval override (work channel settings).
+    /// Absent entries fall back to `config.thinking_min_interval`.
+    thinking_intervals: Mutex<HashMap<String, Duration>>,
+    /// Optional observer notified after successful state writes (work channel
+    /// state event projection).
+    state_observer: RwLock<Option<Arc<dyn AutonomyStateObserver>>>,
+    /// Optional observer notified before/after execution role runs (work
+    /// channel read-only execution records).
+    execution_observer: RwLock<Option<Arc<dyn AutonomyExecutionObserver>>>,
+    /// Whether the currently-running interaction turn may change goal/rules
+    /// or control the agent. Keyed by agent id; absent means allowed (legacy
+    /// non-work callers).
+    interaction_management_auth: Mutex<HashMap<String, bool>>,
 }
 
 impl AutonomyController {
@@ -572,6 +652,10 @@ impl AutonomyController {
             journal_lock: Mutex::new(()),
             tick_lock: Mutex::new(()),
             agent_clocks: Mutex::new(HashMap::new()),
+            thinking_intervals: Mutex::new(HashMap::new()),
+            state_observer: RwLock::new(None),
+            execution_observer: RwLock::new(None),
+            interaction_management_auth: Mutex::new(HashMap::new()),
         })
     }
 
@@ -594,7 +678,8 @@ impl AutonomyController {
         self: &Arc<Self>,
         agent_id: &str,
     ) -> Result<AutonomyState, AutonomyControllerError> {
-        self.create_agent_inner(agent_id, None).await
+        self.create_agent_inner(agent_id, None, AutonomyAgentOptions::default())
+            .await
     }
 
     /// Like [`Self::create_agent`] with an explicit working directory.
@@ -603,13 +688,24 @@ impl AutonomyController {
         agent_id: &str,
         cwd: &str,
     ) -> Result<AutonomyState, AutonomyControllerError> {
-        self.create_agent_inner(agent_id, Some(cwd)).await
+        self.create_agent_inner(agent_id, Some(cwd), AutonomyAgentOptions::default())
+            .await
+    }
+
+    /// Create an agent with shared per-agent role defaults (from `channels.agent`).
+    pub async fn create_agent_with_options(
+        self: &Arc<Self>,
+        agent_id: &str,
+        options: AutonomyAgentOptions,
+    ) -> Result<AutonomyState, AutonomyControllerError> {
+        self.create_agent_inner(agent_id, None, options).await
     }
 
     async fn create_agent_inner(
         self: &Arc<Self>,
         agent_id: &str,
         cwd_override: Option<&str>,
+        options: AutonomyAgentOptions,
     ) -> Result<AutonomyState, AutonomyControllerError> {
         AutonomyStateStore::validate_agent_id(agent_id)?;
         if self.store.exists(agent_id)? || self.agents.lock().contains_key(agent_id) {
@@ -617,27 +713,55 @@ impl AutonomyController {
         }
 
         let cwd = self.config.resolved_cwd(cwd_override);
-        let handle = Arc::new(AutonomyAgentHandle::new(agent_id));
+        let handle = Arc::new(AutonomyAgentHandle::new(agent_id, options.clone()));
         let mut sessions = RoleSessions::default();
+        let mut created_sessions: Vec<Arc<SessionRuntime>> = Vec::new();
+        let model_row_id = options
+            .model
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .or(self.config.model_row_id.as_deref());
 
+        let mut session_result: Result<(), AutonomyControllerError> = Ok(());
         for role in AutonomyRole::ALL {
             let name = format!("Autonomy {agent_id} {}", role.as_str());
-            let runtime = self
+            let runtime = match self
                 .registry
                 .create_session(
                     &cwd,
-                    self.config.model_row_id.as_deref(),
+                    model_row_id,
                     Some("quickpi"),
                     self.config.thinking_for(role),
                     None,
                     Some(&name),
                     None,
                 )
-                .await?;
-            roles::append_role_entry(&runtime.path, agent_id, role)
+                .await
+            {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    session_result = Err(error.into());
+                    break;
+                }
+            };
+            created_sessions.push(Arc::clone(&runtime));
+            let setup = (|| -> Result<(), AutonomyControllerError> {
+                roles::append_role_entry(&runtime.path, agent_id, role)
+                    .map_err(|error| AutonomyControllerError::Session(error.to_string()))?;
+                roles::append_agent_options(&runtime.path, &options)
+                    .map_err(|error| AutonomyControllerError::Session(error.to_string()))?;
+                roles::append_role_tool_selection_with_tools(
+                    &runtime.path,
+                    role,
+                    options.tools.as_deref(),
+                )
                 .map_err(|error| AutonomyControllerError::Session(error.to_string()))?;
-            roles::append_role_tool_selection(&runtime.path, role)
-                .map_err(|error| AutonomyControllerError::Session(error.to_string()))?;
+                Ok(())
+            })();
+            if let Err(error) = setup {
+                session_result = Err(error);
+                break;
+            }
             tracing::debug!(
                 agent_id = %agent_id,
                 role = role.as_str(),
@@ -648,6 +772,10 @@ impl AutonomyController {
             sessions.set(role, Some(runtime.id.clone()));
             handle.set_session(role, runtime);
         }
+        if let Err(error) = session_result {
+            cleanup_created_sessions(&self.registry, &created_sessions);
+            return Err(error);
+        }
 
         let now = now_iso();
         let mut state = AutonomyState::new(agent_id);
@@ -657,7 +785,10 @@ impl AutonomyController {
         state.updated_at = now;
         state.revision = 0;
 
-        self.store.create(&state)?;
+        if let Err(error) = self.store.create(&state) {
+            cleanup_created_sessions(&self.registry, &created_sessions);
+            return Err(error.into());
+        }
         self.agents
             .lock()
             .insert(agent_id.to_string(), Arc::clone(&handle));
@@ -697,12 +828,25 @@ impl AutonomyController {
             return Ok(state);
         }
 
-        let handle = Arc::new(AutonomyAgentHandle::new(agent_id));
+        let mut loaded_options: Option<AutonomyAgentOptions> = None;
+        let mut sessions = Vec::new();
         for role in AutonomyRole::ALL {
             if let Some(session_id) = state.sessions.get(role) {
                 let runtime = self.registry.open_by_id(session_id)?;
-                handle.set_session(role, runtime);
+                if loaded_options.is_none() {
+                    if let Ok(session) = crate::sessions::read_session(&runtime.path) {
+                        loaded_options = roles::agent_options_from_entries(&session.entries);
+                    }
+                }
+                sessions.push((role, runtime));
             }
+        }
+        let handle = Arc::new(AutonomyAgentHandle::new(
+            agent_id,
+            loaded_options.unwrap_or_default(),
+        ));
+        for (role, runtime) in sessions {
+            handle.set_session(role, runtime);
         }
         let journal = self.store.load_controller_journal(agent_id)?;
         self.restore_handle_journal(&handle, journal);
@@ -893,6 +1037,74 @@ impl AutonomyController {
         Ok(self.store.load(agent_id)?)
     }
 
+    /// Shared per-agent role defaults currently loaded for an agent.
+    pub fn agent_options(&self, agent_id: &str) -> Option<AutonomyAgentOptions> {
+        self.agents
+            .lock()
+            .get(agent_id)
+            .map(|handle| handle.options.clone())
+    }
+
+    /// Remove a controller-managed agent and its role sessions/state.
+    ///
+    /// Used for rollback when a work channel creation fails after the agent
+    /// was created, or for future unbind/delete flows. Only this agent's
+    /// state, journal, runtime handles and session files are touched.
+    pub fn remove_agent(
+        self: &Arc<Self>,
+        agent_id: &str,
+    ) -> Result<bool, AutonomyControllerError> {
+        let handle = self.agents.lock().remove(agent_id);
+        let mut session_paths = HashSet::new();
+        let mut session_ids = HashSet::new();
+        if let Some(handle) = handle.as_ref() {
+            for role in AutonomyRole::ALL {
+                if let Some(runtime) = handle.session(role) {
+                    session_ids.insert(runtime.id.clone());
+                    session_paths.insert(runtime.path.clone());
+                }
+            }
+        }
+        if let Ok(state) = self.store.load(agent_id) {
+            for role in AutonomyRole::ALL {
+                if let Some(session_id) = state.sessions.get(role) {
+                    if let Some(path) =
+                        crate::sessions::resolve_session_path(&self.registry.session_config, session_id)
+                    {
+                        session_paths.insert(path);
+                    }
+                    session_ids.insert(session_id.to_string());
+                }
+            }
+        }
+        for session_id in &session_ids {
+            self.registry.remove(session_id);
+        }
+        for path in &session_paths {
+            if path.is_file() {
+                if let Err(error) = std::fs::remove_file(path) {
+                    tracing::warn!(
+                        error = %error,
+                        agent_id = %agent_id,
+                        path = %path.display(),
+                        "failed to remove autonomy role session file during cleanup"
+                    );
+                }
+            }
+        }
+        let removed = self.store.delete(agent_id)?;
+        self.registry.unregister_autonomy_controller(agent_id);
+        self.metrics.lock().remove(agent_id);
+        self.agent_clocks.lock().remove(agent_id);
+        self.thinking_intervals.lock().remove(agent_id);
+        {
+            let mut seen = self.seen_message_ids.lock();
+            let prefix = format!("{agent_id}\0");
+            seen.retain(|key| !key.starts_with(&prefix));
+        }
+        Ok(removed)
+    }
+
     /// Persisted session id for one role.
     pub fn session_id(
         &self,
@@ -1057,6 +1269,103 @@ impl AutonomyController {
         self.output_adapter.read().clone()
     }
 
+    /// Install (or replace) the observer notified after successful state writes.
+    pub fn set_state_observer(&self, observer: Arc<dyn AutonomyStateObserver>) {
+        *self.state_observer.write() = Some(observer);
+    }
+
+    pub fn clear_state_observer(&self) {
+        *self.state_observer.write() = None;
+    }
+
+    fn notify_state_update(&self, agent_id: &str, state: &AutonomyState) {
+        let observer = self.state_observer.read().clone();
+        if let Some(observer) = observer {
+            observer.on_state_update(agent_id, state);
+        }
+    }
+
+    /// Install (or replace) the observer notified around execution role runs.
+    pub fn set_execution_observer(&self, observer: Arc<dyn AutonomyExecutionObserver>) {
+        *self.execution_observer.write() = Some(observer);
+    }
+
+    pub fn clear_execution_observer(&self) {
+        *self.execution_observer.write() = None;
+    }
+
+    async fn notify_execution_started(&self, run: ExecutionRunStarted) {
+        let observer = self.execution_observer.read().clone();
+        if let Some(observer) = observer {
+            observer.on_execution_started(run).await;
+        }
+    }
+
+    async fn notify_execution_finished(&self, run: ExecutionRunFinished) {
+        let observer = self.execution_observer.read().clone();
+        if let Some(observer) = observer {
+            observer.on_execution_finished(run).await;
+        }
+    }
+
+    /// Per-agent thinking interval override, if one has been configured.
+    pub fn thinking_interval(&self, agent_id: &str) -> Option<Duration> {
+        self.thinking_intervals
+            .lock()
+            .get(agent_id)
+            .copied()
+    }
+
+    /// Effective base thinking interval for an agent (override or config min).
+    pub fn effective_thinking_interval(&self, agent_id: &str) -> Duration {
+        self.thinking_interval(agent_id)
+            .unwrap_or(self.config.thinking_min_interval)
+    }
+
+    /// Configure a per-agent proactive thinking interval (for example from
+    /// `channels.settings.thinking_interval_secs`). Existing agents without an
+    /// override keep the global config default. When the agent is currently
+    /// active with a non-empty goal, its `next_think_at` is rescheduled so the
+    /// new cadence takes effect immediately; paused/stopped/goal-less agents
+    /// are not woken. Returns an error for unknown agents.
+    pub fn set_thinking_interval(
+        &self,
+        agent_id: &str,
+        interval: Duration,
+    ) -> Result<(), AutonomyControllerError> {
+        // Validate the agent exists before mutating the in-memory override.
+        let _state = self.store.load(agent_id)?;
+        let interval = interval.max(Duration::from_millis(1));
+        self.thinking_intervals
+            .lock()
+            .insert(agent_id.to_string(), interval);
+        // Reuses the shared schedule logic: active + goal schedules from
+        // effective now using the new interval; inactive/goal-less clears any
+        // stale schedule without waking a role.
+        self.reschedule_next_thinking(agent_id);
+        Ok(())
+    }
+
+    /// Configure the per-agent proactive thinking interval WITHOUT
+    /// rescheduling an existing `next_think_at`.
+    ///
+    /// Restart recovery uses this to restore the channel's configured cadence
+    /// while preserving a persisted future wake-up timestamp. If an active
+    /// goal-bearing agent has no schedule yet, [`Self::recover_agent`]'s
+    /// `ensure_active_thinking_schedule` will create one using this interval.
+    pub fn restore_thinking_interval(
+        &self,
+        agent_id: &str,
+        interval: Duration,
+    ) -> Result<(), AutonomyControllerError> {
+        let _state = self.store.load(agent_id)?;
+        let interval = interval.max(Duration::from_millis(1));
+        self.thinking_intervals
+            .lock()
+            .insert(agent_id.to_string(), interval);
+        Ok(())
+    }
+
     /// Normalize a raw external payload through the configured input adapter
     /// and submit it to the interaction role. Invalid/duplicate messages never
     /// touch thinking/execution queues.
@@ -1162,6 +1471,74 @@ impl AutonomyController {
                 Err(error)
             }
         }
+    }
+
+    /// Clear stale dedupe/journal/queue state for one external input message
+    /// so a later recovery replay can deliver it again.
+    ///
+    /// Used only for unanswered channel messages after restart: removes the
+    /// `(agent_id, message_id)` dedupe marker, the deterministic
+    /// `input:<agent>:<message>` event id from the seen/journal sets, and any
+    /// still-pending copy of that event. Other messages are untouched. Returns
+    /// whether anything was removed.
+    pub fn forget_input_message(
+        self: &Arc<Self>,
+        agent_id: &str,
+        message_id: &str,
+    ) -> Result<bool, AutonomyControllerError> {
+        let message_id = message_id.trim();
+        if message_id.is_empty() {
+            return Ok(false);
+        }
+        let handle = self.ensure_handle(agent_id)?;
+        let dedup_key = format!("{agent_id}\0{message_id}");
+        let event_id = format!("input:{agent_id}:{message_id}");
+        let mut changed = false;
+        if self.seen_message_ids.lock().remove(&dedup_key) {
+            changed = true;
+        }
+        if self.seen_events.lock().remove(&event_id) {
+            changed = true;
+        }
+        {
+            let mut ids = handle.journal_ids.lock();
+            let accepted_before = ids.accepted_message_ids.len();
+            let processed_before = ids.processed_event_ids.len();
+            remove_id(&mut ids.accepted_message_ids, message_id);
+            remove_id(&mut ids.processed_event_ids, &event_id);
+            if ids.accepted_message_ids.len() != accepted_before
+                || ids.processed_event_ids.len() != processed_before
+            {
+                changed = true;
+            }
+        }
+        for role in AutonomyRole::ALL {
+            let slot = handle.slot(role);
+            let mut queue = slot.state.lock();
+            let before =
+                queue.events.len() + queue.in_flight.len() + queue.adjustments.len();
+            queue.events.retain(|event| event.event_id != event_id);
+            queue
+                .in_flight
+                .retain(|event| event.event_id != event_id);
+            queue
+                .adjustments
+                .retain(|event| event.event_id != event_id);
+            if queue.events.len() + queue.in_flight.len() + queue.adjustments.len() != before {
+                changed = true;
+            }
+        }
+        if changed {
+            self.persist_handle_journal(&handle);
+            tracing::info!(
+                agent_id,
+                event_type = "input.message",
+                message_id,
+                status = "forgotten",
+                "autonomy input dedupe cleared for recovery replay"
+            );
+        }
+        Ok(changed)
     }
 
     /// Deterministic scheduler tick across all known agents. Intended for
@@ -1324,13 +1701,15 @@ impl AutonomyController {
             patch.clone(),
             STATE_UPDATE_RETRY_ATTEMPTS,
         )?;
-        if patch.goal.is_some() && saved.goal.trim().is_empty() {
+        let mut result = saved;
+        if patch.goal.is_some() && result.goal.trim().is_empty() {
             self.clear_thinking_state(agent_id);
             if let Ok(latest) = self.store.load(agent_id) {
-                return Ok(latest);
+                result = latest;
             }
         }
-        Ok(saved)
+        self.notify_state_update(agent_id, &result);
+        Ok(result)
     }
 
     /// Apply a role update after the store's permission + revision checks, then
@@ -1342,6 +1721,18 @@ impl AutonomyController {
         role: AutonomyRole,
         patch: AutonomyPatch,
     ) -> Result<AutonomyState, AutonomyControllerError> {
+        if role == AutonomyRole::Interaction
+            && (patch.goal.is_some() || patch.rules.is_some())
+            && !self.interaction_management_allowed(agent_id)
+        {
+            let field = if patch.goal.is_some() { "goal" } else { "rules" };
+            return Err(AutonomyControllerError::State(
+                AutonomyError::PermissionDenied {
+                    actor: "interaction".to_string(),
+                    field: field.to_string(),
+                },
+            ));
+        }
         let saved = self.store.apply_role_update_with_retry(
             agent_id,
             role,
@@ -1356,7 +1747,68 @@ impl AutonomyController {
                 result = latest;
             }
         }
+        self.notify_state_update(agent_id, &result);
         Ok(result)
+    }
+
+    /// Controller-authoritative requirement update used by authenticated channel
+    /// control APIs. Unlike [`Self::apply_role_update`] this is not gated by the
+    /// current interaction turn's management authorization. Optional
+    /// `expected_revision` enforces optimistic concurrency atomically against
+    /// the persisted state; on mismatch nothing is written and
+    /// [`AutonomyError::RevisionConflict`] is returned. Waking thinking reuses
+    /// the same `requirement.updated` routing as interaction updates.
+    pub fn apply_requirements_update(
+        self: &Arc<Self>,
+        agent_id: &str,
+        patch: AutonomyPatch,
+        expected_revision: Option<u64>,
+    ) -> Result<AutonomyState, AutonomyControllerError> {
+        let saved = self.store.update_with_retry(
+            agent_id,
+            STATE_UPDATE_RETRY_ATTEMPTS,
+            |state| {
+                if let Some(expected) = expected_revision {
+                    if state.revision != expected {
+                        return Err(AutonomyError::RevisionConflict {
+                            expected,
+                            current: state.revision,
+                        });
+                    }
+                }
+                state.apply_update(AutonomyActor::Controller, patch.clone())
+            },
+        )?;
+        self.dispatch_events_for_update(
+            agent_id,
+            AutonomyRole::Interaction,
+            &patch,
+            &saved,
+        );
+        let mut result = saved;
+        if patch.goal.is_some() && result.goal.trim().is_empty() {
+            self.clear_thinking_state(agent_id);
+            if let Ok(latest) = self.store.load(agent_id) {
+                result = latest;
+            }
+        }
+        self.notify_state_update(agent_id, &result);
+        Ok(result)
+    }
+
+    /// Whether the current interaction turn's triggering message is allowed to
+    /// change management configuration (goal/rules/control). Defaults to true
+    /// when no work-channel authorization metadata was supplied.
+    pub fn interaction_control_allowed(&self, agent_id: &str) -> bool {
+        self.interaction_management_allowed(agent_id)
+    }
+
+    fn interaction_management_allowed(&self, agent_id: &str) -> bool {
+        self.interaction_management_auth
+            .lock()
+            .get(agent_id)
+            .copied()
+            .unwrap_or(true)
     }
 
     fn clear_thinking_state(&self, agent_id: &str) {
@@ -1919,6 +2371,7 @@ impl AutonomyController {
                 }
             }
             self.persist_handle_journal(handle);
+            self.notify_state_update(&handle.agent_id, &result);
             Ok(result)
         } else {
             for role in [AutonomyRole::Interaction, AutonomyRole::Thinking, AutonomyRole::Execution]
@@ -1927,6 +2380,7 @@ impl AutonomyController {
             }
             let latest = self.ensure_active_thinking_schedule(&handle.agent_id)?;
             self.persist_handle_journal(handle);
+            self.notify_state_update(&handle.agent_id, &latest);
             Ok(latest)
         }
     }
@@ -1936,14 +2390,24 @@ impl AutonomyController {
         agent_id: &str,
     ) -> Result<AutonomyState, AutonomyControllerError> {
         let state = self.store.load(agent_id)?;
-        if state.status != AutonomyStatus::Active || state.goal.trim().is_empty() {
+        if state.status != AutonomyStatus::Active {
+            return Ok(state);
+        }
+        if state.goal.trim().is_empty() {
+            // Active without a goal stays idle: never keep a stale schedule.
+            if state.next_think_at.is_some() {
+                return self.apply_controller_update(
+                    agent_id,
+                    AutonomyPatch::new().next_think_at(None::<String>),
+                );
+            }
             return Ok(state);
         }
         if state.next_think_at.is_some() {
             return Ok(state);
         }
         let failures = self.backoff_failure_count(agent_id);
-        let interval = self.compute_backoff_interval(failures);
+        let interval = self.compute_backoff_interval_for(agent_id, failures);
         let base = self.effective_now(agent_id);
         let delta = chrono::Duration::from_std(interval)
             .unwrap_or_else(|_| chrono::Duration::seconds(30));
@@ -2196,11 +2660,12 @@ impl AutonomyController {
         let result = async {
             let session = self.role_session(&handle.agent_id, AutonomyRole::Execution)?;
             let state = self.store.load(&handle.agent_id)?;
-            let prompt = roles::build_wake_prompt(
+            let prompt = roles::build_wake_prompt_with_extra(
                 AutonomyRole::Execution,
                 &handle.agent_id,
                 &state,
                 std::slice::from_ref(&event),
+                handle.options.system_prompt.as_deref(),
             );
             let turn = RoleTurn {
                 agent_id: handle.agent_id.clone(),
@@ -2336,7 +2801,28 @@ impl AutonomyController {
                 status = "started",
                 "autonomy role turn started"
             );
-            let prompt = roles::build_wake_prompt(role, &handle.agent_id, &state, &batch);
+            let prompt = roles::build_wake_prompt_with_extra(
+                role,
+                &handle.agent_id,
+                &state,
+                &batch,
+                handle.options.system_prompt.as_deref(),
+            );
+            let execution_run = if role == AutonomyRole::Execution {
+                let run = ExecutionRunStarted {
+                    agent_id: handle.agent_id.clone(),
+                    channel_id: state.channel_id.clone(),
+                    run_id: format!("run_{}", uuid::Uuid::new_v4()),
+                    session_id: session.id.clone(),
+                    directive: execution_directive_summary(&state, &batch),
+                    started_at: now_iso(),
+                    entry_start: start_entry_count,
+                };
+                self.notify_execution_started(run.clone()).await;
+                Some(run)
+            } else {
+                None
+            };
             let turn = RoleTurn {
                 agent_id: handle.agent_id.clone(),
                 role,
@@ -2345,7 +2831,20 @@ impl AutonomyController {
                 prompt,
                 mode: RoleDispatchMode::Prompt,
             };
+            let interaction_auth_guard = if role == AutonomyRole::Interaction {
+                let allowed = interaction_management_allowed_for_batch(&batch);
+                self.interaction_management_auth
+                    .lock()
+                    .insert(handle.agent_id.clone(), allowed);
+                Some(InteractionAuthGuard {
+                    map: &self.interaction_management_auth,
+                    agent_id: handle.agent_id.clone(),
+                })
+            } else {
+                None
+            };
             let run_result = self.runner.run_turn(turn).await;
+            drop(interaction_auth_guard);
             match &run_result {
                 Ok(()) => tracing::info!(
                     agent_id = %handle.agent_id,
@@ -2397,13 +2896,18 @@ impl AutonomyController {
                     self.finish_thinking_turn(&handle, run_result.is_ok());
                 }
                 AutonomyRole::Execution => {
+                    let run = execution_run
+                        .as_ref()
+                        .expect("execution run context exists for execution role");
                     self.finish_execution_turn(
                         &handle,
                         &session.path,
                         start_entry_count,
                         &run_result,
                         &state,
-                    );
+                        run,
+                    )
+                    .await;
                 }
             }
             {
@@ -2485,7 +2989,8 @@ impl AutonomyController {
                         message_id.clone(),
                         text,
                     )
-                    .with_event_id(event.event_id.clone());
+                    .with_event_id(event.event_id.clone())
+                    .with_agent_id(handle.agent_id.clone());
                     if let Some(conversation_id) =
                         payload_str(event, "conversationId").or_else(|| payload_str(event, "conversation_id"))
                     {
@@ -2527,7 +3032,8 @@ impl AutonomyController {
                         format!("out:{}", event.event_id),
                         text,
                     )
-                    .with_event_id(event.event_id.clone());
+                    .with_event_id(event.event_id.clone())
+                    .with_agent_id(handle.agent_id.clone());
                     if let Some(conversation_id) =
                         payload_str(event, "conversationId").or_else(|| payload_str(event, "conversation_id"))
                     {
@@ -2602,7 +3108,7 @@ impl AutonomyController {
         };
         if state.status == AutonomyStatus::Active && !state.goal.trim().is_empty() {
             let failures = self.backoff_failure_count(agent_id);
-            let interval = self.compute_backoff_interval(failures);
+            let interval = self.compute_backoff_interval_for(agent_id, failures);
             let base = self.effective_now(agent_id);
             let delta = chrono::Duration::from_std(interval)
                 .unwrap_or_else(|_| chrono::Duration::seconds(30));
@@ -2636,13 +3142,14 @@ impl AutonomyController {
         }
     }
 
-    fn finish_execution_turn(
+    async fn finish_execution_turn(
         self: &Arc<Self>,
         handle: &Arc<AutonomyAgentHandle>,
         session_path: &Path,
         start_entry_count: usize,
         run_result: &Result<(), String>,
         pre_state: &AutonomyState,
+        run: &ExecutionRunStarted,
     ) {
         let agent_id = &handle.agent_id;
         let current = match self.store.load(agent_id) {
@@ -2655,6 +3162,28 @@ impl AutonomyController {
                     status = "failed",
                     "failed to load state after execution turn"
                 );
+                let finished = ExecutionRunFinished {
+                    agent_id: run.agent_id.clone(),
+                    channel_id: run.channel_id.clone(),
+                    run_id: run.run_id.clone(),
+                    session_id: run.session_id.clone(),
+                    directive: run.directive.clone(),
+                    started_at: run.started_at.clone(),
+                    entry_start: run.entry_start,
+                    entry_end: session_entry_count(session_path),
+                    status: "failed".to_string(),
+                    summary: truncate_chars(
+                        &final_assistant_text(session_path, start_entry_count)
+                            .map(|text| text.trim().to_string())
+                            .unwrap_or_default(),
+                        MAX_EXECUTION_RUN_SUMMARY_CHARS,
+                    ),
+                    error: Some(format!(
+                        "failed to load state after execution turn: {error}"
+                    )),
+                    finished_at: now_iso(),
+                };
+                self.notify_execution_finished(finished).await;
                 return;
             }
         };
@@ -2738,6 +3267,16 @@ impl AutonomyController {
             }
             self.reschedule_next_thinking(agent_id);
             self.persist_journal(agent_id);
+            let post_state = self.store.load(agent_id).unwrap_or_else(|_| current.clone());
+            let finished = execution_run_finished(
+                run,
+                run_result,
+                &post_state,
+                aborted_by_stop,
+                session_path,
+                start_entry_count,
+            );
+            self.notify_execution_finished(finished).await;
             return;
         }
 
@@ -2763,6 +3302,16 @@ impl AutonomyController {
             self.reschedule_next_thinking(agent_id);
         }
         self.persist_journal(agent_id);
+        let post_state = self.store.load(agent_id).unwrap_or_else(|_| current.clone());
+        let finished = execution_run_finished(
+            run,
+            run_result,
+            &post_state,
+            aborted_by_stop,
+            session_path,
+            start_entry_count,
+        );
+        self.notify_execution_finished(finished).await;
     }
 
     fn record_execution_outcome(&self, agent_id: &str, status: ExecutionStatus) {
@@ -2787,10 +3336,10 @@ impl AutonomyController {
             .unwrap_or(0)
     }
 
-    fn compute_backoff_interval(&self, failures: u32) -> Duration {
+    fn compute_backoff_interval_for(&self, agent_id: &str, failures: u32) -> Duration {
         let base = self
-            .config
-            .thinking_min_interval
+            .thinking_interval(agent_id)
+            .unwrap_or(self.config.thinking_min_interval)
             .max(Duration::from_millis(1));
         let max = self.config.thinking_max_interval.max(base);
         if failures == 0 {
@@ -2934,6 +3483,40 @@ fn dispatch_mode_for_event(event: &AutonomyEvent) -> RoleDispatchMode {
     }
 }
 
+struct InteractionAuthGuard<'a> {
+    map: &'a Mutex<HashMap<String, bool>>,
+    agent_id: String,
+}
+
+impl Drop for InteractionAuthGuard<'_> {
+    fn drop(&mut self) {
+        self.map.lock().remove(&self.agent_id);
+    }
+}
+
+fn interaction_management_allowed_for_batch(batch: &[AutonomyEvent]) -> bool {
+    for event in batch {
+        if event.kind != AutonomyEventKind::InputMessage {
+            continue;
+        }
+        let payload = &event.payload;
+        let flag = payload
+            .get("metadata")
+            .and_then(|metadata| {
+                metadata
+                    .get("canManage")
+                    .or_else(|| metadata.get("can_manage"))
+            })
+            .or_else(|| payload.get("canManage"))
+            .or_else(|| payload.get("can_manage"))
+            .and_then(Value::as_bool);
+        if flag == Some(false) {
+            return false;
+        }
+    }
+    true
+}
+
 fn event_payload_message_id(event: &AutonomyEvent) -> Option<String> {
     payload_str(event, "messageId").or_else(|| payload_str(event, "message_id"))
 }
@@ -2946,6 +3529,90 @@ fn payload_str(event: &AutonomyEvent, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
+}
+
+fn execution_directive_summary(state: &AutonomyState, batch: &[AutonomyEvent]) -> String {
+    let from_state = state.execution.directive.trim();
+    if !from_state.is_empty() {
+        return truncate_chars(from_state, MAX_EXECUTION_RUN_SUMMARY_CHARS);
+    }
+    batch
+        .iter()
+        .map(|event| event.summary.trim())
+        .find(|summary| !summary.is_empty())
+        .map(|summary| truncate_chars(summary, MAX_EXECUTION_RUN_SUMMARY_CHARS))
+        .unwrap_or_else(|| "execution".to_string())
+}
+
+fn execution_run_finished(
+    run: &ExecutionRunStarted,
+    run_result: &Result<(), String>,
+    post_state: &AutonomyState,
+    aborted_by_stop: bool,
+    session_path: &Path,
+    start_entry_count: usize,
+) -> ExecutionRunFinished {
+    let run_aborted = matches!(
+        run_result,
+        Err(error) if error.to_ascii_lowercase().contains("aborted")
+    );
+    let stopped = aborted_by_stop || post_state.status == AutonomyStatus::Stopped;
+    let execution_status = post_state.execution.status;
+    let status = if stopped || run_aborted {
+        "aborted"
+    } else if run_result.is_err()
+        || matches!(
+            execution_status,
+            ExecutionStatus::Failed
+                | ExecutionStatus::Blocked
+                | ExecutionStatus::Running
+                | ExecutionStatus::Pending
+        )
+    {
+        "failed"
+    } else {
+        "succeeded"
+    };
+
+    let state_result = post_state.execution.result.trim();
+    let assistant_text = final_assistant_text(session_path, start_entry_count)
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty());
+    let summary_source = if !state_result.is_empty() {
+        state_result.to_string()
+    } else {
+        assistant_text.unwrap_or_default()
+    };
+    let summary = truncate_chars(&summary_source, MAX_EXECUTION_RUN_SUMMARY_CHARS);
+
+    let mut error_text = post_state.execution.error.trim().to_string();
+    if error_text.is_empty() {
+        if let Err(error) = run_result {
+            if !error.trim().is_empty() {
+                error_text = error.trim().to_string();
+            }
+        }
+    }
+    let error = if error_text.is_empty() {
+        None
+    } else {
+        Some(truncate_chars(&error_text, MAX_EXECUTION_RUN_SUMMARY_CHARS))
+    };
+
+    ExecutionRunFinished {
+        agent_id: run.agent_id.clone(),
+        channel_id: run.channel_id.clone(),
+        run_id: run.run_id.clone(),
+        session_id: run.session_id.clone(),
+        directive: run.directive.clone(),
+        started_at: run.started_at.clone(),
+        entry_start: run.entry_start,
+        entry_end: session_entry_count(session_path),
+        status: status.to_string(),
+        summary,
+        error,
+        finished_at: now_iso(),
+    }
 }
 
 fn session_entry_count(path: &Path) -> usize {
@@ -3019,6 +3686,18 @@ fn execution_self_settled(before: &ExecutionState, after: &ExecutionState) -> bo
         ExecutionStatus::Completed | ExecutionStatus::Failed | ExecutionStatus::Blocked
     );
     terminal || result_changed || error_changed || blocked_changed || reason_changed
+}
+
+fn cleanup_created_sessions(
+    registry: &AgentRegistry,
+    sessions: &[Arc<SessionRuntime>],
+) {
+    for runtime in sessions {
+        registry.remove(&runtime.id);
+        if runtime.path.is_file() {
+            let _ = std::fs::remove_file(&runtime.path);
+        }
+    }
 }
 
 fn parse_datetime(value: &str) -> Option<DateTime<Utc>> {
@@ -4427,6 +5106,157 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[derive(Default)]
+    struct RecordingExecutionObserver {
+        started: parking_lot::Mutex<Vec<ExecutionRunStarted>>,
+        finished: parking_lot::Mutex<Vec<ExecutionRunFinished>>,
+    }
+
+    impl RecordingExecutionObserver {
+        fn started(&self) -> Vec<ExecutionRunStarted> {
+            self.started.lock().clone()
+        }
+
+        fn finished(&self) -> Vec<ExecutionRunFinished> {
+            self.finished.lock().clone()
+        }
+    }
+
+    #[async_trait]
+    impl AutonomyExecutionObserver for RecordingExecutionObserver {
+        async fn on_execution_started(&self, run: ExecutionRunStarted) {
+            self.started.lock().push(run);
+        }
+
+        async fn on_execution_finished(&self, run: ExecutionRunFinished) {
+            self.finished.lock().push(run);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn execution_observer_pairs_runs_and_classifies_outcomes() {
+        // Successful run.
+        let temp = tempfile::tempdir().unwrap();
+        let env = setup_env(
+            &temp,
+            text_script(|_| "unused".to_string()),
+            |config| config.with_event_batch_window(Duration::from_millis(5)),
+            Some(ScriptedRunner::new(false, false)),
+        )
+        .await;
+        let observer = Arc::new(RecordingExecutionObserver::default());
+        env.controller
+            .set_execution_observer(Arc::clone(&observer) as Arc<dyn AutonomyExecutionObserver>);
+        env.controller.create_agent("agent-exec-ok").await.unwrap();
+        env.controller
+            .apply_controller_update(
+                "agent-exec-ok",
+                AutonomyPatch::new().channel_id("ch-ok"),
+            )
+            .unwrap();
+        let session_id = env
+            .controller
+            .session_id("agent-exec-ok", AutonomyRole::Execution)
+            .unwrap()
+            .unwrap();
+        env.controller
+            .route_event(
+                "agent-exec-ok",
+                AutonomyEvent::execution_directive("thinking", "exec directive ok"),
+            )
+            .unwrap();
+        assert!(
+            wait_until(Duration::from_secs(5), || !observer.finished().is_empty()).await
+        );
+        let started = observer.started();
+        let finished = observer.finished();
+        assert_eq!(started.len(), 1);
+        assert_eq!(finished.len(), 1);
+        let start = &started[0];
+        let finish = &finished[0];
+        assert_eq!(start.run_id, finish.run_id);
+        assert_eq!(start.agent_id, "agent-exec-ok");
+        assert_eq!(start.channel_id.as_deref(), Some("ch-ok"));
+        assert_eq!(start.session_id, session_id);
+        assert_eq!(start.directive, "exec directive ok");
+        assert_eq!(finish.status, "succeeded");
+        assert_eq!(finish.error, None);
+        assert!(finish.entry_end >= finish.entry_start);
+        assert!(!finish.run_id.is_empty());
+
+        // Failed run.
+        let temp = tempfile::tempdir().unwrap();
+        let env = setup_env(
+            &temp,
+            text_script(|_| "unused".to_string()),
+            |config| config.with_event_batch_window(Duration::from_millis(5)),
+            Some(ScriptedRunner::new(false, true)),
+        )
+        .await;
+        let observer = Arc::new(RecordingExecutionObserver::default());
+        env.controller
+            .set_execution_observer(Arc::clone(&observer) as Arc<dyn AutonomyExecutionObserver>);
+        env.controller.create_agent("agent-exec-fail").await.unwrap();
+        env.controller
+            .route_event(
+                "agent-exec-fail",
+                AutonomyEvent::execution_directive("thinking", "exec directive fail"),
+            )
+            .unwrap();
+        assert!(
+            wait_until(Duration::from_secs(5), || !observer.finished().is_empty()).await
+        );
+        assert_eq!(observer.started().len(), 1);
+        let failed = &observer.finished()[0];
+        assert_eq!(failed.status, "failed");
+        assert!(failed
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("execution turn failed")));
+
+        // Run aborted by stop.
+        let temp = tempfile::tempdir().unwrap();
+        let runner = ScriptedRunner::blocking_execution();
+        let env = setup_env(
+            &temp,
+            text_script(|_| "unused".to_string()),
+            |config| config.with_event_batch_window(Duration::from_millis(5)),
+            Some(Arc::clone(&runner) as Arc<dyn RoleRunner>),
+        )
+        .await;
+        let observer = Arc::new(RecordingExecutionObserver::default());
+        env.controller
+            .set_execution_observer(Arc::clone(&observer) as Arc<dyn AutonomyExecutionObserver>);
+        env.controller.create_agent("agent-exec-abort").await.unwrap();
+        env.controller
+            .route_event(
+                "agent-exec-abort",
+                AutonomyEvent::execution_directive("thinking", "exec directive abort"),
+            )
+            .unwrap();
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                runner.execution_started.load(Ordering::SeqCst)
+            })
+            .await
+        );
+        env.controller
+            .stop_agent("agent-exec-abort", true)
+            .await
+            .unwrap();
+        runner.release_execution.store(true, Ordering::SeqCst);
+        assert!(
+            wait_until(Duration::from_secs(5), || !observer.finished().is_empty()).await
+        );
+        assert_eq!(observer.started().len(), 1);
+        let aborted = &observer.finished()[0];
+        assert_eq!(aborted.status, "aborted");
+        assert!(aborted
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("aborted")));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

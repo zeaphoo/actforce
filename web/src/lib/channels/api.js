@@ -104,3 +104,36 @@ export const markThreadRead = (threadId, lastMessageId) =>
 
 export const syncEvents = (since, limit = 500) =>
   request(`/channels/sync?since=${since}&limit=${limit}`)
+
+// ── work channels ────────────────────────────────────────────────────────
+
+export const getWork = (channelId) => request(`/channels/${channelId}/work`)
+export const patchWork = (channelId, payload) =>
+  request(`/channels/${channelId}/work`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+export const startWork = (channelId) =>
+  request(`/channels/${channelId}/work/start`, { method: 'POST' })
+export const pauseWork = (channelId) =>
+  request(`/channels/${channelId}/work/pause`, { method: 'POST' })
+export const resumeWork = (channelId) =>
+  request(`/channels/${channelId}/work/resume`, { method: 'POST' })
+export const stopWork = (channelId) =>
+  request(`/channels/${channelId}/work/stop`, { method: 'POST' })
+
+export const listParticipants = (channelId) =>
+  request(`/channels/${channelId}/participants`)
+export const addParticipant = (channelId, identityId) =>
+  request(`/channels/${channelId}/participants`, {
+    method: 'POST',
+    body: JSON.stringify({ identity_id: identityId }),
+  })
+export const removeParticipant = (channelId, identityId) =>
+  request(
+    `/channels/${channelId}/participants/${encodeURIComponent(identityId)}`,
+    { method: 'DELETE' },
+  )
+
+export const getWorkThreadSession = (channelId, threadId) =>
+  request(`/channels/${channelId}/work/threads/${threadId}/session`)

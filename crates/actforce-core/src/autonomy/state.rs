@@ -249,6 +249,8 @@ impl RoleSessions {
 #[serde(default, rename_all = "camelCase")]
 pub struct AutonomyState {
     pub agent_id: String,
+    /// Work channel bound 1:1 to this agent (controller-managed link).
+    pub channel_id: Option<String>,
     pub status: AutonomyStatus,
     /// Task goal; empty means the thinking session stays idle.
     pub goal: String,
@@ -276,6 +278,7 @@ impl Default for AutonomyState {
     fn default() -> Self {
         Self {
             agent_id: String::new(),
+            channel_id: None,
             status: AutonomyStatus::Active,
             goal: String::new(),
             rules: Vec::new(),
@@ -328,6 +331,9 @@ impl AutonomyState {
 
         if let Some(goal) = patch.goal {
             self.goal = goal;
+        }
+        if let Some(channel_id) = patch.channel_id {
+            self.channel_id = Some(channel_id);
         }
         if let Some(rules) = patch.rules {
             self.rules = rules;
@@ -416,6 +422,9 @@ impl AutonomyState {
 
         if patch.goal.is_some() {
             check(is_interaction || is_controller, "goal")?;
+        }
+        if patch.channel_id.is_some() {
+            check(is_controller, "channelId")?;
         }
         if patch.rules.is_some() {
             check(is_interaction || is_controller, "rules")?;
@@ -544,6 +553,7 @@ pub struct AutonomyPatch {
     pub plan: Option<Vec<String>>,
     pub execution: Option<ExecutionPatch>,
     // Controller-only management fields.
+    pub channel_id: Option<String>,
     pub status: Option<AutonomyStatus>,
     pub sessions: Option<RoleSessions>,
     pub next_think_at: Option<Option<String>>,
@@ -567,6 +577,11 @@ impl AutonomyPatch {
 
     pub fn rules(mut self, rules: Vec<String>) -> Self {
         self.rules = Some(rules);
+        self
+    }
+
+    pub fn channel_id(mut self, channel_id: impl Into<String>) -> Self {
+        self.channel_id = Some(channel_id.into());
         self
     }
 
@@ -657,6 +672,7 @@ mod tests {
     fn sample_state() -> AutonomyState {
         AutonomyState {
             agent_id: "agent-1".to_string(),
+            channel_id: Some("channel-1".to_string()),
             status: AutonomyStatus::Active,
             goal: "ship autonomy".to_string(),
             rules: vec!["no destructive ops".to_string()],
@@ -689,6 +705,7 @@ mod tests {
         let state = sample_state();
         let value = serde_json::to_value(&state).unwrap();
         assert_eq!(value["agentId"], "agent-1");
+        assert_eq!(value["channelId"], "channel-1");
         assert_eq!(value["status"], "active");
         assert_eq!(value["interactionSummary"], "user asked to implement");
         assert_eq!(value["sessions"]["interaction"], "s-int");
@@ -714,6 +731,7 @@ mod tests {
         assert!(state.plan.is_empty());
         assert_eq!(state.execution.status, ExecutionStatus::Idle);
         assert_eq!(state.sessions, RoleSessions::default());
+        assert_eq!(state.channel_id, None);
         assert_eq!(state.revision, 0);
         assert_eq!(state.updated_at, "");
     }
@@ -777,6 +795,7 @@ mod tests {
             },
             AutonomyPatch { status: Some(AutonomyStatus::Paused), ..empty_patch() },
             AutonomyPatch { sessions: Some(RoleSessions::default()), ..empty_patch() },
+            AutonomyPatch { channel_id: Some("c1".into()), ..empty_patch() },
         ];
         for patch in forbidden {
             let before = state.clone();
@@ -887,6 +906,7 @@ mod tests {
                 AutonomyActor::Controller,
                 AutonomyPatch {
                     status: Some(AutonomyStatus::Paused),
+                    channel_id: Some("channel-1".into()),
                     sessions: Some(sessions.clone()),
                     next_think_at: Some(Some("2026-02-01T00:00:00.000Z".into())),
                     last_activity_at: Some(None),
@@ -895,6 +915,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(state.status, AutonomyStatus::Paused);
+        assert_eq!(state.channel_id.as_deref(), Some("channel-1"));
         assert_eq!(state.sessions, sessions);
         assert_eq!(state.sessions.interaction.as_deref(), Some("new-int"));
         assert_eq!(state.next_think_at.as_deref(), Some("2026-02-01T00:00:00.000Z"));

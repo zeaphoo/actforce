@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
   ArchiveRestore,
+  Bot,
   ChevronLeft,
   FlaskConical,
+  History,
   Info,
   Loader2,
   Lock,
+  Mail,
   MessageSquare,
   MessageSquarePlus,
   MoreHorizontal,
@@ -14,7 +17,6 @@ import {
   PanelLeftOpen,
   PanelRight,
   PanelRightClose,
-  Plus,
   Send,
   Settings,
   Unlock,
@@ -37,9 +39,43 @@ import * as supportApi from '../../lib/support'
 import { useI18n } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
 import { ChannelIcon } from './ChannelIcon'
-import { ChannelSettingsDialog } from './ChannelSettingsDialog'
+import { ChannelSettingsPanel } from './ChannelSettingsPanel'
 import { SupportSettingsPanel } from './SupportSettingsPanel'
+import { WorkTimeline, WorkbenchView } from './WorkbenchView'
+import { WorkExecutionPanel } from './WorkExecutionPanel'
+import { isExecutionThread, isWorkChannel } from '../../lib/channels/workbench'
 import { toast } from '../Toast'
+
+function fixedTabsFor(kind) {
+  if (kind === 'work') {
+    return [
+      { key: 'work:goal', type: 'work-goal', fixed: true },
+      { key: 'settings', type: 'settings', fixed: true },
+    ]
+  }
+  if (kind === 'support') {
+    return [
+      { key: 'settings', type: 'settings', fixed: true },
+      { key: 'support:connectors', type: 'support-connectors', fixed: true },
+      { key: 'support:agent', type: 'support-agent', fixed: true },
+    ]
+  }
+  return [{ key: 'settings', type: 'settings', fixed: true }]
+}
+
+function dynamicTabFor(kind, threadId) {
+  if (!threadId) return null
+  if (kind === 'support') {
+    return { key: `ticket:${threadId}`, type: 'ticket', threadId, fixed: false }
+  }
+  if (kind === 'work') {
+    return { key: `exec:${threadId}`, type: 'exec', threadId, fixed: false }
+  }
+  if (kind === 'chat') {
+    return { key: `thread:${threadId}`, type: 'thread', threadId, fixed: false }
+  }
+  return null
+}
 
 function formatTime(value) {
   if (!value) return ''
@@ -249,19 +285,18 @@ export function ChannelView({
   const { user } = useAuth()
   const [state, store] = useChannelsStore()
   const [createThreadOpen, setCreateThreadOpen] = useState(false)
-  const [threadName, setThreadName] = useState('')
   const [cases, setCases] = useState(null)
   const [activeCase, setActiveCase] = useState(null)
   const [caseStatus, setCaseStatus] = useState('open')
   const [caseRefresh, setCaseRefresh] = useState(0)
   const [caseForm, setCaseForm] = useState({ subject: '', email: '', name: '' })
   const [noteMode, setNoteMode] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
   const [rightTabs, setRightTabs] = useState([])
   const [activeTabKey, setActiveTabKey] = useState(null)
-  const [rightPaneOpen, setRightPaneOpen] = useState(true)
-  const supportPaneSplit = useSplitWidth('support.pane', {
-    initial: 560,
+  const [rightPaneOpen, setRightPaneOpen] = useState(false)
+  const tabScopeRef = useRef({ channelId: null, kind: null })
+  const channelPaneSplit = useSplitWidth('channel.pane', {
+    initial: 480,
     min: 360,
     max: 960,
     invert: true,
@@ -276,6 +311,8 @@ export function ChannelView({
   const threadPolicies = capabilities?.threads || []
 
   const isSupport = channel?.kind === 'support'
+  const isWork = isWorkChannel(channel)
+  const isChat = channel?.kind === 'chat'
   const activeTab = rightTabs.find((tab) => tab.key === activeTabKey) || null
   const thread = threadId ? store.findThread(threadId) : null
   const currentCase = isSupport && threadId
@@ -303,7 +340,9 @@ export function ChannelView({
     // Load the messages first: marking read with an empty list would advance the
     // cursor past content the user has not actually seen.
     void (async () => {
-      if (presentation === 'timeline') await store.ensureScope({ channelId })
+      if (presentation === 'timeline' || presentation === 'workbench') {
+        await store.ensureScope({ channelId })
+      }
       if (threadId) await store.ensureScope({ channelId, threadId, support: isSupport })
       if (cancelled) return
       store.setActiveScope(threadId ? `th:${threadId}` : `ch:${channelId}`)
@@ -315,28 +354,54 @@ export function ChannelView({
   }, [channelId, threadId, presentation, isSupport, store])
 
   useEffect(() => {
-    setRightTabs(
-      threadId ? [{ key: `ticket:${threadId}`, type: 'ticket', threadId }] : [],
-    )
-    setActiveTabKey(threadId ? `ticket:${threadId}` : null)
-  }, [channelId])
-
-  useEffect(() => {
-    if (!threadId) {
-      setActiveTabKey((current) =>
-        current && String(current).startsWith('ticket:') ? null : current,
-      )
+    if (!channelId || !channel?.kind) return
+    const currentScope = tabScopeRef.current
+    if (currentScope.channelId === channelId && currentScope.kind === channel.kind) {
       return
     }
-    const key = `ticket:${threadId}`
+    tabScopeRef.current = { channelId, kind: channel.kind }
+    const fixed = fixedTabsFor(channel.kind)
+    const dynamic = dynamicTabFor(channel.kind, threadId)
+    setRightTabs(dynamic ? [...fixed, dynamic] : fixed)
+    if (dynamic) {
+      setActiveTabKey(dynamic.key)
+      setRightPaneOpen(true)
+    } else if (channel.kind === 'support') {
+      setActiveTabKey('support:connectors')
+      setRightPaneOpen(true)
+    } else if (channel.kind === 'work') {
+      setActiveTabKey('work:goal')
+      setRightPaneOpen(true)
+    } else {
+      setActiveTabKey('settings')
+      setRightPaneOpen(false)
+    }
+  }, [channelId, channel?.kind, threadId])
+
+  useEffect(() => {
+    if (!channelId || !channel?.kind) return
+    if (!threadId) {
+      setActiveTabKey((current) => {
+        if (!current) return current
+        const dynamicActive =
+          current.startsWith('ticket:') ||
+          current.startsWith('exec:') ||
+          current.startsWith('thread:')
+        if (!dynamicActive) return current
+        if (channel.kind === 'support') return 'support:connectors'
+        if (channel.kind === 'work') return 'work:goal'
+        return 'settings'
+      })
+      return
+    }
+    const tab = dynamicTabFor(channel.kind, threadId)
+    if (!tab) return
     setRightTabs((current) =>
-      current.some((tab) => tab.key === key)
-        ? current
-        : [...current, { key, type: 'ticket', threadId }],
+      current.some((entry) => entry.key === tab.key) ? current : [...current, tab],
     )
-    setActiveTabKey(key)
+    setActiveTabKey(tab.key)
     setRightPaneOpen(true)
-  }, [threadId])
+  }, [threadId, channelId, channel?.kind])
 
   useEffect(() => {
     if (state.error) toast.error(state.error)
@@ -412,21 +477,6 @@ export function ChannelView({
     }
   }
 
-  async function createThread(event) {
-    event.preventDefault()
-    if (!channel) return
-    try {
-      const created = await store.createThread(channel.id, {
-        name: threadName.trim() || undefined,
-      })
-      setCreateThreadOpen(false)
-      setThreadName('')
-      onOpenThread(created.id)
-    } catch (error) {
-      toast.error(error.message)
-    }
-  }
-
   async function createSupportCase(event) {
     event.preventDefault()
     if (!channel) return
@@ -484,46 +534,101 @@ export function ChannelView({
     }
   }
 
-  const infoTabKey = 'info'
+  function handleChannelChanged() {
+    void store.reloadChannels().catch((error) => toast.error(error.message))
+  }
 
-  function openInfoTab() {
+  function handleSupportChanged() {
+    setCaseRefresh((value) => value + 1)
+  }
+
+  function openSettingsTab() {
     setRightPaneOpen(true)
     setRightTabs((current) =>
-      current.some((tab) => tab.key === infoTabKey)
+      current.some((tab) => tab.key === 'settings')
         ? current
-        : [...current, { key: infoTabKey, type: 'info' }],
+        : [{ key: 'settings', type: 'settings', fixed: true }, ...current],
     )
-    setActiveTabKey(infoTabKey)
+    setActiveTabKey('settings')
+    if (threadId) onCloseThread()
+  }
+
+  function openDynamicTab(kind, id) {
+    const tab = dynamicTabFor(kind, id)
+    if (!tab) return
+    setRightPaneOpen(true)
+    setRightTabs((current) =>
+      current.some((entry) => entry.key === tab.key) ? current : [...current, tab],
+    )
+    setActiveTabKey(tab.key)
+    if (threadId !== id) onOpenThread(id)
+  }
+
+  function openTicketTab(id) {
+    openDynamicTab('support', id)
+  }
+
+  function openExecutionTab(id) {
+    openDynamicTab('work', id)
+  }
+
+  function toggleRightPane() {
+    if (rightPaneOpen) {
+      setRightPaneOpen(false)
+      return
+    }
+    setRightPaneOpen(true)
+    if (!activeTabKey || !rightTabs.some((tab) => tab.key === activeTabKey)) {
+      setActiveTabKey(
+        channel?.kind === 'support'
+          ? 'support:connectors'
+          : channel?.kind === 'work'
+            ? 'work:goal'
+            : 'settings',
+      )
+    }
   }
 
   function focusTab(tab) {
     setRightPaneOpen(true)
     setActiveTabKey(tab.key)
-    if (tab.type === 'ticket') onOpenThread(tab.threadId)
+    if (tab.threadId) {
+      if (tab.threadId !== threadId) onOpenThread(tab.threadId)
+    } else if (threadId) {
+      onCloseThread()
+    }
   }
 
   function closeTab(key) {
     const index = rightTabs.findIndex((tab) => tab.key === key)
     if (index === -1) return
+    const target = rightTabs[index]
+    if (target.fixed) return
     const remaining = rightTabs.filter((tab) => tab.key !== key)
     setRightTabs(remaining)
     if (activeTabKey !== key) return
-    const next = remaining.length ? remaining[Math.min(index, remaining.length - 1)] : null
+    const next = remaining.length
+      ? remaining[Math.min(index, remaining.length - 1)]
+      : null
     setActiveTabKey(next?.key || null)
-    if (next?.type === 'ticket') onOpenThread(next.threadId)
-    else onCloseThread()
+    if (next?.threadId) {
+      setRightPaneOpen(true)
+      if (next.threadId !== threadId) onOpenThread(next.threadId)
+    } else if (target.threadId) {
+      onCloseThread()
+    }
   }
 
-  function openTicketTab(id) {
-    const key = `ticket:${id}`
-    setRightPaneOpen(true)
-    setRightTabs((current) =>
-      current.some((tab) => tab.key === key)
-        ? current
-        : [...current, { key, type: 'ticket', threadId: id }],
+  function executionTabLabel(id) {
+    const threadEntry = store.findThread(id)
+    const meta = threadEntry?.settings?.work_execution
+    return (
+      meta?.directive ||
+      threadEntry?.name ||
+      meta?.run_id ||
+      threadEntry?.id ||
+      t('channels.work.executionRecord')
     )
-    setActiveTabKey(key)
-    onOpenThread(id)
   }
 
   function ticketTabLabel(id) {
@@ -535,6 +640,37 @@ export function ChannelView({
       caseEntry?.contact_name ||
       t('chat.support.ticketTab')
     )
+  }
+
+  function tabLabel(tab) {
+    switch (tab.type) {
+      case 'settings':
+        return t('channels.channelSettings')
+      case 'work-goal':
+        return t('channels.work.panelTab')
+      case 'support-connectors':
+        return t('chat.support.connectorsTitle')
+      case 'support-agent':
+        return t('chat.support.tabAgent')
+      case 'ticket':
+        return ticketTabLabel(tab.threadId)
+      case 'exec':
+        return executionTabLabel(tab.threadId)
+      case 'thread':
+        return store.findThread(tab.threadId)?.name || t('channels.threadTab')
+      default:
+        return ''
+    }
+  }
+
+  function renderTabIcon(tab) {
+    const className = 'h-3.5 w-3.5 shrink-0'
+    if (tab.type === 'settings') return <Settings className={className} />
+    if (tab.type === 'work-goal') return <Info className={className} />
+    if (tab.type === 'support-connectors') return <Mail className={className} />
+    if (tab.type === 'support-agent') return <Bot className={className} />
+    if (tab.type === 'exec') return <History className={className} />
+    return <MessageSquare className={className} />
   }
 
   if (!channel) {
@@ -557,80 +693,33 @@ export function ChannelView({
     </button>
   )
 
-  const header = (
-    <header className="flex h-pageheader shrink-0 items-center gap-2 border-b border-border px-4">
-      {sidebarToggle}
-      <ChannelIcon
-        kind={channel.kind}
-        icon={channel.icon}
-        color={channel.icon_color}
-        size="md"
-      />
-      <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
-        {channel.name || channel.id}
-      </span>
-      {channel.topic ? (
-        <span className="truncate text-[12px] text-muted-foreground">{channel.topic}</span>
-      ) : null}
-      <span className="ml-auto flex items-center gap-1">
-        {threadPolicies.includes('posts') ? (
-          <Button size="sm" variant="secondary" onClick={() => setCreateThreadOpen(true)}>
-            <Plus />
-            {t('channels.newThread')}
-          </Button>
-        ) : null}
-        {canManageChannel ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title={t('chat.support.settings')}
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings />
-          </Button>
-        ) : null}
-        <span className="rounded-sm bg-surface-2 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
-          {channel.kind}
-        </span>
-      </span>
-    </header>
+  const settingsButton = (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      title={t('channels.channelSettings')}
+      aria-label={t('channels.channelSettings')}
+      className={cn(
+        rightPaneOpen && activeTabKey === 'settings' && 'bg-surface-2 text-foreground',
+      )}
+      onClick={openSettingsTab}
+    >
+      <Settings />
+    </Button>
   )
 
-  const supportActions = (
-    <>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        title={t('chat.support.settings')}
-        aria-label={t('chat.support.settings')}
-        className={cn(
-          rightPaneOpen &&
-            activeTabKey === infoTabKey &&
-            'bg-surface-2 text-foreground',
-        )}
-        onClick={() => {
-          if (rightPaneOpen && activeTabKey === infoTabKey) closeTab(infoTabKey)
-          else openInfoTab()
-        }}
-      >
-        <Info />
-      </Button>
-      {canManageChannel ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" title={t('common.more')}>
-              <MoreHorizontal />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => setCreateThreadOpen(true)}>
-              <FlaskConical />
-              {t('chat.support.newTestTicket')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null}
-    </>
+  const paneToggle = (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      title={rightPaneOpen ? t('chat.support.closeSidebar') : t('chat.support.openSidebar')}
+      aria-label={rightPaneOpen ? t('chat.support.closeSidebar') : t('chat.support.openSidebar')}
+      aria-expanded={rightPaneOpen}
+      className={cn(rightPaneOpen && 'bg-surface-2 text-foreground')}
+      onClick={toggleRightPane}
+    >
+      <PanelRight />
+    </Button>
   )
 
   const supportLeftHeader = (
@@ -668,23 +757,52 @@ export function ChannelView({
         ))}
       </div>
       <span className="ml-auto flex shrink-0 items-center gap-1">
-        {!rightPaneOpen ? supportActions : null}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title={rightPaneOpen ? t('chat.support.closeSidebar') : t('chat.support.openSidebar')}
-          aria-label={rightPaneOpen ? t('chat.support.closeSidebar') : t('chat.support.openSidebar')}
-          aria-expanded={rightPaneOpen}
-          className={cn(rightPaneOpen && 'bg-surface-2 text-foreground')}
-          onClick={() => setRightPaneOpen((open) => !open)}
-        >
-          <PanelRight />
-        </Button>
+        {canManageChannel ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" title={t('common.more')}>
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setCreateThreadOpen(true)}>
+                <FlaskConical />
+                {t('chat.support.newTestTicket')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+        {settingsButton}
+        {paneToggle}
       </span>
     </header>
   )
 
-  const supportRightHeader = (
+  const channelLeftHeader = (
+    <header className="flex h-pageheader shrink-0 items-center gap-2 px-4">
+      {sidebarToggle}
+      <ChannelIcon
+        kind={channel.kind}
+        icon={channel.icon}
+        color={channel.icon_color}
+        size="md"
+      />
+      <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
+        {channel.name || channel.id}
+      </span>
+      {channel.topic ? (
+        <span className="hidden truncate text-[12px] text-muted-foreground lg:inline">
+          {channel.topic}
+        </span>
+      ) : null}
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+        {settingsButton}
+        {paneToggle}
+      </span>
+    </header>
+  )
+
+  const channelRightHeader = (
     <div className="flex h-pageheader shrink-0 items-center gap-2 px-3">
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         {rightTabs.map((tab) => {
@@ -709,34 +827,27 @@ export function ChannelView({
                   : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
               )}
             >
-              {tab.type === 'info' ? (
-                <Info className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <MessageSquare className="h-3.5 w-3.5 shrink-0" />
-              )}
-              <span className="truncate">
-                {tab.type === 'info'
-                  ? t('chat.support.channelInfo')
-                  : ticketTabLabel(tab.threadId)}
-              </span>
-              <button
-                type="button"
-                title={t('common.close')}
-                aria-label={t('common.close')}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  closeTab(tab.key)
-                }}
-                className="grid h-5 w-5 shrink-0 place-items-center rounded-sm text-muted-foreground/70 hover:bg-surface-2 hover:text-foreground"
-              >
-                <X className="h-3 w-3" />
-              </button>
+              {renderTabIcon(tab)}
+              <span className="truncate">{tabLabel(tab)}</span>
+              {!tab.fixed ? (
+                <button
+                  type="button"
+                  title={t('common.close')}
+                  aria-label={t('common.close')}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    closeTab(tab.key)
+                  }}
+                  className="grid h-5 w-5 shrink-0 place-items-center rounded-sm text-muted-foreground/70 hover:bg-surface-2 hover:text-foreground"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : null}
             </div>
           )
         })}
       </div>
       <span className="flex shrink-0 items-center gap-1">
-        {supportActions}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -773,7 +884,7 @@ export function ChannelView({
             <p className="text-[11px] text-muted-foreground">
               {t('chat.support.noTicketsHint')}
             </p>
-            <Button size="sm" variant="secondary" onClick={openInfoTab}>
+            <Button size="sm" variant="secondary" onClick={openSettingsTab}>
               {t('chat.support.goToSettings')}
             </Button>
           </div>
@@ -878,182 +989,204 @@ export function ChannelView({
     </>
   ) : null
 
+  const timelineBody = (
+    <>
+      <MessageList
+        messages={timeline}
+        canOpenThread={!threadId && threadPolicies.includes('public')}
+        onOpenThread={openThreadFromMessage}
+      />
+      {channelPolicy === 'allowed' ? (
+        <Composer
+          onSend={(content) => store.sendMessage({ channelId: channel.id, content })}
+        />
+      ) : (
+        <div className="border-t border-border p-3 text-[12px] text-muted-foreground">
+          {t('channels.threadsOnlyHint')}
+        </div>
+      )}
+    </>
+  )
+
+  const threadListBody = (
+    <div className="flex-1 space-y-2 overflow-y-auto p-4">
+      {threads.map((entry) => (
+        <ThreadCard
+          key={entry.id}
+          thread={entry}
+          unread={state.unread.threads.get(entry.id)?.count || 0}
+          onOpen={(next) => onOpenThread(next.id)}
+        />
+      ))}
+      {!threads.length ? (
+        <p className="text-[12px] text-muted-foreground">{t('channels.noThreads')}</p>
+      ) : null}
+    </div>
+  )
+
+  let channelLeftContent = null
+  if (isSupport) {
+    channelLeftContent = supportCaseList
+  } else if (isWork) {
+    channelLeftContent = <WorkTimeline channelId={channel.id} store={store} />
+  } else if (isChat) {
+    channelLeftContent = timelineBody
+  } else if (presentation === 'timeline') {
+    channelLeftContent = timelineBody
+  } else if (presentation === 'thread_list') {
+    channelLeftContent = threadListBody
+  } else {
+    channelLeftContent = (
+      <div className="flex flex-1 items-center justify-center px-6 text-center text-[12px] text-muted-foreground">
+        {t('channels.presentationSoon').replace('{kind}', presentation)}
+      </div>
+    )
+  }
+
+  let sidebarContent = null
+  if (activeTab?.type === 'settings') {
+    sidebarContent = (
+      <ChannelSettingsPanel
+        channel={channel}
+        canManage={canManageChannel}
+        identityId={identityId}
+        identities={state.identities}
+        onChanged={handleChannelChanged}
+      />
+    )
+  } else if (activeTab?.type === 'support-connectors') {
+    sidebarContent = (
+      <SupportSettingsPanel
+        channel={channel}
+        canManage={canManageChannel}
+        section="connectors"
+        onChanged={handleSupportChanged}
+      />
+    )
+  } else if (activeTab?.type === 'support-agent') {
+    sidebarContent = (
+      <SupportSettingsPanel
+        channel={channel}
+        canManage={canManageChannel}
+        section="agent"
+        onChanged={handleSupportChanged}
+      />
+    )
+  } else if (activeTab?.type === 'work-goal') {
+    sidebarContent = (
+      <WorkbenchView
+        channelId={channel.id}
+        canManage={canManageChannel}
+        state={state}
+        store={store}
+        onOpenThread={openExecutionTab}
+      />
+    )
+  } else if ((activeTab?.type === 'ticket' || activeTab?.type === 'thread') && thread) {
+    sidebarContent = threadPanel
+  } else if (activeTab?.type === 'exec' && thread) {
+    sidebarContent = isExecutionThread(thread) ? (
+      <WorkExecutionPanel
+        channel={channel}
+        channelId={channel.id}
+        thread={thread}
+        threadId={activeTab.threadId}
+        canManage={canManageChannel}
+        onClose={() => closeTab(activeTab.key)}
+        store={store}
+      />
+    ) : (
+      <div className="flex flex-1 items-center justify-center px-6 text-center text-[12px] text-muted-foreground">
+        {t('channels.work.readOnly')}
+      </div>
+    )
+  } else {
+    const emptyText = isSupport
+      ? t('chat.support.selectTicket')
+      : isWork
+        ? t('channels.work.noActiveTab')
+        : t('channels.selectThread')
+    sidebarContent = (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+        <MessageSquare className="h-6 w-6 text-muted-foreground/60" />
+        <p className="text-[12px] text-muted-foreground">{emptyText}</p>
+      </div>
+    )
+  }
+
   return (
     <div className="flex h-full min-h-0 w-full">
-      {isSupport ? (
-        <div className="flex min-h-0 min-w-0 flex-1">
-          <section
-            className={cn(
-              'flex min-w-0 flex-1 flex-col',
-              rightPaneOpen && activeTab && 'max-[899px]:hidden',
-            )}
-          >
-            {supportLeftHeader}
-            {supportCaseList}
-          </section>
-          {rightPaneOpen ? (
-            <>
-              <SplitHandle
-                className="max-[899px]:hidden"
-                dragging={supportPaneSplit.dragging}
-                onPointerDown={supportPaneSplit.onPointerDown}
-                onReset={supportPaneSplit.reset}
-              />
-              <section
-                style={{ '--pane-w': `${supportPaneSplit.width}px` }}
-                className={cn(
-                  'flex w-[var(--pane-w)] shrink-0 flex-col bg-background max-[899px]:w-full max-[899px]:flex-1',
-                  !activeTab && 'max-[899px]:hidden',
-                )}
-              >
-                {supportRightHeader}
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  {activeTab?.type === 'info' ? (
-                    <SupportSettingsPanel
-                      channel={channel}
-                      canManage={canManageChannel}
-                      onChanged={() => setCaseRefresh((value) => value + 1)}
-                    />
-                  ) : activeTab?.type === 'ticket' && thread ? (
-                    threadPanel
-                  ) : (
-                    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-                      <MessageSquare className="h-6 w-6 text-muted-foreground/60" />
-                      <p className="text-[12px] text-muted-foreground">
-                        {t('chat.support.selectTicket')}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </section>
-            </>
-          ) : null}
-        </div>
-      ) : (
+      <section
+        className={cn(
+          'flex min-h-0 min-w-0 flex-1 flex-col',
+          rightPaneOpen && activeTab && 'max-[899px]:hidden',
+        )}
+      >
+        {isSupport ? supportLeftHeader : channelLeftHeader}
+        {channelLeftContent}
+      </section>
+      {rightPaneOpen ? (
         <>
+          <SplitHandle
+            className="max-[899px]:hidden"
+            dragging={channelPaneSplit.dragging}
+            onPointerDown={channelPaneSplit.onPointerDown}
+            onReset={channelPaneSplit.reset}
+          />
           <section
+            style={{ '--pane-w': `${channelPaneSplit.width}px` }}
             className={cn(
-              'flex min-w-0 flex-1 flex-col',
-              threadId ? 'max-[899px]:hidden' : null,
+              'flex w-[var(--pane-w)] shrink-0 flex-col bg-background max-[899px]:w-full max-[899px]:flex-1',
+              !activeTab && 'max-[899px]:hidden',
             )}
           >
-            {header}
-            {presentation === 'timeline' ? (
-              <>
-                <MessageList
-                  messages={timeline}
-                  canOpenThread={!threadId && threadPolicies.includes('public')}
-                  onOpenThread={openThreadFromMessage}
-                />
-                {channelPolicy === 'allowed' ? (
-                  <Composer
-                    onSend={(content) => store.sendMessage({ channelId: channel.id, content })}
-                  />
-                ) : (
-                  <div className="border-t border-border p-3 text-[12px] text-muted-foreground">
-                    {t('channels.threadsOnlyHint')}
-                  </div>
-                )}
-              </>
-            ) : null}
-
-            {presentation === 'thread_list' ? (
-              <div className="flex-1 space-y-2 overflow-y-auto p-4">
-                {threads.map((entry) => (
-                  <ThreadCard
-                    key={entry.id}
-                    thread={entry}
-                    unread={state.unread.threads.get(entry.id)?.count || 0}
-                    onOpen={(next) => onOpenThread(next.id)}
-                  />
-                ))}
-                {!threads.length ? (
-                  <p className="text-[12px] text-muted-foreground">{t('channels.noThreads')}</p>
-                ) : null}
-              </div>
-            ) : null}
-
-            {presentation !== 'timeline' && presentation !== 'thread_list' ? (
-              <div className="flex flex-1 items-center justify-center px-6 text-center text-[12px] text-muted-foreground">
-                {t('channels.presentationSoon').replace('{kind}', presentation)}
-              </div>
-            ) : null}
+            {channelRightHeader}
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">{sidebarContent}</div>
           </section>
-
-          {thread ? (
-            <section className="flex w-96 shrink-0 flex-col border-l border-border bg-surface-1 max-[899px]:w-full">
-              {threadPanel}
-            </section>
-          ) : null}
         </>
-      )}
+      ) : null}
 
       <Modal
         open={createThreadOpen}
         onClose={() => setCreateThreadOpen(false)}
-        title={isSupport ? t('chat.support.newTestTicket') : t('channels.newThread')}
+        title={t('chat.support.newTestTicket')}
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setCreateThreadOpen(false)}>
               {t('channels.cancel')}
             </Button>
-            <Button onClick={isSupport ? createSupportCase : createThread}>
-              {t('channels.create')}
-            </Button>
+            <Button onClick={createSupportCase}>{t('channels.create')}</Button>
           </div>
         }
       >
-        {isSupport ? (
-          <form className="space-y-3" onSubmit={createSupportCase}>
-            <label className="block text-[12px] text-muted-foreground">
-              {t('chat.support.ticketSubject')}
-              <Input
-                autoFocus
-                className="mt-1"
-                value={caseForm.subject}
-                onChange={(event) => setCaseForm({ ...caseForm, subject: event.target.value })}
-              />
-            </label>
-            <label className="block text-[12px] text-muted-foreground">
-              {t('chat.support.contactEmail')}
-              <Input
-                className="mt-1"
-                value={caseForm.email}
-                onChange={(event) => setCaseForm({ ...caseForm, email: event.target.value })}
-              />
-            </label>
-            <label className="block text-[12px] text-muted-foreground">
-              {t('chat.support.contactName')}
-              <Input
-                className="mt-1"
-                value={caseForm.name}
-                onChange={(event) => setCaseForm({ ...caseForm, name: event.target.value })}
-              />
-            </label>
-          </form>
-        ) : (
-          <form className="space-y-3" onSubmit={createThread}>
-            <label className="block text-[12px] text-muted-foreground">
-              {t('channels.threadName')}
-              <Input
-                autoFocus
-                value={threadName}
-                onChange={(event) => setThreadName(event.target.value)}
-                className="mt-1"
-              />
-            </label>
-          </form>
-        )}
+        <form className="space-y-3" onSubmit={createSupportCase}>
+          <label className="block text-[12px] text-muted-foreground">
+            {t('chat.support.ticketSubject')}
+            <Input
+              autoFocus
+              className="mt-1"
+              value={caseForm.subject}
+              onChange={(event) => setCaseForm({ ...caseForm, subject: event.target.value })}
+            />
+          </label>
+          <label className="block text-[12px] text-muted-foreground">
+            {t('chat.support.contactEmail')}
+            <Input
+              className="mt-1"
+              value={caseForm.email}
+              onChange={(event) => setCaseForm({ ...caseForm, email: event.target.value })}
+            />
+          </label>
+          <label className="block text-[12px] text-muted-foreground">
+            {t('chat.support.contactName')}
+            <Input
+              className="mt-1"
+              value={caseForm.name}
+              onChange={(event) => setCaseForm({ ...caseForm, name: event.target.value })}
+            />
+          </label>
+        </form>
       </Modal>
-
-      {!isSupport ? (
-        <ChannelSettingsDialog
-          open={settingsOpen}
-          channel={channel}
-          onClose={() => setSettingsOpen(false)}
-          onChanged={() => setCaseRefresh((value) => value + 1)}
-        />
-      ) : null}
     </div>
   )
 }

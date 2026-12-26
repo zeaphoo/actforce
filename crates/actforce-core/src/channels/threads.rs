@@ -95,6 +95,9 @@ pub struct NewThread<'a> {
     pub owner_identity_id: &'a str,
     pub name: Option<&'a str>,
     pub is_private: bool,
+    /// Read-only/record threads can be created locked (for example work
+    /// execution records); user-created threads pass false.
+    pub locked: bool,
     pub auto_archive_duration: i64,
     pub settings: Value,
 }
@@ -171,7 +174,7 @@ pub async fn create_thread(
             (id, channel_id, root_message_id, owner_identity_id, name, is_private, archived,
              locked, auto_archive_duration, settings, last_message_id, message_count,
              created_at, updated_at, archived_at)
-        VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, NULL, 0, ?, ?, NULL)
+        VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, 0, ?, ?, NULL)
         "#,
     )
     .bind(&id)
@@ -180,6 +183,7 @@ pub async fn create_thread(
     .bind(new.owner_identity_id)
     .bind(new.name)
     .bind(new.is_private as i64)
+    .bind(new.locked as i64)
     .bind(new.auto_archive_duration)
     .bind(&settings)
     .bind(&now)
@@ -240,13 +244,14 @@ pub(crate) async fn create_thread_conn(
             (id, channel_id, root_message_id, owner_identity_id, name, is_private, archived,
              locked, auto_archive_duration, settings, last_message_id, message_count,
              created_at, updated_at, archived_at)
-        VALUES (?, ?, NULL, ?, ?, 0, 0, 0, ?, ?, NULL, 0, ?, ?, NULL)
+        VALUES (?, ?, NULL, ?, ?, 0, 0, ?, ?, ?, NULL, 0, ?, ?, NULL)
         "#,
     )
     .bind(&id)
     .bind(new.channel_id)
     .bind(new.owner_identity_id)
     .bind(new.name)
+    .bind(new.locked as i64)
     .bind(new.auto_archive_duration)
     .bind(&settings)
     .bind(&now)
@@ -452,7 +457,8 @@ pub async fn archive_idle(pool: &DbPool) -> Result<Vec<ChannelEvent>, ChannelsEr
         let cutoff = (now - chrono::Duration::minutes(*minutes))
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let rows: Vec<(String,)> = sqlx::query_as(
-            "SELECT id FROM threads WHERE archived = 0 AND auto_archive_duration = ? AND updated_at < ?",
+            "SELECT id FROM threads WHERE archived = 0 AND auto_archive_duration = ? AND updated_at < ? \
+             AND json_extract(settings, '$.work_execution') IS NULL",
         )
         .bind(minutes)
         .bind(&cutoff)
@@ -669,6 +675,7 @@ mod tests {
                 position: 0,
                 recipients: &[],
                 settings: &serde_json::json!({}),
+                agent: None,
             },
         )
             .await
@@ -708,6 +715,7 @@ mod tests {
             owner_identity_id: "ui_owner",
             name: Some("排查"),
             is_private: false,
+            locked: false,
             auto_archive_duration: kinds::DEFAULT_AUTO_ARCHIVE_MINUTES,
             settings: json!({}),
         }

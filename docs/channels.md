@@ -27,6 +27,10 @@
 | `dm` / `group_dm` | `allowed` | —（空数组） | `timeline` |
 | `category` | `forbidden` | —（空数组） | `grouping` |
 | `support` | `threads_only` | `posts` | `thread_list` |
+| `work` | `allowed` | `public`（仅系统创建执行记录） | `workbench` |
+
+> 主动工作频道（`kind = "work"`）与 AutonomyAgent 绑定、参与者模型、控制接口、执行记录与
+> 前端工作台详见 [主动工作频道（Work Channels）](work-channels.md)。
 
 `text` 是 `0005` 之前的名字，解析时仍兼容，但新数据一律写 `chat`：**频道不决定内容类型，
 消息才决定**——`chat` 频道同样可以发图片、视频、文件与嵌入卡片。
@@ -34,6 +38,7 @@
 `channels.settings` 是 JSON，按 kind 强校验（`deny_unknown_fields`）：
 
 - `chat`：`slowmode_secs`（≤ 21600）、`nsfw`、`default_auto_archive_minutes`（60/1440/4320/10080）
+- `work`：`thinking_interval_secs`（5–86400，默认 300；非法值 400 `invalid_settings`）
 - `dm` / `group_dm` / `category`：空对象，带任何字段都会被拒绝（400 `invalid_settings`）
 
 要点：
@@ -226,7 +231,7 @@ channels/api.js    /api/channels、/api/threads、/api/channels/sync
 channels/store.js  游标、事件应用、REST 引导、按 scope 懒加载消息
 components/chat/ChatSidebar.jsx        频道 / 对话 / 私信 三段式侧边栏（自上而下）+ 搜索 + 底部用户区
                                       顶部「新建对话」= 直接开会话，右侧 ▾ 菜单 = 新建频道 / 私信
-components/channels/ChannelView.jsx    频道主区：时间线或帖子列表 + 右侧线程面板
+components/channels/ChannelView.jsx    频道主区：按 kind 渲染内容 + 统一右侧栏（设置/专属/动态标签）
 components/channels/CreateChannelDialog.jsx / NewDmDialog.jsx
 ```
 
@@ -240,6 +245,13 @@ components/channels/CreateChannelDialog.jsx / NewDmDialog.jsx
 ```
 
 旧的 `/channels/*` 只做重定向，不再有独立导航项。
+
+所有频道的前端外壳统一：标题栏右侧提供「频道设置」齿轮与右侧栏展开/收起，右侧栏共用可拖拽
+宽度与标签模型（固定标签不可关闭，动态线程/工单/执行记录标签可关闭）。所有频道都有通用
+「频道设置」标签（基础信息 + 按 `participants` / `recipients` 管理的成员列表与增删，取代旧
+设置弹窗）；`support` 额外提供「连接器」「客服 Agent」固定标签，`work` 额外提供「工作台」
+固定标签并以动态 `exec` 标签打开只读执行记录，`chat` 通过动态 `thread` 标签显示线程面板，
+`dm` / `group_dm` / `category` 仅含通用设置标签并保留各自内容区。
 
 契约本身：
 

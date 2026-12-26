@@ -369,6 +369,27 @@ impl StreamHub {
 #[derive(Debug, Deserialize, Default)]
 pub struct StreamQuery {
     holder: Option<String>,
+    identity_id: Option<String>,
+}
+
+/// Build the header map used for work-execution session authorization. Browser
+/// WebSocket clients cannot set custom headers, so they may pass the identity
+/// as `?identity_id=`; an explicit `X-Identity-Id` header always wins.
+fn authorization_headers(
+    headers: &axum::http::HeaderMap,
+    identity_override: Option<&str>,
+) -> axum::http::HeaderMap {
+    let mut effective = headers.clone();
+    if effective.contains_key("X-Identity-Id") {
+        return effective;
+    }
+    let Some(identity) = identity_override.map(str::trim).filter(|value| !value.is_empty()) else {
+        return effective;
+    };
+    if let Ok(value) = axum::http::HeaderValue::from_str(identity) {
+        effective.insert("X-Identity-Id", value);
+    }
+    effective
 }
 
 pub async fn handler(
@@ -377,13 +398,18 @@ pub async fn handler(
     Query(query): Query<StreamQuery>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let _ = query;
     ws.max_message_size(MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| run(state, socket, headers))
+        .on_upgrade(move |socket| run(state, socket, headers, query.identity_id))
 }
 
-async fn run(state: ChatApiState, socket: WebSocket, headers: axum::http::HeaderMap) {
+async fn run(
+    state: ChatApiState,
+    socket: WebSocket,
+    headers: axum::http::HeaderMap,
+    identity_override: Option<String>,
+) {
     let (mut sink, mut stream) = socket.split();
+    let auth_headers = authorization_headers(&headers, identity_override.as_deref());
     let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
     let conn_id = state.hub.next_connection_id();
     let mut subs: HashMap<u64, String> = HashMap::new();
@@ -448,6 +474,25 @@ async fn run(state: ChatApiState, socket: WebSocket, headers: axum::http::Header
                                         .and_then(|payload| payload.get("requestId"))
                                         .cloned()
                                         .unwrap_or(Value::Null);
+                                    if !crate::channels::work::records::authorize_work_execution_session(
+                                        &state.db_pool,
+                                        &auth_headers,
+                                        &session_id,
+                                    )
+                                    .await
+                                    {
+                                        let _ = tx.send(json!({
+                                            "op": "cmd_result",
+                                            "channel": channel,
+                                            "id": request_id,
+                                            "status": 403,
+                                            "body": {
+                                                "code": "work_execution_forbidden",
+                                                "message": "work execution session is restricted to channel participants",
+                                            },
+                                        }));
+                                        continue;
+                                    }
                                     let mut payload = value.get("payload").cloned().unwrap_or(Value::Null);
                                     if let Some(object) = payload.as_object_mut() {
                                         object.remove("requestId");
@@ -547,6 +592,20 @@ async fn run(state: ChatApiState, socket: WebSocket, headers: axum::http::Header
                                         let _ = tx.send(json!({
                                             "op": "sub_err", "id": id, "channel": channel,
                                             "code": "unknown_channel", "message": "No such channel",
+                                        }));
+                                        continue;
+                                    }
+                                    if !crate::channels::work::records::authorize_work_execution_session(
+                                        &state.db_pool,
+                                        &auth_headers,
+                                        session_id,
+                                    )
+                                    .await
+                                    {
+                                        let _ = tx.send(json!({
+                                            "op": "sub_err", "id": id, "channel": channel,
+                                            "code": "forbidden",
+                                            "message": "work execution session is restricted to channel participants",
                                         }));
                                         continue;
                                     }
@@ -755,6 +814,34 @@ fn _status(_: StatusCode) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_query_accepts_identity_id_and_authorization_headers_prefer_header() {
+        let query: StreamQuery = serde_json::from_value(json!({ "identity_id": "ui_bob" })).unwrap();
+        assert_eq!(query.identity_id.as_deref(), Some("ui_bob"));
+
+        let empty = axum::http::HeaderMap::new();
+        let from_query = authorization_headers(&empty, Some("ui_bob"));
+        assert_eq!(
+            from_query.get("X-Identity-Id").and_then(|value| value.to_str().ok()),
+            Some("ui_bob")
+        );
+        assert!(
+            !authorization_headers(&empty, None).contains_key("X-Identity-Id"),
+            "missing identity must stay missing so work execution sessions are rejected"
+        );
+        assert!(
+            !authorization_headers(&empty, Some("   ")).contains_key("X-Identity-Id")
+        );
+
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("X-Identity-Id", "ui_owner".parse().unwrap());
+        let prefixed = authorization_headers(&headers, Some("ui_bob"));
+        assert_eq!(
+            prefixed.get("X-Identity-Id").and_then(|value| value.to_str().ok()),
+            Some("ui_owner")
+        );
+    }
 
     #[test]
     fn cleanup_respects_grace_subscribers_and_resubscribes_fresh() {

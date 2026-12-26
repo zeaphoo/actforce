@@ -178,6 +178,7 @@ pub async fn resolve_for_inbound(
             owner_identity_id: input.owner_identity_id,
             name: input.subject,
             is_private: false,
+            locked: false,
             auto_archive_duration: TICKET_AUTO_ARCHIVE_MINUTES,
             settings: json!({}),
         },

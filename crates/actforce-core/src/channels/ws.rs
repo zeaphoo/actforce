@@ -138,7 +138,7 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
     // value (including 0) asks for replay from that cursor.
     let since = hello.get("since").and_then(Value::as_i64).map(|value| value.max(0));
 
-    let mut visibility = state
+    let visibility = state
         .visibility
         .visible(&state.pool, &identity.id)
         .await
@@ -239,10 +239,16 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
                 }
                 let kind = value.get("type").and_then(Value::as_str).unwrap_or_default();
                 let data = value.get("data").cloned().unwrap_or(Value::Null);
-                if visibility.allows_optional(channel)
-                    && subscription.wants(channel)
-                    && subscription.wants_thread(threads::event_thread_id(kind, &data))
-                    && threads::event_allowed(&state.pool, &mut access, kind, &data).await
+                if live_event_allowed(
+                    &state,
+                    &identity,
+                    &subscription,
+                    &mut access,
+                    kind,
+                    &data,
+                    channel,
+                )
+                .await
                     && !push_text(&out_tx, &lagging, text.to_string())
                 {
                     writer.abort();
@@ -284,7 +290,6 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
                     let mut ctx = ClientContext {
                         state: &state,
                         identity: &identity,
-                        visibility: &visibility,
                         access: &mut access,
                         out_tx: &out_tx,
                         lagging: &lagging,
@@ -305,20 +310,27 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
             },
             event = live.recv() => match event {
                 Ok(text) => {
-                    if should_deliver(&text, &visibility, &subscription) {
-                        let parsed = serde_json::from_str::<Value>(&text).ok();
-                        let allowed = match parsed {
-                            Some(value) => {
-                                let kind =
-                                    value.get("type").and_then(Value::as_str).unwrap_or_default();
-                                let data = value.get("data").cloned().unwrap_or(Value::Null);
-                                threads::event_allowed(&state.pool, &mut access, kind, &data).await
-                            }
-                            None => false,
-                        };
-                        if allowed && !push_text(&out_tx, &lagging, text.to_string()) {
-                            break;
+                    let allowed = match serde_json::from_str::<Value>(&text) {
+                        Ok(value) => {
+                            let kind =
+                                value.get("type").and_then(Value::as_str).unwrap_or_default();
+                            let data = value.get("data").cloned().unwrap_or(Value::Null);
+                            let channel = value.get("channel_id").and_then(Value::as_str);
+                            live_event_allowed(
+                                &state,
+                                &identity,
+                                &subscription,
+                                &mut access,
+                                kind,
+                                &data,
+                                channel,
+                            )
+                            .await
                         }
+                        Err(_) => false,
+                    };
+                    if allowed && !push_text(&out_tx, &lagging, text.to_string()) {
+                        break;
                     }
                 }
                 Err(RecvError::Lagged(skipped)) => {
@@ -337,11 +349,6 @@ async fn handle(socket: WebSocket, state: ChannelsState, requested_identity: Str
                     close_reason = CLOSE_AUTH_EXPIRED;
                     break;
                 }
-                visibility = state
-                    .visibility
-                    .visible(&state.pool, &identity.id)
-                    .await
-                    .unwrap_or(Visibility::All);
             },
         }
     }
@@ -450,6 +457,36 @@ fn should_deliver(text: &str, visibility: &Visibility, subscription: &Subscripti
     }
 }
 
+/// Live delivery check: channel visibility is re-evaluated from the database
+/// per event so membership changes (especially removal from a work channel)
+/// take effect immediately on already-open sockets.
+async fn live_event_allowed(
+    state: &ChannelsState,
+    identity: &Identity,
+    subscription: &Subscription,
+    access: &mut ThreadAccess,
+    kind: &str,
+    data: &Value,
+    channel_id: Option<&str>,
+) -> bool {
+    if !subscription.wants(channel_id)
+        || !subscription.wants_thread(threads::event_thread_id(kind, data))
+    {
+        return false;
+    }
+    if let Some(channel_id) = channel_id {
+        let allowed = state
+            .visibility
+            .allows_channel(&state.pool, &identity.id, identity.is_admin, channel_id)
+            .await
+            .unwrap_or(false);
+        if !allowed {
+            return false;
+        }
+    }
+    threads::event_allowed(&state.pool, access, kind, data).await
+}
+
 fn string_array(value: &Value, key: &str) -> Vec<String> {
     value
         .get(key)
@@ -504,7 +541,6 @@ fn push_sync_required(
 struct ClientContext<'a> {
     state: &'a ChannelsState,
     identity: &'a Identity,
-    visibility: &'a Visibility,
     access: &'a mut ThreadAccess,
     out_tx: &'a mpsc::Sender<Message>,
     lagging: &'a AtomicBool,
@@ -518,7 +554,6 @@ async fn handle_client_message(
     let ClientContext {
         state,
         identity,
-        visibility,
         access,
         out_tx,
         lagging,
@@ -545,11 +580,23 @@ async fn handle_client_message(
                     let mut valid = HashSet::new();
                     let mut invalid = Vec::new();
                     for channel_id in &requested {
-                        match store::get_channel(&state.pool, channel_id).await {
-                            Ok(Some(_)) if visibility.allows(channel_id) => {
-                                valid.insert(channel_id.clone());
-                            }
-                            _ => invalid.push(channel_id.clone()),
+                        let allowed = match store::get_channel(&state.pool, channel_id).await {
+                            Ok(Some(_)) => state
+                                .visibility
+                                .allows_channel(
+                                    &state.pool,
+                                    &identity.id,
+                                    identity.is_admin,
+                                    channel_id,
+                                )
+                                .await
+                                .unwrap_or(false),
+                            _ => false,
+                        };
+                        if allowed {
+                            valid.insert(channel_id.clone());
+                        } else {
+                            invalid.push(channel_id.clone());
                         }
                     }
                     if !invalid.is_empty() {
@@ -577,7 +624,16 @@ async fn handle_client_message(
                     for thread_id in &requested {
                         let ok = match threads::get_thread(&state.pool, thread_id).await {
                             Ok(Some(thread)) => {
-                                visibility.allows(&thread.channel_id)
+                                state
+                                    .visibility
+                                    .allows_channel(
+                                        &state.pool,
+                                        &identity.id,
+                                        identity.is_admin,
+                                        &thread.channel_id,
+                                    )
+                                    .await
+                                    .unwrap_or(false)
                                     && access.allows(&state.pool, thread_id).await
                             }
                             _ => false,
@@ -664,7 +720,12 @@ async fn handle_client_message(
                 push_error(out_tx, lagging, "invalid_typing", "channel_id is required");
                 return true;
             };
-            if !visibility.allows(channel_id) {
+            if !state
+                .visibility
+                .allows_channel(&state.pool, &identity.id, identity.is_admin, channel_id)
+                .await
+                .unwrap_or(false)
+            {
                 return true;
             }
             if store::get_channel(&state.pool, channel_id)

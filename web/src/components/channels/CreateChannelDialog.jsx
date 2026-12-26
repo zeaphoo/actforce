@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { Check, Hash, LifeBuoy } from 'lucide-react'
+import { Check, Hash, LifeBuoy, Target } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Modal } from '../ui/modal'
 import { ChannelIconPicker } from './ChannelIconPicker'
@@ -7,12 +7,17 @@ import { useI18n } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
 
 const DEFAULT_KIND = 'chat'
-const CREATE_KIND_ORDER = ['chat', 'support']
+const CREATE_KIND_ORDER = ['chat', 'work', 'support']
 const KIND_META = {
   chat: {
     icon: Hash,
     labelKey: 'channels.kindChat',
     descriptionKey: 'channels.kindChatDesc',
+  },
+  work: {
+    icon: Target,
+    labelKey: 'channels.kindWork',
+    descriptionKey: 'channels.kindWorkDesc',
   },
   support: {
     icon: LifeBuoy,

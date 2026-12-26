@@ -272,7 +272,23 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
 
     // Team channels run in-process against the same SQLite pool. Membership /
     // visibility is a seam (v1: workspace-wide); see channels/visibility.rs.
-    let channels_state = crate::channels::ChannelsState::new(db_pool.clone());
+    // Work channels share one autonomy controller across every router branch.
+    let autonomy_controller = crate::autonomy::AutonomyController::new(
+        agent_registry.clone(),
+        crate::autonomy::AutonomyStateStore::from_global(),
+        crate::autonomy::AutonomyControllerConfig::default(),
+    );
+    let channels_state = crate::channels::ChannelsState::new(db_pool.clone())
+        .with_autonomy(autonomy_controller);
+    crate::channels::work::install_adapters(&channels_state);
+    // Recover persisted work channels/agents once before the server starts and
+    // keep the background thinking scheduler handle alive for the server's
+    // lifetime (dropping it cancels the scheduler).
+    crate::channels::work::recover_work_channels(&channels_state).await;
+    let _work_scheduler = channels_state
+        .autonomy
+        .as_ref()
+        .map(|controller| controller.start_scheduler(None));
     crate::channels::spawn_retention(db_pool.clone());
     crate::channels::spawn_thread_janitor(db_pool.clone(), channels_state.hub.clone());
     crate::channels::support::worker::spawn(
@@ -400,7 +416,10 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                 "/api/sessions",
                 crate::session_routes::router()
                     .with_state(chat_api_state.clone())
-                    .merge(crate::session_files::router().with_state(crate::session_files::SessionFilesState::from_config())),
+                    .merge(crate::session_files::router().with_state(
+                        crate::session_files::SessionFilesState::from_config()
+                            .with_db_pool(db_pool.clone()),
+                    )),
             )
             .nest("/api/agent", crate::agent_routes::router().with_state(chat_api_state.clone()))
             .route("/stream", get(crate::stream::handler).with_state(chat_api_state.clone()))
@@ -469,7 +488,10 @@ async fn start_server(factory: Arc<dyn AppFactory>) -> anyhow::Result<()> {
                 "/api/sessions",
                 crate::session_routes::router()
                     .with_state(chat_api_state.clone())
-                    .merge(crate::session_files::router().with_state(crate::session_files::SessionFilesState::from_config())),
+                    .merge(crate::session_files::router().with_state(
+                        crate::session_files::SessionFilesState::from_config()
+                            .with_db_pool(db_pool.clone()),
+                    )),
             )
             .nest("/api/agent", crate::agent_routes::router().with_state(chat_api_state.clone()))
             .route("/stream", get(crate::stream::handler).with_state(chat_api_state.clone()))

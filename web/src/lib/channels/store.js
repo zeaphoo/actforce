@@ -13,6 +13,7 @@ import { getStoredIdentity } from '../auth'
 import { busStatus, connectChannels, onBusMessage } from '../stream/bus'
 import * as api from './api'
 import * as supportApi from '../support'
+import { applyWorkStateEvent } from './workbench.js'
 
 const SEQ_KEY = 'actforce:channels:seq'
 
@@ -50,6 +51,8 @@ class ChannelsStore {
       identities: [],
       /** channelId -> Map(threadId -> thread) */
       threads: new Map(),
+      /** channelId -> { seq, revision, status } from work.state.update */
+      workStateUpdates: new Map(),
       /** scopeKey -> messages (only scopes that have been opened) */
       messages: new Map(),
       seq: 0,
@@ -395,6 +398,13 @@ class ChannelsStore {
       case 'message.delete':
         this.removeMessage(event.data)
         break
+      case 'work.state.update': {
+        const next = applyWorkStateEvent(this.state.workStateUpdates, event)
+        if (next !== this.state.workStateUpdates) {
+          this.set({ workStateUpdates: next })
+        }
+        break
+      }
       default:
         break
     }
@@ -568,8 +578,8 @@ class ChannelsStore {
   }
 
   /** Reload one channel's threads (e.g. after creating a support ticket). */
-  async loadThreads(channelId) {
-    const threads = await api.listThreads(channelId)
+  async loadThreads(channelId, { includeArchived = false } = {}) {
+    const threads = await api.listThreads(channelId, { includeArchived })
     const next = new Map(this.state.threads)
     const existing = new Map(next.get(channelId) || [])
     for (const thread of threads) existing.set(thread.id, thread)

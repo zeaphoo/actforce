@@ -222,6 +222,20 @@ pub(crate) fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, Channels
     serde_json::to_value(value).map_err(|error| ChannelsError::internal(error.to_string()))
 }
 
+/// Append one durable channel event in its own transaction. Callers broadcast
+/// the returned event through the hub after this helper commits.
+pub async fn append_channel_event(
+    pool: &DbPool,
+    kind: &str,
+    channel_id: Option<&str>,
+    data: Value,
+) -> Result<ChannelEvent, ChannelsError> {
+    let mut tx = pool.begin().await?;
+    let event = append_event(&mut tx, kind, channel_id, data).await?;
+    tx.commit().await?;
+    Ok(event)
+}
+
 pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
@@ -243,6 +257,8 @@ pub struct NewChannel<'a> {
     pub position: i32,
     pub recipients: &'a [String],
     pub settings: &'a Value,
+    /// Optional initial `channels.agent` section; `None` stores `{}`.
+    pub agent: Option<&'a Value>,
 }
 
 pub async fn create_channel(
@@ -253,6 +269,8 @@ pub async fn create_channel(
     let now = now_iso();
     let recipients_json = serde_json::to_string(new.recipients).unwrap_or_else(|_| "[]".into());
     let settings_json = serde_json::to_string(new.settings).unwrap_or_else(|_| "{}".into());
+    let agent = new.agent.cloned().unwrap_or_else(|| json!({}));
+    let agent_json = serde_json::to_string(&agent).unwrap_or_else(|_| "{}".into());
 
     let mut tx = pool.begin().await?;
     sqlx::query(
@@ -260,7 +278,7 @@ pub async fn create_channel(
         INSERT INTO channels
             (id, kind, name, icon, icon_color, topic, position, owner_identity_id, last_message_id, recipients,
              settings, agent, appearance, archived, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, '{}', '{}', 0, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, '{}', 0, ?, ?)
         "#,
     )
     .bind(&id)
@@ -273,6 +291,7 @@ pub async fn create_channel(
     .bind(new.owner_identity_id)
     .bind(&recipients_json)
     .bind(&settings_json)
+    .bind(&agent_json)
     .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
@@ -327,6 +346,8 @@ pub async fn get_channel(
 #[derive(Default)]
 pub struct ChannelUpdate<'a> {
     pub name: Option<&'a str>,
+    /// Explicit replacement for `channels.recipients` (work-channel members).
+    pub recipients: Option<&'a [String]>,
     pub icon: Option<Option<&'a str>>,
     pub icon_color: Option<Option<&'a str>>,
     pub topic: Option<&'a str>,
@@ -363,14 +384,20 @@ pub async fn update_channel(
     let settings = update.settings.unwrap_or_else(|| current.settings.clone());
     let agent = update.agent.unwrap_or_else(|| current.agent.clone());
     let appearance = update.appearance.unwrap_or_else(|| current.appearance.clone());
+    let recipients = match update.recipients {
+        Some(value) => value.to_vec(),
+        None => current.recipients.clone(),
+    };
+    let recipients_json = serde_json::to_string(&recipients).unwrap_or_else(|_| "[]".into());
     let settings_json = serde_json::to_string(&settings).unwrap_or_else(|_| "{}".into());
     let agent_json = serde_json::to_string(&agent).unwrap_or_else(|_| "{}".into());
     let appearance_json = serde_json::to_string(&appearance).unwrap_or_else(|_| "{}".into());
     let now = now_iso();
 
     sqlx::query(
-        "UPDATE channels SET icon = ?, icon_color = ?, name = ?, topic = ?, position = ?, archived = ?, settings = ?, agent = ?, appearance = ?, updated_at = ? WHERE id = ?",
+        "UPDATE channels SET recipients = ?, icon = ?, icon_color = ?, name = ?, topic = ?, position = ?, archived = ?, settings = ?, agent = ?, appearance = ?, updated_at = ? WHERE id = ?",
     )
+    .bind(&recipients_json)
     .bind(icon)
     .bind(icon_color)
     .bind(name)
@@ -411,6 +438,24 @@ pub async fn delete_channel(
     }
 
     let event = append_event(&mut tx, "channel.delete", Some(id), json!({ "id": id })).await?;
+    // Delete channel-owned rows explicitly instead of relying solely on
+    // `ON DELETE CASCADE`: production connections enable foreign keys, but
+    // some embedded/test pools do not, and work-channel execution record
+    // threads/messages must never survive their channel.
+    sqlx::query(
+        "DELETE FROM thread_members WHERE thread_id IN (SELECT id FROM threads WHERE channel_id = ?)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM channel_messages WHERE channel_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM threads WHERE channel_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM channels WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)
@@ -746,6 +791,21 @@ pub async fn list_messages(
     Ok(rows.into_iter().map(ChannelMessage::from).collect())
 }
 
+/// All main-timeline messages of one channel in deterministic chronological
+/// order (used by work-channel replay/sync helpers).
+pub async fn list_channel_messages_ascending(
+    pool: &DbPool,
+    channel_id: &str,
+) -> Result<Vec<ChannelMessage>, ChannelsError> {
+    let rows = sqlx::query_as::<_, MessageRow>(
+        "SELECT * FROM channel_messages WHERE channel_id = ? AND thread_id IS NULL ORDER BY sort_key ASC, id ASC",
+    )
+    .bind(channel_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(ChannelMessage::from).collect())
+}
+
 pub async fn update_message(
     pool: &DbPool,
     channel_id: &str,
@@ -1040,6 +1100,7 @@ mod tests {
             position: 0,
             recipients: &[],
             settings: &serde_json::json!({}),
+            agent: None,
         },
     )
             .await
@@ -1288,6 +1349,7 @@ mod tests {
                 owner_identity_id: "ui_1",
                 name: Some("t"),
                 is_private: false,
+                locked: false,
                 auto_archive_duration: 1440,
                 settings: serde_json::json!({}),
             },

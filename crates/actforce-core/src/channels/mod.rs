@@ -16,6 +16,7 @@ pub mod support;
 pub mod thread_routes;
 pub mod threads;
 pub mod visibility;
+pub mod work;
 pub mod ws;
 #[cfg(test)]
 mod ws_tests;
@@ -30,7 +31,10 @@ use tracing::{info, warn};
 use crate::channels::hub::{ChannelHub, TypingTracker};
 use crate::channels::support::connectors::crypto::SecretStore;
 use crate::channels::support::connectors::Registry;
-use crate::channels::visibility::{ChannelVisibility, InheritChannel, ThreadVisibility, WorkspaceVisible};
+use crate::autonomy::AutonomyController;
+use crate::channels::visibility::{
+    ChannelVisibility, InheritChannel, ParticipantVisibility, ThreadVisibility,
+};
 use crate::database::DbPool;
 
 
@@ -40,14 +44,21 @@ pub struct ChannelsState {
     pub pool: DbPool,
     pub hub: Arc<ChannelHub>,
     pub typing: Arc<TypingTracker>,
-    /// v1 policy is "workspace-wide visible". Every read path goes through this
-    /// so adding membership later is an implementation swap, not a migration.
+    /// Default policy: workspace-wide for non-work channels, participants-only
+    /// for work channels. Every read path goes through this seam.
     pub visibility: Arc<dyn ChannelVisibility>,
     /// Thread-level predicate used by the push and sync paths. Defaults to
-    /// "inherit the channel, private threads only for members".
+    /// "inherit the channel, private threads only for members" and inherits
+    /// work-channel participant visibility.
     pub thread_visibility: Arc<dyn ThreadVisibility>,
     /// External channel connectors available in this build.
     pub connectors: Arc<Registry>,
+    /// Shared autonomy controller used by work channels. `None` keeps
+    /// non-work channel tests independent; creating a work channel without it
+    /// returns an explicit 503 instead of panicking.
+    pub autonomy: Option<Arc<AutonomyController>>,
+    /// Coalescing emitter for durable `work.state.update` channel events.
+    pub work_events: Arc<crate::channels::work::state::WorkStateEvents>,
     /// Credential encryption key. `None` means "load the process-wide key on
     /// first use" (tests inject a fixed key instead).
     secrets: Option<Arc<SecretStore>>,
@@ -55,19 +66,41 @@ pub struct ChannelsState {
 
 impl ChannelsState {
     pub fn new(pool: DbPool) -> Self {
-        Self::with_visibility(pool, Arc::new(WorkspaceVisible))
+        Self::with_visibility(pool, Arc::new(ParticipantVisibility))
     }
 
     pub fn with_visibility(pool: DbPool, visibility: Arc<dyn ChannelVisibility>) -> Self {
+        let hub = Arc::new(ChannelHub::new());
+        let work_events = Arc::new(crate::channels::work::state::WorkStateEvents::new(
+            pool.clone(),
+            Arc::clone(&hub),
+        ));
         Self {
             pool,
-            hub: Arc::new(ChannelHub::new()),
+            hub,
             typing: Arc::new(TypingTracker::default()),
             visibility,
             thread_visibility: Arc::new(InheritChannel),
             connectors: Arc::new(crate::channels::support::connectors::builtin()),
+            autonomy: None,
+            work_events,
             secrets: None,
         }
+    }
+
+    /// Configure the shared autonomy controller used for work-channel agents.
+    pub fn with_autonomy(mut self, controller: Arc<AutonomyController>) -> Self {
+        crate::channels::work::state::configure_work_state_observer(
+            &controller,
+            &self.work_events,
+        );
+        crate::channels::work::records::configure_work_records(
+            &controller,
+            &self.pool,
+            Arc::clone(&self.hub),
+        );
+        self.autonomy = Some(controller);
+        self
     }
 
     pub fn with_connectors(mut self, connectors: Arc<Registry>) -> Self {
@@ -156,6 +189,38 @@ pub fn router() -> Router<ChannelsState> {
             get(routes::get_message)
                 .patch(routes::update_message)
                 .delete(routes::remove_message),
+        )
+        .route(
+            "/{channel_id}/participants",
+            get(work::participants::list).post(work::participants::add),
+        )
+        .route(
+            "/{channel_id}/participants/{identity_id}",
+            axum::routing::delete(work::participants::remove),
+        )
+        .route(
+            "/{channel_id}/work",
+            get(work::routes::get_snapshot).patch(work::routes::patch_work),
+        )
+        .route(
+            "/{channel_id}/work/start",
+            axum::routing::post(work::routes::start),
+        )
+        .route(
+            "/{channel_id}/work/pause",
+            axum::routing::post(work::routes::pause),
+        )
+        .route(
+            "/{channel_id}/work/resume",
+            axum::routing::post(work::routes::resume),
+        )
+        .route(
+            "/{channel_id}/work/stop",
+            axum::routing::post(work::routes::stop),
+        )
+        .route(
+            "/{channel_id}/work/threads/{thread_id}/session",
+            get(work::routes::execution_session),
         )
         .route(
             "/{channel_id}/threads",

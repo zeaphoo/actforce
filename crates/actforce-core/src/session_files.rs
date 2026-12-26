@@ -26,6 +26,7 @@ use tracing::info;
 
 use crate::channels::error::ChannelsError;
 use crate::config::CONFIG;
+use crate::database::DbPool;
 use crate::file_delivery::file_response;
 
 #[derive(Clone, Debug)]
@@ -36,6 +37,9 @@ pub struct SessionFilesState {
     pub sessions_dir: PathBuf,
     /// Maximum upload size in bytes (`UPLOAD_MAX_SIZE_MB`, default 35 MiB).
     pub upload_max_size: usize,
+    /// Optional database pool used to enforce work-execution session access.
+    /// `None` keeps the legacy single-user behavior for tests/standalone use.
+    pub db_pool: Option<DbPool>,
 }
 
 impl SessionFilesState {
@@ -44,7 +48,35 @@ impl SessionFilesState {
             chat_files_dir: CONFIG.chat_files_dir.clone(),
             sessions_dir: CONFIG.agent_paths.sessions_dir.clone(),
             upload_max_size: CONFIG.upload_max_size,
+            db_pool: None,
         }
+    }
+
+    pub fn with_db_pool(mut self, db_pool: DbPool) -> Self {
+        self.db_pool = Some(db_pool);
+        self
+    }
+}
+
+async fn authorize_session_access(
+    state: &SessionFilesState,
+    headers: &HeaderMap,
+    session_id: &str,
+) -> Result<(), ChannelsError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Ok(());
+    };
+    if crate::channels::work::records::authorize_work_execution_session(
+        pool, headers, session_id,
+    )
+    .await
+    {
+        Ok(())
+    } else {
+        Err(ChannelsError::forbidden_code(
+            "work_execution_forbidden",
+            "work execution session is restricted to channel participants",
+        ))
     }
 }
 
@@ -208,9 +240,11 @@ fn multipart_error(error: axum::extract::multipart::MultipartError, max_size: us
 
 pub async fn upload_session_file(
     State(state): State<SessionFilesState>,
+    headers: HeaderMap,
     AxumPath(session_id): AxumPath<String>,
     mut multipart: Multipart,
 ) -> Result<Json<Value>, ChannelsError> {
+    authorize_session_access(&state, &headers, &session_id).await?;
     let session_cwd = ensure_session_cwd(state.sessions_dir.clone(), session_id.clone()).await?;
 
     let mut original_file_name: Option<String> = None;
@@ -336,6 +370,7 @@ pub async fn upload_session_file(
 
 pub async fn serve_session_file(
     State(state): State<SessionFilesState>,
+    headers: HeaderMap,
     AxumPath((session_id, filename)): AxumPath<(String, String)>,
 ) -> Result<Response, ChannelsError> {
     if !is_safe_session_id(&session_id) {
@@ -344,6 +379,7 @@ pub async fn serve_session_file(
     if !is_single_safe_filename(&filename) {
         return Err(path_outside());
     }
+    authorize_session_access(&state, &headers, &session_id).await?;
     let session_cwd = ensure_session_cwd(state.sessions_dir.clone(), session_id.clone()).await?;
 
     let mut base_dirs = vec![upload_dir_for_cwd(&session_cwd, &session_id)];
@@ -417,6 +453,7 @@ mod tests {
             chat_files_dir,
             sessions_dir,
             upload_max_size: max_upload_size,
+            db_pool: None,
         };
         let app = Router::new()
             .nest("/api/sessions", router().with_state(state.clone()))

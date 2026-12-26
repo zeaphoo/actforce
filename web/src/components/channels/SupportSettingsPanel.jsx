@@ -6,7 +6,6 @@ import { useI18n } from '../../lib/i18n'
 import * as channelsApi from '../../lib/channels/api'
 import * as supportApi from '../../lib/support'
 import { toast } from '../Toast'
-import { ChannelIconPicker } from './ChannelIconPicker'
 import { ConnectorRow } from './support/ConnectorRow'
 import { ConnectorWizardDialog } from './support/ConnectorWizardDialog'
 import {
@@ -32,11 +31,7 @@ function readForm(channel) {
   const agentSettings = channel?.agent || {}
   const appearanceSettings = channel?.appearance || {}
   return {
-    basic: {
-      name: channel?.name || '',
-      icon: channel?.icon || '',
-      iconColor: channel?.icon_color || '',
-      topic: channel?.topic || '',
+    settings: {
       windowDays: String(minutesToDays(settings.thread_silence_minutes ?? 60480)),
     },
     agent: {
@@ -56,7 +51,7 @@ function readForm(channel) {
 
 function cloneForm(value) {
   return {
-    basic: { ...value.basic },
+    settings: { ...value.settings },
     agent: { ...value.agent },
     appearance: { ...value.appearance },
   }
@@ -79,10 +74,16 @@ function Section({ title, description, actions, children, className }) {
   )
 }
 
-export function SupportSettingsPanel({ channel, canManage = false, onChanged }) {
+export function SupportSettingsPanel({
+  channel,
+  canManage = false,
+  onChanged,
+  section = 'connectors',
+}) {
   const { t } = useI18n()
   const channelId = channel?.id
-  const kind = channel?.kind
+  const isConnectors = section === 'connectors'
+  const isAgent = section === 'agent'
 
   const [form, setForm] = useState(() => readForm(channel))
   const [baseline, setBaseline] = useState(() => readForm(channel))
@@ -121,7 +122,7 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
   }
 
   useEffect(() => {
-    if (!channelId) return undefined
+    if (!channelId || !isConnectors) return undefined
     let cancelled = false
     setConnectorsLoading(true)
     setConnectorsError('')
@@ -143,7 +144,7 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
     return () => {
       cancelled = true
     }
-  }, [channelId])
+  }, [channelId, isConnectors])
 
   const inboundBound = bound.filter(supportsInbound)
   const outboundBound = bound.filter(supportsOutbound)
@@ -220,8 +221,9 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
   const agentDirty =
     JSON.stringify([form.agent, form.appearance]) !==
     JSON.stringify([baseline.agent, baseline.appearance])
-  const basicDirty = JSON.stringify(form.basic) !== JSON.stringify(baseline.basic)
-  const dirty = agentDirty || basicDirty
+  const settingsDirty =
+    JSON.stringify(form.settings) !== JSON.stringify(baseline.settings)
+  const dirty = agentDirty || settingsDirty
 
   function setAgent(patch) {
     setForm((current) => ({ ...current, agent: { ...current.agent, ...patch } }))
@@ -234,8 +236,11 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
     }))
   }
 
-  function setBasic(patch) {
-    setForm((current) => ({ ...current, basic: { ...current.basic, ...patch } }))
+  function setSettings(patch) {
+    setForm((current) => ({
+      ...current,
+      settings: { ...current.settings, ...patch },
+    }))
   }
 
   function resetChanges() {
@@ -271,17 +276,14 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
         }))
         savedAny = true
       }
-      if (basicDirty) {
-        await channelsApi.updateChannel(channelId, {
-          name: form.basic.name.trim() || undefined,
-          icon: form.basic.icon || null,
-          icon_color: form.basic.iconColor || null,
-          topic: form.basic.topic,
-        })
+      if (settingsDirty) {
         await channelsApi.patchChannelSettings(channelId, {
-          thread_silence_minutes: daysToMinutes(form.basic.windowDays),
+          thread_silence_minutes: daysToMinutes(form.settings.windowDays),
         })
-        setBaseline((current) => ({ ...current, basic: { ...form.basic } }))
+        setBaseline((current) => ({
+          ...current,
+          settings: { ...form.settings },
+        }))
         savedAny = true
       }
       if (savedAny) {
@@ -308,320 +310,300 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
             </div>
           ) : null}
 
-          <div className="divide-y divide-border/50">
-          <Section
-            className="pb-7"
-            title={t('chat.support.connectorsTitle')}
-            description={t('chat.support.connectorHint')}
-            actions={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title={t('chat.support.reload')}
-                onClick={() => void reloadConnectors()}
-                disabled={connectorsLoading}
+          {isConnectors ? (
+            <div className="divide-y divide-border/50">
+              <Section
+                className="pb-7"
+                title={t('chat.support.connectorsTitle')}
+                description={t('chat.support.connectorHint')}
+                actions={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    title={t('chat.support.reload')}
+                    onClick={() => void reloadConnectors()}
+                    disabled={connectorsLoading}
+                  >
+                    {connectorsLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                }
               >
-                {connectorsLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-              </Button>
-            }
-          >
-            {connectorsError ? (
-              <div className="text-[12px] text-danger">{connectorsError}</div>
-            ) : null}
-
-            <div className="space-y-5">
-              <div>
-                <div className="mb-2 flex items-center gap-2">
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-[12px] font-semibold text-foreground">
-                      {t('chat.support.inboundMailboxes')}
-                    </h4>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {t('chat.support.inboundMailboxesHint')}
-                    </p>
-                  </div>
-                  {canManage ? (
-                    <Button size="sm" variant="secondary" onClick={() => setWizardDirection('inbound')}>
-                      <Plus className="h-3.5 w-3.5" />
-                      {t('chat.support.addInboundMailbox')}
-                    </Button>
-                  ) : null}
-                </div>
-                {inboundBound.length ? (
-                  <div className="divide-y divide-border/50">
-                    {inboundBound.map((connector) => (
-                      <ConnectorRow
-                        key={`in-${connector.id}`}
-                        connector={connector}
-                        testing={testingId === connector.id}
-                        canManage={canManage}
-                        onTest={testConnector}
-                        onRemove={unbind}
-                        removeTitle={
-                          inboundBound.length <= 1
-                            ? t('chat.support.inboundRequired')
-                            : t('chat.support.unbind')
-                        }
-                        removeDisabled={inboundBound.length <= 1 || supportsOutbound(connector)}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <p className="rounded-md bg-surface-2/60 px-2.5 py-2 text-[12px] text-warning">
-                    {t('chat.support.inboundRequired')}
-                  </p>
-                )}
-                {unboundInbound.length ? (
-                  <div className="mt-3">
-                    <div className="mb-1 text-[11px] font-medium text-muted-foreground">
-                      {t('chat.support.availableConnectors')}
-                    </div>
-                    <div className="divide-y divide-border/50">
-                      {unboundInbound.map((connector) => (
-                        <div key={connector.id} className="flex items-center gap-2 py-1.5">
-                          <span className="truncate text-[12px] text-foreground">
-                            {connector.display_name || connector.provider}
-                          </span>
-                          <span className="truncate text-[11px] text-muted-foreground">
-                            {connector.account_key || connector.id}
-                          </span>
-                          {canManage ? (
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              className="ml-auto text-primary-text"
-                              onClick={() => void bindExisting(connector)}
-                            >
-                              {t('chat.support.bind')}
-                            </Button>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                {connectorsError ? (
+                  <div className="text-[12px] text-danger">{connectorsError}</div>
                 ) : null}
-              </div>
 
-              <div className="border-t border-border/50 pt-4">
-                <div className="mb-2 flex items-center gap-2">
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-[12px] font-semibold text-foreground">
-                      {t('chat.support.outboundMailbox')}
-                    </h4>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {t('chat.support.outboundMailboxHint')}
-                    </p>
-                  </div>
-                  {canManage ? (
-                    <Button size="sm" variant="secondary" onClick={() => setWizardDirection('outbound')}>
-                      <Plus className="h-3.5 w-3.5" />
-                      {outboundBound.length
-                        ? t('chat.support.replaceOutboundMailbox')
-                        : t('chat.support.addOutboundMailbox')}
-                    </Button>
-                  ) : null}
-                </div>
-                {outboundBound.length ? (
-                  <div className="divide-y divide-border/50">
-                    {outboundBound.map((connector) => (
-                      <ConnectorRow
-                        key={`out-${connector.id}`}
-                        connector={connector}
-                        testing={testingId === connector.id}
-                        canManage={canManage}
-                        onTest={testConnector}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <p className="rounded-md bg-surface-2/60 px-2.5 py-2 text-[12px] text-warning">
-                    {t('chat.support.outboundRequired')}
-                  </p>
-                )}
-                {unboundOutbound.length ? (
-                  <div className="mt-3">
-                    <div className="mb-1 text-[11px] font-medium text-muted-foreground">
-                      {t('chat.support.availableOutboundConnectors')}
+                <div className="space-y-5">
+                  <div>
+                    <div className="mb-2 flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h4 className="text-[12px] font-semibold text-foreground">
+                          {t('chat.support.inboundMailboxes')}
+                        </h4>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          {t('chat.support.inboundMailboxesHint')}
+                        </p>
+                      </div>
+                      {canManage ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setWizardDirection('inbound')}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          {t('chat.support.addInboundMailbox')}
+                        </Button>
+                      ) : null}
                     </div>
-                    <div className="divide-y divide-border/50">
-                      {unboundOutbound.map((connector) => (
-                        <div key={connector.id} className="flex items-center gap-2 py-1.5">
-                          <span className="truncate text-[12px] text-foreground">
-                            {connector.display_name || connector.provider}
-                          </span>
-                          <span className="truncate text-[11px] text-muted-foreground">
-                            {connector.account_key || connector.id}
-                          </span>
-                          {canManage ? (
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              className="ml-auto text-primary-text"
-                              onClick={() => void bindExisting(connector)}
-                            >
-                              {outboundBound.length
-                                ? t('chat.support.replace')
-                                : t('chat.support.bind')}
-                            </Button>
-                          ) : null}
+                    {inboundBound.length ? (
+                      <div className="divide-y divide-border/50">
+                        {inboundBound.map((connector) => (
+                          <ConnectorRow
+                            key={`in-${connector.id}`}
+                            connector={connector}
+                            testing={testingId === connector.id}
+                            canManage={canManage}
+                            onTest={testConnector}
+                            onRemove={unbind}
+                            removeTitle={
+                              inboundBound.length <= 1
+                                ? t('chat.support.inboundRequired')
+                                : t('chat.support.unbind')
+                            }
+                            removeDisabled={
+                              inboundBound.length <= 1 || supportsOutbound(connector)
+                            }
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="rounded-md bg-surface-2/60 px-2.5 py-2 text-[12px] text-warning">
+                        {t('chat.support.inboundRequired')}
+                      </p>
+                    )}
+                    {unboundInbound.length ? (
+                      <div className="mt-3">
+                        <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+                          {t('chat.support.availableConnectors')}
                         </div>
-                      ))}
-                    </div>
+                        <div className="divide-y divide-border/50">
+                          {unboundInbound.map((connector) => (
+                            <div
+                              key={connector.id}
+                              className="flex items-center gap-2 py-1.5"
+                            >
+                              <span className="truncate text-[12px] text-foreground">
+                                {connector.display_name || connector.provider}
+                              </span>
+                              <span className="truncate text-[11px] text-muted-foreground">
+                                {connector.account_key || connector.id}
+                              </span>
+                              {canManage ? (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  className="ml-auto text-primary-text"
+                                  onClick={() => void bindExisting(connector)}
+                                >
+                                  {t('chat.support.bind')}
+                                </Button>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
-              </div>
+
+                  <div className="border-t border-border/50 pt-4">
+                    <div className="mb-2 flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h4 className="text-[12px] font-semibold text-foreground">
+                          {t('chat.support.outboundMailbox')}
+                        </h4>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          {t('chat.support.outboundMailboxHint')}
+                        </p>
+                      </div>
+                      {canManage ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setWizardDirection('outbound')}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          {outboundBound.length
+                            ? t('chat.support.replaceOutboundMailbox')
+                            : t('chat.support.addOutboundMailbox')}
+                        </Button>
+                      ) : null}
+                    </div>
+                    {outboundBound.length ? (
+                      <div className="divide-y divide-border/50">
+                        {outboundBound.map((connector) => (
+                          <ConnectorRow
+                            key={`out-${connector.id}`}
+                            connector={connector}
+                            testing={testingId === connector.id}
+                            canManage={canManage}
+                            onTest={testConnector}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="rounded-md bg-surface-2/60 px-2.5 py-2 text-[12px] text-warning">
+                        {t('chat.support.outboundRequired')}
+                      </p>
+                    )}
+                    {unboundOutbound.length ? (
+                      <div className="mt-3">
+                        <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+                          {t('chat.support.availableOutboundConnectors')}
+                        </div>
+                        <div className="divide-y divide-border/50">
+                          {unboundOutbound.map((connector) => (
+                            <div
+                              key={connector.id}
+                              className="flex items-center gap-2 py-1.5"
+                            >
+                              <span className="truncate text-[12px] text-foreground">
+                                {connector.display_name || connector.provider}
+                              </span>
+                              <span className="truncate text-[11px] text-muted-foreground">
+                                {connector.account_key || connector.id}
+                              </span>
+                              {canManage ? (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  className="ml-auto text-primary-text"
+                                  onClick={() => void bindExisting(connector)}
+                                >
+                                  {outboundBound.length
+                                    ? t('chat.support.replace')
+                                    : t('chat.support.bind')}
+                                </Button>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </Section>
             </div>
-          </Section>
+          ) : null}
 
-          <Section
-            className="py-7"
-            title={t('chat.support.chatAi')}
-            description={t('chat.support.chatAiHint')}
-          >
-            <div className="space-y-4">
-              <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={form.agent.enabled}
-                  disabled={!canManage}
-                  onChange={(event) => setAgent({ enabled: event.target.checked })}
-                />
-                {t('chat.support.agentEnabled')}
-              </label>
-              <label className="block text-[12px] text-muted-foreground">
-                {t('chat.support.systemPrompt')}
-                <Textarea
-                  disabled={!canManage}
-                  className={`mt-1.5 min-h-[120px] ${fieldClass}`}
-                  value={form.agent.systemPrompt}
-                  onChange={(event) => setAgent({ systemPrompt: event.target.value })}
-                />
-              </label>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                <label className="block text-[12px] text-muted-foreground">
-                  {t('chat.support.tools')}
-                  <Input
+          {isAgent ? (
+            <Section
+              className="py-1"
+              title={t('chat.support.chatAi')}
+              description={t('chat.support.chatAiHint')}
+            >
+              <div className="space-y-4">
+                <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={form.agent.enabled}
                     disabled={!canManage}
-                    className={`mt-1 ${fieldClass}`}
-                    value={form.agent.tools}
-                    onChange={(event) => setAgent({ tools: event.target.value })}
+                    onChange={(event) => setAgent({ enabled: event.target.checked })}
                   />
+                  {t('chat.support.agentEnabled')}
                 </label>
                 <label className="block text-[12px] text-muted-foreground">
-                  {t('chat.support.model')}
-                  <Input
+                  {t('chat.support.systemPrompt')}
+                  <Textarea
                     disabled={!canManage}
-                    className={`mt-1 ${fieldClass}`}
-                    value={form.agent.model}
-                    onChange={(event) => setAgent({ model: event.target.value })}
+                    className={`mt-1.5 min-h-[120px] ${fieldClass}`}
+                    value={form.agent.systemPrompt}
+                    onChange={(event) => setAgent({ systemPrompt: event.target.value })}
                   />
                 </label>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                  <label className="block text-[12px] text-muted-foreground">
+                    {t('chat.support.tools')}
+                    <Input
+                      disabled={!canManage}
+                      className={`mt-1 ${fieldClass}`}
+                      value={form.agent.tools}
+                      onChange={(event) => setAgent({ tools: event.target.value })}
+                    />
+                  </label>
+                  <label className="block text-[12px] text-muted-foreground">
+                    {t('chat.support.model')}
+                    <Input
+                      disabled={!canManage}
+                      className={`mt-1 ${fieldClass}`}
+                      value={form.agent.model}
+                      onChange={(event) => setAgent({ model: event.target.value })}
+                    />
+                  </label>
+                  <label className="block text-[12px] text-muted-foreground">
+                    {t('chat.support.maxTurns')}
+                    <Input
+                      disabled={!canManage}
+                      className={`mt-1 ${fieldClass}`}
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={form.agent.maxTurns}
+                      onChange={(event) => setAgent({ maxTurns: event.target.value })}
+                    />
+                  </label>
+                  <label className="block text-[12px] text-muted-foreground">
+                    {t('chat.support.locale')}
+                    <Input
+                      disabled={!canManage}
+                      className={`mt-1 ${fieldClass}`}
+                      value={form.appearance.locale}
+                      onChange={(event) => setAppearance({ locale: event.target.value })}
+                    />
+                  </label>
+                  <label className="block text-[12px] text-muted-foreground">
+                    {t('chat.support.greeting')}
+                    <Input
+                      disabled={!canManage}
+                      className={`mt-1 ${fieldClass}`}
+                      value={form.appearance.greeting}
+                      onChange={(event) => setAppearance({ greeting: event.target.value })}
+                    />
+                  </label>
+                  <label className="block text-[12px] text-muted-foreground">
+                    {t('chat.support.offlineMessage')}
+                    <Input
+                      disabled={!canManage}
+                      className={`mt-1 ${fieldClass}`}
+                      value={form.appearance.offlineMessage}
+                      onChange={(event) =>
+                        setAppearance({ offlineMessage: event.target.value })
+                      }
+                    />
+                  </label>
+                </div>
                 <label className="block text-[12px] text-muted-foreground">
-                  {t('chat.support.maxTurns')}
+                  {t('chat.support.threadWindowDays')}
                   <Input
                     disabled={!canManage}
-                    className={`mt-1 ${fieldClass}`}
+                    className={`mt-1 max-w-[160px] ${fieldClass}`}
                     type="number"
-                    min="1"
-                    max="20"
-                    value={form.agent.maxTurns}
-                    onChange={(event) => setAgent({ maxTurns: event.target.value })}
-                  />
-                </label>
-                <label className="block text-[12px] text-muted-foreground">
-                  {t('chat.support.locale')}
-                  <Input
-                    disabled={!canManage}
-                    className={`mt-1 ${fieldClass}`}
-                    value={form.appearance.locale}
-                    onChange={(event) => setAppearance({ locale: event.target.value })}
-                  />
-                </label>
-                <label className="block text-[12px] text-muted-foreground">
-                  {t('chat.support.greeting')}
-                  <Input
-                    disabled={!canManage}
-                    className={`mt-1 ${fieldClass}`}
-                    value={form.appearance.greeting}
-                    onChange={(event) => setAppearance({ greeting: event.target.value })}
-                  />
-                </label>
-                <label className="block text-[12px] text-muted-foreground">
-                  {t('chat.support.offlineMessage')}
-                  <Input
-                    disabled={!canManage}
-                    className={`mt-1 ${fieldClass}`}
-                    value={form.appearance.offlineMessage}
-                    onChange={(event) => setAppearance({ offlineMessage: event.target.value })}
+                    min="0"
+                    value={form.settings.windowDays}
+                    onChange={(event) =>
+                      setSettings({ windowDays: event.target.value })
+                    }
                   />
                 </label>
               </div>
-            </div>
-          </Section>
-
-          <Section
-            className="pt-7"
-            title={t('chat.support.basic')}
-            description={t('chat.support.basicHint')}
-          >
-            <div className="space-y-3">
-              <div>
-                <span className="block text-[12px] text-muted-foreground">
-                  {t('channels.iconPicker.title')}
-                </span>
-                <div className="mt-1">
-                  <ChannelIconPicker
-                    kind={kind}
-                    value={form.basic.icon}
-                    color={form.basic.iconColor}
-                    disabled={!canManage}
-                    onChange={(icon) => setBasic({ icon })}
-                    onColorChange={(iconColor) => setBasic({ iconColor })}
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                <label className="block text-[12px] text-muted-foreground">
-                  {t('channels.name')}
-                  <Input
-                    disabled={!canManage}
-                    className={`mt-1 ${fieldClass}`}
-                    value={form.basic.name}
-                    onChange={(event) => setBasic({ name: event.target.value })}
-                  />
-                </label>
-                <label className="block text-[12px] text-muted-foreground">
-                  {t('chat.support.topic')}
-                  <Input
-                    disabled={!canManage}
-                    className={`mt-1 ${fieldClass}`}
-                    value={form.basic.topic}
-                    onChange={(event) => setBasic({ topic: event.target.value })}
-                  />
-                </label>
-              </div>
-              <label className="block text-[12px] text-muted-foreground">
-                {t('chat.support.threadWindowDays')}
-                <Input
-                  disabled={!canManage}
-                  className={`mt-1 max-w-[160px] ${fieldClass}`}
-                  type="number"
-                  min="0"
-                  value={form.basic.windowDays}
-                  onChange={(event) => setBasic({ windowDays: event.target.value })}
-                />
-              </label>
-            </div>
-          </Section>
-          </div>
+            </Section>
+          ) : null}
         </div>
       </div>
 
-      {dirty && canManage ? (
+      {isAgent && dirty && canManage ? (
         <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-2.5">
           <span className="text-[12px] text-muted-foreground">
             {t('chat.support.unsavedChanges')}
@@ -638,12 +620,24 @@ export function SupportSettingsPanel({ channel, canManage = false, onChanged }) 
         </div>
       ) : null}
 
-      <ConnectorWizardDialog
-        open={Boolean(wizardDirection)}
-        direction={wizardDirection || 'inbound'}
-        onClose={() => setWizardDirection(null)}
-        onSubmit={addConnector}
-      />
+      {isConnectors ? (
+        <ConnectorWizardDialog
+          open={Boolean(wizardDirection)}
+          direction={wizardDirection || 'inbound'}
+          onClose={() => setWizardDirection(null)}
+          onSubmit={addConnector}
+        />
+      ) : null}
     </div>
   )
+}
+
+export default SupportSettingsPanel
+
+export function SupportConnectorsPanel(props) {
+  return <SupportSettingsPanel {...props} section="connectors" />
+}
+
+export function SupportAgentPanel(props) {
+  return <SupportSettingsPanel {...props} section="agent" />
 }

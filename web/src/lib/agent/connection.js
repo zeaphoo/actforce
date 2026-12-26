@@ -7,6 +7,7 @@
  * channel-specific stream modules under `lib/stream/` are untouched.
  */
 
+import { getStoredIdentity } from '../auth.js'
 import { createSharedStream } from './shared-stream.js'
 import {
   MAX_RECENT_EVENTS,
@@ -84,7 +85,15 @@ function recordGap(entry) {
 function streamUrl() {
   if (typeof window === 'undefined' || !window.location) return ''
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${scheme}://${window.location.host}/stream`
+  const base = `${scheme}://${window.location.host}/stream`
+  let identityId = ''
+  try {
+    identityId = getStoredIdentity() || ''
+  } catch {
+    identityId = ''
+  }
+  if (!identityId) return base
+  return `${base}?identity_id=${encodeURIComponent(identityId)}`
 }
 
 function ensureStream() {

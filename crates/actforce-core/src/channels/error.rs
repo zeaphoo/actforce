@@ -30,6 +30,10 @@ pub enum ChannelsError {
         code: &'static str,
         message: String,
     },
+    ServiceUnavailable {
+        code: &'static str,
+        message: String,
+    },
     SyncExpired {
         oldest_seq: i64,
     },
@@ -51,6 +55,13 @@ impl ChannelsError {
 
     pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
         Self::Conflict {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn unavailable(code: &'static str, message: impl Into<String>) -> Self {
+        Self::ServiceUnavailable {
             code,
             message: message.into(),
         }
@@ -89,6 +100,7 @@ impl std::fmt::Display for ChannelsError {
             Self::PayloadTooLarge { code, message } => write!(f, "{code}: {message}"),
             Self::BadRequest { code, message } => write!(f, "{code}: {message}"),
             Self::Conflict { code, message } => write!(f, "{code}: {message}"),
+            Self::ServiceUnavailable { code, message } => write!(f, "{code}: {message}"),
             Self::SyncExpired { oldest_seq } => {
                 write!(f, "sync expired (oldest_seq={oldest_seq})")
             }
@@ -134,6 +146,9 @@ impl IntoResponse for ChannelsError {
             }
             Self::BadRequest { code, message } => (StatusCode::BAD_REQUEST, code, message, None),
             Self::Conflict { code, message } => (StatusCode::CONFLICT, code, message, None),
+            Self::ServiceUnavailable { code, message } => {
+                (StatusCode::SERVICE_UNAVAILABLE, code, message, None)
+            }
             Self::SyncExpired { oldest_seq } => (
                 StatusCode::GONE,
                 "sync_expired",

@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use crate::channels::error::ChannelsError;
 use crate::channels::kinds;
 use crate::channels::models::{
-    Channel, ChannelMessage, MessageCreateRequest, MessagesQuery, SenderKind, Thread,
+    Channel, ChannelKind, ChannelMessage, MessageCreateRequest, MessagesQuery, SenderKind, Thread,
 };
 use crate::channels::routes::{
     broadcast_event, resolve_identity, validate_message_payload, visible_channel, Identity,
@@ -102,6 +102,18 @@ pub async fn visible_thread(
     let channel = store::get_channel(&state.pool, &thread.channel_id)
         .await?
         .ok_or(ChannelsError::NotFound("channel"))?;
+    // Work-channel threads (including read-only execution records) inherit the
+    // channel's participant visibility. Non-work channels are unaffected.
+    if !crate::channels::work::can_view_channel(
+        &state.pool,
+        &channel,
+        &identity.id,
+        identity.is_admin,
+    )
+    .await?
+    {
+        return Err(ChannelsError::NotFound("thread"));
+    }
     Ok((thread, channel))
 }
 
@@ -129,6 +141,12 @@ async fn create_thread(
     request: ThreadCreateRequest,
     root_message_id: Option<String>,
 ) -> Result<Thread, ChannelsError> {
+    if channel.kind == ChannelKind::Work {
+        return Err(ChannelsError::bad_request(
+            "work_threads_read_only",
+            "work channels only allow system-created execution record threads",
+        ));
+    }
     let is_private = request.is_private.unwrap_or(false);
     let supported = if is_private {
         kinds::allows_private_threads(channel.kind)
@@ -170,6 +188,7 @@ async fn create_thread(
             owner_identity_id: &identity.id,
             name,
             is_private,
+            locked: false,
             auto_archive_duration: request
                 .auto_archive_duration
                 .unwrap_or(kinds::DEFAULT_AUTO_ARCHIVE_MINUTES),
@@ -255,6 +274,36 @@ pub async fn update(
     let identity = resolve_identity(&state.pool, &headers).await?;
     let (thread, channel) = visible_thread(&state, &identity, &thread_id).await?;
     require_thread_manager(&thread, &channel, &identity)?;
+
+    let has_work_execution = thread
+        .settings
+        .get(crate::channels::work::records::WORK_EXECUTION_SETTINGS_KEY)
+        .is_some_and(|value| !value.is_null());
+    if has_work_execution {
+        if request.settings.is_some() {
+            return Err(ChannelsError::bad_request(
+                "work_execution_readonly",
+                "execution record settings are read-only",
+            ));
+        }
+        if request.locked == Some(false) {
+            return Err(ChannelsError::bad_request(
+                "work_execution_readonly",
+                "execution record threads cannot be unlocked",
+            ));
+        }
+    }
+    if let Some(settings) = request.settings.as_ref() {
+        if settings
+            .get(crate::channels::work::records::WORK_EXECUTION_SETTINGS_KEY)
+            .is_some()
+        {
+            return Err(ChannelsError::bad_request(
+                "work_execution_readonly",
+                "work_execution metadata is reserved",
+            ));
+        }
+    }
 
     let name = request
         .name
@@ -360,6 +409,17 @@ pub async fn create_message(
 ) -> Result<Json<ChannelMessage>, ChannelsError> {
     let identity = resolve_identity(&state.pool, &headers).await?;
     let (thread, channel) = visible_thread(&state, &identity, &thread_id).await?;
+    if channel.kind == ChannelKind::Work
+        || thread
+            .settings
+            .get(crate::channels::work::records::WORK_EXECUTION_SETTINGS_KEY)
+            .is_some_and(|value| !value.is_null())
+    {
+        return Err(ChannelsError::bad_request(
+            "work_thread_read_only",
+            "execution record threads are read-only",
+        ));
+    }
     if channel.kind == crate::channels::models::ChannelKind::Support {
         return Err(ChannelsError::bad_request(
             "use_support_endpoint",

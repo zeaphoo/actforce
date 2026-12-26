@@ -105,6 +105,8 @@ pub struct OutboundMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload: Option<Value>,
 }
 
@@ -122,6 +124,7 @@ impl OutboundMessage {
             event_id: None,
             conversation_id: None,
             sender: None,
+            agent_id: None,
             payload: None,
         }
     }
@@ -135,6 +138,7 @@ impl OutboundMessage {
             event_id: None,
             conversation_id: None,
             sender: None,
+            agent_id: None,
             payload: None,
         }
     }
@@ -156,6 +160,11 @@ impl OutboundMessage {
 
     pub fn with_sender(mut self, sender: impl Into<String>) -> Self {
         self.sender = Some(sender.into());
+        self
+    }
+
+    pub fn with_agent_id(mut self, agent_id: impl Into<String>) -> Self {
+        self.agent_id = Some(agent_id.into());
         self
     }
 

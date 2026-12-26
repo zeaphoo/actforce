@@ -1,7 +1,7 @@
 //! Single-user `/api/agent/*` routes: create session, command dispatch, running.
 
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -176,10 +176,36 @@ async fn debug(State(state): State<ChatApiState>) -> Response {
     }))
 }
 
+async fn authorize_execution_session(
+    state: &ChatApiState,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<(), Response> {
+    if crate::channels::work::records::authorize_work_execution_session(
+        &state.db_pool,
+        headers,
+        id,
+    )
+    .await
+    {
+        Ok(())
+    } else {
+        Err(error_response(
+            StatusCode::FORBIDDEN,
+            "work_execution_forbidden",
+            "work execution session is restricted to channel participants",
+        ))
+    }
+}
+
 async fn state_of_session(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    if let Err(response) = authorize_execution_session(&state, &headers, &id).await {
+        return response;
+    }
     match state.registry.open_by_id(&id) {
         Ok(runtime) => no_store_json(runtime.state().await),
         Err(error) => runtime_error_response(error),
@@ -188,8 +214,12 @@ async fn state_of_session(
 
 async fn system_prompt_of_session(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    if let Err(response) = authorize_execution_session(&state, &headers, &id).await {
+        return response;
+    }
     match state.registry.open_by_id(&id) {
         Ok(runtime) => match runtime.system_prompt().await {
             Ok(value) => no_store_json(value),
@@ -201,9 +231,13 @@ async fn system_prompt_of_session(
 
 async fn command(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Json(command): Json<Value>,
 ) -> Response {
+    if let Err(response) = authorize_execution_session(&state, &headers, &id).await {
+        return response;
+    }
     run_command(state, id, command).await
 }
 
@@ -288,9 +322,13 @@ fn collect_full_output_paths(value: &Value, out: &mut Vec<String>) {
 /// file, but only when the session transcript references that exact path.
 async fn bash_output(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<BashOutputQuery>,
 ) -> Response {
+    if let Err(response) = authorize_execution_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(requested_raw) = query.path.filter(|value| !value.trim().is_empty()) else {
         return error_response(
             StatusCode::BAD_REQUEST,

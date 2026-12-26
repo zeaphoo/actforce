@@ -42,7 +42,7 @@ pub struct Identity {
     pub is_admin: bool,
 }
 
-fn display_fallback(identity_id: &str) -> String {
+pub(crate) fn display_fallback(identity_id: &str) -> String {
     let tail: String = identity_id
         .chars()
         .rev()
@@ -266,7 +266,7 @@ pub async fn create(
     recipients.dedup();
 
     match kind {
-        ChannelKind::Chat | ChannelKind::Category | ChannelKind::Support => {
+        ChannelKind::Chat | ChannelKind::Category | ChannelKind::Support | ChannelKind::Work => {
             if name.is_none() {
                 return Err(ChannelsError::bad_request(
                     "name_required",
@@ -288,6 +288,36 @@ pub async fn create(
     kinds::validate_settings(kind, &settings)
         .map_err(|reason| ChannelsError::bad_request("invalid_settings", reason))?;
 
+    let agent_requested = request.agent.is_some();
+    let agent = request.agent.unwrap_or_else(|| json!({}));
+    let supports_agent = kinds::capabilities(kind)
+        .sections
+        .contains(&kinds::SettingSection::Agent);
+    if supports_agent || agent_requested {
+        kinds::validate_agent(kind, &agent)
+            .map_err(|reason| ChannelsError::bad_request("invalid_agent", reason))?;
+    }
+
+    if kind == ChannelKind::Work {
+        let (channel, event) = crate::channels::work::create_work_channel(
+            &state,
+            crate::channels::work::NewWorkChannel {
+                owner_identity_id: &identity.id,
+                name,
+                icon,
+                icon_color,
+                topic: request.topic.as_deref().map(str::trim),
+                position: request.position.unwrap_or(0),
+                recipients: &recipients,
+                settings: &settings,
+                agent: &agent,
+            },
+        )
+        .await?;
+        broadcast_event(&state, &event);
+        return Ok(Json(channel));
+    }
+
     let (channel, event) = store::create_channel(
         &state.pool,
         store::NewChannel {
@@ -300,6 +330,7 @@ pub async fn create(
             position: request.position.unwrap_or(0),
             recipients: &recipients,
             settings: &settings,
+            agent: if agent_requested { Some(&agent) } else { None },
         },
     )
     .await?;
@@ -422,6 +453,17 @@ pub async fn update(
         ));
     }
 
+    // Archiving a work channel stops and removes its bound AutonomyAgent
+    // before flipping `archived`, so it can never keep running/auto-waking.
+    // Already-archived channels are idempotent and skip cleanup; unarchiving
+    // never silently recreates a removed binding.
+    if channel.kind == ChannelKind::Work
+        && request.archived == Some(true)
+        && !channel.archived
+    {
+        crate::channels::work::recover::stop_and_unbind_work_agent(&state, &channel_id).await?;
+    }
+
     let updated = store::update_channel(
         &state.pool,
         &channel_id,
@@ -438,6 +480,15 @@ pub async fn update(
     .await?
     .ok_or(ChannelsError::NotFound("channel"))?;
 
+    if updated.0.kind == ChannelKind::Work {
+        tracing::info!(
+            channel_id = %updated.0.id,
+            archived = updated.0.archived,
+            status = if updated.0.archived { "archived" } else { "updated" },
+            event_type = "channel.update",
+            "work channel updated"
+        );
+    }
     broadcast_event(&state, &updated.1);
     Ok(Json(updated.0))
 }
@@ -489,6 +540,11 @@ async fn patch_section(
         .await?
         .ok_or(ChannelsError::NotFound("channel"))?;
     broadcast_event(state, &updated.1);
+    if section == kinds::SettingSection::Settings
+        && updated.0.kind == ChannelKind::Work
+    {
+        crate::channels::work::state::sync_work_thinking_interval(state, &updated.0).await;
+    }
     Ok(Json(updated.0))
 }
 
@@ -528,9 +584,23 @@ pub async fn remove(
     let channel = visible_channel(&state, &identity, &channel_id).await?;
     require_owner_or_admin(&channel, &identity)?;
 
+    // Deleting a work channel stops/removes its bound AutonomyAgent first;
+    // failures leave the channel intact rather than orphaning an active agent.
+    if channel.kind == ChannelKind::Work {
+        crate::channels::work::recover::stop_and_unbind_work_agent(&state, &channel_id).await?;
+    }
+
     let event = store::delete_channel(&state.pool, &channel_id)
         .await?
         .ok_or(ChannelsError::NotFound("channel"))?;
+    if channel.kind == ChannelKind::Work {
+        tracing::info!(
+            channel_id = %channel_id,
+            status = "deleted",
+            event_type = "channel.delete",
+            "work channel deleted"
+        );
+    }
     broadcast_event(&state, &event);
     Ok(Json(json!({ "id": channel_id })))
 }
@@ -692,8 +762,35 @@ pub async fn create_message(
     )
     .await?;
 
+    let created_new = event.is_some();
     if let Some(event) = event {
         broadcast_event(&state, &event);
+    }
+    if created_new && channel.kind == ChannelKind::Work {
+        match state.autonomy.as_ref() {
+            Some(controller) => {
+                if let Err(error) = crate::channels::work::adapter::deliver_work_message_input(
+                    &state.pool,
+                    controller,
+                    &channel,
+                    &message,
+                )
+                .await
+                {
+                    tracing::warn!(
+                        channel_id = %channel_id,
+                        message_id = %message.id,
+                        error = %error,
+                        "failed to deliver work channel message to interaction session"
+                    );
+                }
+            }
+            None => tracing::warn!(
+                channel_id = %channel_id,
+                message_id = %message.id,
+                "work channel message created without an autonomy controller; input not delivered"
+            ),
+        }
     }
     Ok(Json(message))
 }

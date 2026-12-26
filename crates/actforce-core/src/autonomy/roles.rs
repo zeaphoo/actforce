@@ -16,6 +16,7 @@ use crate::sessions::custom::{
 };
 use crate::sessions::{read_session, ToolSelection};
 
+use super::controller::AutonomyAgentOptions;
 use super::events::AutonomyEvent;
 use super::state::{AutonomyRole, AutonomyState};
 
@@ -30,6 +31,8 @@ pub const AUTONOMY_TOOL_NAMES: [&str; 4] = [
     AUTONOMY_REQUEST_NOTIFICATION_TOOL,
     AUTONOMY_CONTROL_TOOL,
 ];
+/// Hidden custom entry persisting the shared per-agent role defaults.
+pub const AUTONOMY_OPTIONS_CUSTOM_TYPE: &str = "actforce:autonomy-options";
 
 /// System prompt for one autonomy role session.
 pub fn role_system_prompt(role: AutonomyRole) -> &'static str {
@@ -122,6 +125,24 @@ pub fn role_allowed_tools(role: AutonomyRole) -> Vec<String> {
     tools.into_iter().map(str::to_owned).collect()
 }
 
+/// Apply shared channel `agent.tools` as a restriction on top of the role's
+/// policy allow-list. A role can never gain a tool through shared defaults.
+pub fn effective_role_tools(
+    role: AutonomyRole,
+    shared_tools: Option<&[String]>,
+) -> Vec<String> {
+    let mut tools = role_allowed_tools(role);
+    if let Some(shared_tools) = shared_tools {
+        let requested: std::collections::HashSet<&str> = shared_tools
+            .iter()
+            .map(|tool| tool.trim())
+            .filter(|tool| !tool.is_empty())
+            .collect();
+        tools.retain(|tool| requested.contains(tool.as_str()));
+    }
+    tools
+}
+
 /// Write the hidden role claim entry into a role session file.
 pub fn append_role_entry(path: &Path, agent_id: &str, role: AutonomyRole) -> Result<()> {
     append_custom_entry(
@@ -167,13 +188,45 @@ pub fn role_claim_from_entries(entries: &[Value]) -> Option<(String, AutonomyRol
 
 /// Append the role's tool selection entry.
 pub fn append_role_tool_selection(path: &Path, role: AutonomyRole) -> Result<()> {
+    append_role_tool_selection_with_tools(path, role, None)
+}
+
+/// Append the role's tool selection after applying shared tool restrictions.
+pub fn append_role_tool_selection_with_tools(
+    path: &Path,
+    role: AutonomyRole,
+    shared_tools: Option<&[String]>,
+) -> Result<()> {
     crate::sessions::custom::append_tool_selection_entry(
         path,
         &ToolSelection {
             preset: None,
-            tools: role_allowed_tools(role),
+            tools: effective_role_tools(role, shared_tools),
         },
     )
+}
+
+/// Persist the shared per-agent role defaults in a role session file.
+pub fn append_agent_options(path: &Path, options: &AutonomyAgentOptions) -> Result<()> {
+    let data = serde_json::to_value(options)
+        .map_err(|error| anyhow::anyhow!("serialize autonomy agent options: {error}"))?;
+    append_custom_entry(path, AUTONOMY_OPTIONS_CUSTOM_TYPE, data)
+}
+
+/// Read the shared per-agent role defaults from session entries.
+pub fn agent_options_from_entries(entries: &[Value]) -> Option<AutonomyAgentOptions> {
+    for entry in custom_entries_from_slice(entries, AUTONOMY_OPTIONS_CUSTOM_TYPE)
+        .into_iter()
+        .rev()
+    {
+        let Some(data) = entry.get("data") else {
+            continue;
+        };
+        if let Ok(options) = serde_json::from_value::<AutonomyAgentOptions>(data.clone()) {
+            return Some(options);
+        }
+    }
+    None
 }
 
 const EVENT_PAYLOAD_PROMPT_MAX_CHARS: usize = 2000;
@@ -186,6 +239,18 @@ pub fn build_wake_prompt(
     agent_id: &str,
     state: &AutonomyState,
     events: &[AutonomyEvent],
+) -> String {
+    build_wake_prompt_with_extra(role, agent_id, state, events, None)
+}
+
+/// Build the wake prompt with optional shared channel-agent instructions
+/// appended to the role's built-in system prompt.
+pub fn build_wake_prompt_with_extra(
+    role: AutonomyRole,
+    agent_id: &str,
+    state: &AutonomyState,
+    events: &[AutonomyEvent],
+    extra_system_prompt: Option<&str>,
 ) -> String {
     let state_view = json!({
         "agentId": agent_id,
@@ -214,6 +279,13 @@ pub fn build_wake_prompt(
     prompt.push_str(&format!("Agent: {agent_id}\n\n"));
     prompt.push_str("## Role instructions\n");
     prompt.push_str(role_system_prompt(role));
+    if let Some(extra) = extra_system_prompt
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        prompt.push_str("\n\n## Shared agent instructions\n");
+        prompt.push_str(extra);
+    }
     prompt.push_str("\n\n## Shared state (concise)\n");
     prompt.push_str(
         &serde_json::to_string_pretty(&state_view).unwrap_or_else(|_| "{}".to_string()),

@@ -61,6 +61,35 @@ fn runtime_not_found(message: impl Into<String>) -> Response {
     runtime_error_response(RuntimeError::not_found(message))
 }
 
+fn work_execution_forbidden() -> Response {
+    error_response(
+        StatusCode::FORBIDDEN,
+        "work_execution_forbidden",
+        "work execution session is restricted to channel participants",
+    )
+}
+
+/// Gate session reads/writes for work execution sessions. Ordinary sessions
+/// always pass; work execution sessions require a current participant (or
+/// workspace admin) identity header.
+async fn authorize_session(
+    state: &ChatApiState,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<(), Response> {
+    if crate::channels::work::records::authorize_work_execution_session(
+        &state.db_pool,
+        headers,
+        id,
+    )
+    .await
+    {
+        Ok(())
+    } else {
+        Err(work_execution_forbidden())
+    }
+}
+
 fn resolve_path(state: &ChatApiState, id: &str) -> Option<PathBuf> {
     resolve_session_path(&state.session_config, id)
 }
@@ -91,7 +120,11 @@ pub struct ListQuery {
     summary: Option<String>,
 }
 
-async fn list_sessions(State(state): State<ChatApiState>, Query(query): Query<ListQuery>) -> Response {
+async fn list_sessions(
+    State(state): State<ChatApiState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+) -> Response {
     let summary = query.details.as_deref() != Some("1") && query.summary.as_deref() != Some("0");
     let projects = project_refs(&state).await;
     let config = state.session_config.clone();
@@ -104,6 +137,22 @@ async fn list_sessions(State(state): State<ChatApiState>, Query(query): Query<Li
         Ok(sessions) => sessions,
         Err(error) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", error.to_string()),
     };
+    let work_visibility = match crate::channels::work::records::work_execution_session_visibility(
+        &state.db_pool,
+        &headers,
+    )
+    .await
+    {
+        Ok(visibility) => visibility,
+        Err(error) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                error.to_string(),
+            )
+        }
+    };
+    sessions.retain(|info| work_visibility.get(&info.id).copied().unwrap_or(true));
     for info in &mut sessions {
         attach_running(info, &state);
     }
@@ -153,6 +202,7 @@ pub struct SearchQuery {
 
 async fn search_sessions(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     Query(query): Query<SearchQuery>,
 ) -> Response {
     let query = query.q.unwrap_or_default().trim().to_string();
@@ -180,7 +230,30 @@ async fn search_sessions(
     })
     .await;
     match result {
-        Ok(Ok(response)) => no_store_json(serde_json::to_value(response).unwrap_or(Value::Null)),
+        Ok(Ok(mut response)) => {
+            let work_visibility = match crate::channels::work::records::work_execution_session_visibility(
+                &state.db_pool,
+                &headers,
+            )
+            .await
+            {
+                Ok(visibility) => visibility,
+                Err(error) => {
+                    return error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal_error",
+                        error.to_string(),
+                    )
+                }
+            };
+            response.results.retain(|hit| {
+                work_visibility
+                    .get(&hit.session_id)
+                    .copied()
+                    .unwrap_or(true)
+            });
+            no_store_json(serde_json::to_value(response).unwrap_or(Value::Null))
+        }
         Ok(Err(error)) => error_response(StatusCode::BAD_REQUEST, "invalid_argument", error),
         Err(error) => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -203,9 +276,13 @@ pub struct SessionQuery {
 
 async fn get_session(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<SessionQuery>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };
@@ -372,9 +449,13 @@ struct ForkBody {
 
 async fn fork_session(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<ForkBody>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     if !valid_lookup_id(&id) {
         return runtime_not_found("Session not found");
     }
@@ -490,9 +571,13 @@ struct LeafBody {
 
 async fn set_leaf(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<LeafBody>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     if !valid_lookup_id(&id) {
         return runtime_not_found("Session not found");
     }
@@ -548,9 +633,13 @@ struct ReferenceQuery {
 /// compaction summaries stay out.
 async fn reference(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<ReferenceQuery>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     if !valid_lookup_id(&id) {
         return runtime_not_found("Session not found");
     }
@@ -607,9 +696,13 @@ struct RenameBody {
 
 async fn rename_session(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<RenameBody>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };
@@ -652,10 +745,14 @@ struct AutoNameBody {
 
 async fn auto_name(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<AutoNameQuery>,
     body: axum::body::Bytes,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let body: AutoNameBody = if body.is_empty() {
         AutoNameBody::default()
     } else {
@@ -935,12 +1032,18 @@ fn parse_batch_delete_ids(body: &Value) -> Result<Vec<String>, String> {
 
 async fn delete_sessions(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
     let ids = match parse_batch_delete_ids(&body) {
         Ok(ids) => ids,
         Err(error) => return error_response(StatusCode::BAD_REQUEST, "invalid_argument", error),
     };
+    for id in &ids {
+        if let Err(response) = authorize_session(&state, &headers, id).await {
+            return response;
+        }
+    }
     let mut roots: Vec<PathBuf> = Vec::new();
     for id in &ids {
         if let Some(path) = resolve_path(&state, id) {
@@ -991,8 +1094,12 @@ async fn delete_sessions(
 
 async fn delete_session(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };
@@ -1031,9 +1138,13 @@ struct EntriesQuery {
 
 async fn entries(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<EntriesQuery>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };
@@ -1093,9 +1204,13 @@ struct ContextQuery {
 
 async fn context(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<ContextQuery>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };
@@ -1144,9 +1259,13 @@ struct ArtifactsQuery {
 
 async fn artifacts(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<ArtifactsQuery>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };
@@ -1219,8 +1338,12 @@ async fn artifacts(
 
 async fn checkpoints(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };
@@ -1407,9 +1530,13 @@ fn resolve_diff_revs(
 
 async fn checkpoint_status(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<CheckpointStatusQuery>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };
@@ -1543,9 +1670,13 @@ async fn checkpoint_status(
 
 async fn checkpoint_diff(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<CheckpointDiffQuery>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };
@@ -1712,9 +1843,13 @@ fn valid_lookup_id(value: &str) -> bool {
 
 async fn entry_thinking(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath((id, target_entry_id)): AxumPath<(String, String)>,
     Query(query): Query<ThinkingQuery>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     if !valid_lookup_id(&id) {
         return error_response(
             StatusCode::BAD_REQUEST,
@@ -1821,8 +1956,12 @@ async fn entry_thinking(
 
 async fn entry_media(
     State(state): State<ChatApiState>,
+    headers: HeaderMap,
     AxumPath((id, target_entry_id, index)): AxumPath<(String, String, usize)>,
 ) -> Response {
+    if let Err(response) = authorize_session(&state, &headers, &id).await {
+        return response;
+    }
     let Some(path) = resolve_path(&state, &id) else {
         return runtime_not_found("Session not found");
     };

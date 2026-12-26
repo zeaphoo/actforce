@@ -277,6 +277,7 @@ export const DEFAULT_CHANNEL_ICON_BY_KIND = {
   chat: 'hash',
   category: 'hash',
   support: 'life-buoy',
+  work: 'target',
 }
 
 export function defaultChannelIconId(kind) {
