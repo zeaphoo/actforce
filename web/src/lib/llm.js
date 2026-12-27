@@ -1,4 +1,9 @@
-import { getAuthHeaders } from './auth.js'
+import {
+  getAuthHeaders,
+  getStoredToken,
+  tryRefreshAccessToken,
+  reportAuthExpired,
+} from './auth.js'
 import { collectSecretValues, sanitizeSecretMessage } from './models/provider-endpoint.js'
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 20_000
@@ -71,11 +76,12 @@ export async function request(path, options = {}) {
   const finalBody = body !== undefined && body !== null && !isForm && typeof body !== 'string'
     ? JSON.stringify(body)
     : body
-  const headers = {
+  const buildHeaders = () => ({
     ...safeAuthHeaders(),
     ...(finalBody ? { 'Content-Type': 'application/json' } : {}),
     ...(optionHeaders || {}),
-  }
+  })
+  const headers = buildHeaders()
   const collectedSecrets = [...new Set([
     ...bodySecrets(finalBody),
     ...headerSecrets(headers),
@@ -120,12 +126,19 @@ export async function request(path, options = {}) {
   }
 
   const work = (async () => {
-    const response = await doFetch(path, {
+    const send = () => doFetch(path, {
       ...fetchOptions,
       ...(finalBody !== undefined ? { body: finalBody } : {}),
-      headers,
+      headers: buildHeaders(),
       ...(controller ? { signal: controller.signal } : {}),
     })
+    let response = await send()
+    if (response.status === 401 && typeof localStorage !== 'undefined' && getStoredToken()) {
+      if (await tryRefreshAccessToken()) {
+        response = await send()
+      }
+      if (response.status === 401) reportAuthExpired()
+    }
     let text = ''
     if (typeof response.text === 'function') {
       text = await response.text()

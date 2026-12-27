@@ -559,7 +559,7 @@ class ChannelsStore {
 
   // ── writes ───────────────────────────────────────────────────────────────
 
-  async sendMessage({ channelId, threadId, content, support = false, note = false }) {
+  async sendMessage({ channelId, threadId, content, attachments, support = false, note = false }) {
     let message
     if (support) {
       // Tickets use the support endpoints: a note is internal and never delivered.
@@ -567,7 +567,10 @@ class ChannelsStore {
         ? await supportApi.createCaseNote(threadId, { content })
         : await supportApi.sendCaseMessage(threadId, { content })
     } else {
-      const payload = { content }
+      const payload = {
+        content,
+        ...(Array.isArray(attachments) && attachments.length ? { attachments } : {}),
+      }
       message = threadId
         ? await api.sendThreadMessage(threadId, payload)
         : await api.sendChannelMessage(channelId, payload)

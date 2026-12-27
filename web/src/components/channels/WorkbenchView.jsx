@@ -6,7 +6,6 @@ import {
   Loader2,
   Play,
   RefreshCw,
-  Send,
   Target,
   AlertTriangle,
   Pause,
@@ -15,6 +14,8 @@ import {
 } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input, Textarea } from '../ui/input'
+import { MessageAttachments } from '../chat/MessageAttachments'
+import { ChannelComposer } from './ChannelComposer'
 import { useI18n } from '../../lib/i18n'
 import * as channelsApi from '../../lib/channels/api'
 import {
@@ -119,6 +120,9 @@ function WorkMessageList({ messages }) {
             <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground">
               {message.content}
             </p>
+            {message.attachments?.length ? (
+              <MessageAttachments attachments={message.attachments} />
+            ) : null}
           </div>
         </div>
       ))}
@@ -126,55 +130,17 @@ function WorkMessageList({ messages }) {
   )
 }
 
-function WorkComposer({ onSend }) {
-  const { t } = useI18n()
-  const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function submit() {
-    const content = value.trim()
-    if (!content || busy) return
-    setBusy(true)
-    try {
-      await onSend(content)
-      setValue('')
-    } catch (error) {
-      toast.error(error?.message || t('channels.work.controlFailed'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="border-t border-border p-3">
-      <div className="flex items-end gap-2">
-        <Textarea
-          rows={1}
-          value={value}
-          placeholder={t('channels.composerPlaceholder')}
-          onChange={(event) => setValue(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault()
-              void submit()
-            }
-          }}
-          className="max-h-32 min-h-8 resize-y"
-        />
-        <Button size="icon-lg" disabled={busy || !value.trim()} onClick={submit}>
-          <Send />
-        </Button>
-      </div>
-    </div>
-  )
-}
-
 export function WorkTimeline({ channelId, store }) {
+  const { t } = useI18n()
   const messages = store.messagesFor(`ch:${channelId}`)
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <WorkMessageList messages={messages} />
-      <WorkComposer onSend={(content) => store.sendMessage({ channelId, content })} />
+      <ChannelComposer
+        channelId={channelId}
+        errorFallback={t('channels.work.controlFailed')}
+        onSend={(content, attachments) => store.sendMessage({ channelId, content, attachments })}
+      />
     </div>
   )
 }

@@ -28,6 +28,12 @@ struct CachedInfo {
     mtime_ms: u64,
     #[serde(default)]
     revision: String,
+    /// Whether `info` came from a full transcript read (`summary = false`).
+    /// Entries read header-only are re-read on the next detailed scan; a full
+    /// read stays reusable even when `details_pending` is `Some(true)` because
+    /// the session has no user message yet (e.g. automation execution logs).
+    #[serde(default)]
+    detailed: bool,
     info: SessionInfo,
 }
 
@@ -101,7 +107,7 @@ impl SessionIndex {
                 let same_file = cached.size == fingerprint.0
                     && cached.mtime_ms == fingerprint.1
                     && cached.revision == revision;
-                let reusable = same_file && (summary || cached.info.details_pending != Some(true));
+                let reusable = same_file && (summary || cached.detailed);
                 if reusable {
                     let mut entry = cached.clone();
                     entry.info.clear_project();
@@ -123,16 +129,23 @@ impl SessionIndex {
             };
             if let Some(mut info) = info {
                 info.clear_project();
+                let info_changed = cached
+                    .get(&key)
+                    .map(|entry| entry.info != info)
+                    .unwrap_or(true);
                 next.insert(
                     key,
                     CachedInfo {
                         size: fingerprint.0,
                         mtime_ms: fingerprint.1,
                         revision: revision_of(fingerprint),
+                        detailed: !summary,
                         info,
                     },
                 );
-                changed = true;
+                if info_changed {
+                    changed = true;
+                }
             }
         }
 
@@ -548,5 +561,29 @@ mod tests {
         assert_eq!(row.details_pending, None);
         assert_eq!(row.first_message, "now has message");
         let _ = (entry_id, read_session);
+    }
+
+    #[test]
+    fn repeated_detailed_scan_of_message_less_session_is_stable() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = SessionConfig::from_data_root(temp.path());
+        let cwd = temp.path().join("project");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let path = create_session_file(&config, &cwd).unwrap();
+        let id = header_line(&path)["id"].as_str().unwrap().to_string();
+
+        let index = SessionIndex::new(&config);
+        let first = index.scan(&config, false);
+        let row = first.iter().find(|s| s.id == id).unwrap();
+        assert_eq!(row.message_count, 0);
+        assert_eq!(row.details_pending, Some(true));
+        assert_eq!(index.version(), 1);
+
+        // An unchanged empty session must reuse the detailed row instead of
+        // re-bumping the listing version on every scan.
+        let second = index.scan(&config, false);
+        assert_eq!(second[0].message_count, 0);
+        assert_eq!(second[0].details_pending, Some(true));
+        assert_eq!(index.version(), 1);
     }
 }

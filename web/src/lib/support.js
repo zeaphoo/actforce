@@ -1,12 +1,11 @@
-import { getAuthHeaders } from './auth'
+import { authorizedFetch } from './auth'
 
 const BASE = '/api'
 
 async function request(path, options = {}) {
-  const response = await fetch(`${BASE}${path}`, {
+  const response = await authorizedFetch(`${BASE}${path}`, {
     ...options,
     headers: {
-      ...getAuthHeaders(),
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...(options.headers || {}),
     },
@@ -23,7 +22,7 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    const error = new Error(body?.message || `HTTP ${response.status}`)
+    const error = new Error(body?.message || body?.detail || `HTTP ${response.status}`)
     error.code = body?.code
     error.status = response.status
     error.body = body

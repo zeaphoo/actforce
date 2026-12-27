@@ -1,13 +1,13 @@
-import { getAuthHeaders } from '../auth'
+import { authorizedFetch } from '../auth'
 
 const BASE = '/api'
 
 async function request(path, options = {}) {
-  const response = await fetch(`${BASE}${path}`, {
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData
+  const response = await authorizedFetch(`${BASE}${path}`, {
     ...options,
     headers: {
-      ...getAuthHeaders(),
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.body && !isForm ? { 'Content-Type': 'application/json' } : {}),
       ...(options.headers || {}),
     },
   })
@@ -23,7 +23,7 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    const error = new Error(body?.message || `HTTP ${response.status}`)
+    const error = new Error(body?.message || body?.detail || `HTTP ${response.status}`)
     error.code = body?.code
     error.status = response.status
     error.body = body
@@ -121,6 +121,15 @@ export const resumeWork = (channelId) =>
   request(`/channels/${channelId}/work/resume`, { method: 'POST' })
 export const stopWork = (channelId) =>
   request(`/channels/${channelId}/work/stop`, { method: 'POST' })
+
+export const uploadChannelAttachment = (channelId, file) => {
+  const form = new FormData()
+  form.append('file', file, file?.name || 'file')
+  return request(`/channels/${channelId}/attachments`, {
+    method: 'POST',
+    body: form,
+  })
+}
 
 export const listParticipants = (channelId) =>
   request(`/channels/${channelId}/participants`)

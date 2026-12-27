@@ -10,6 +10,7 @@ import {
   getAuthHeaders,
   clearAuthStorage,
   handleApiResponse,
+  AUTH_EXPIRED_EVENT,
 } from './auth'
 import { clearDesktopToken, readStoredDesktopToken } from './desktopLogin'
 
@@ -93,6 +94,16 @@ export function AuthProvider({ children }) {
 
     init()
   }, [applySession, tryDesktopRecovery])
+
+  // Any protected API wrapper that still gets 401 after a refresh attempt
+  // reports it here so the UI drops the stale session instead of silently
+  // showing HTTP 401 errors while looking logged in.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const onExpired = () => { void handleUnauthorized() }
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired)
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
+  }, [handleUnauthorized])
 
   const login = useCallback(async (loginId, password) => {
     try {

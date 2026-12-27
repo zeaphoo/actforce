@@ -66,6 +66,7 @@ export function useThreads() {
   const runningIdsRef = useRef([])
   const awaitingIdsRef = useRef([])
   const subagentsActiveIdsRef = useRef([])
+  const sessionListVersionRef = useRef(null)
   const firstLoadRef = useRef(true)
   const timerRef = useRef(null)
   const loadSeqRef = useRef(0)
@@ -148,6 +149,7 @@ export function useThreads() {
         response?.subagentsActiveSessionIds || [],
       )
       setThreads(mapped)
+      sessionListVersionRef.current = response?.sessionListVersion ?? null
       setSessionListVersion(response?.sessionListVersion ?? null)
       firstLoadRef.current = false
       // Keep live store threads' running state aligned with the runtime.
@@ -202,7 +204,13 @@ export function useThreads() {
           void loadUiState({ silent: true })
         }
         applyStatusFields(data)
-        scheduleReload()
+        // The status channel also pushes running/subagent flags. Only a
+        // changed session-list version requires refetching /api/sessions;
+        // otherwise every status event would trigger a full list scan.
+        if (version !== null && version !== sessionListVersionRef.current) {
+          sessionListVersionRef.current = version
+          scheduleReload()
+        }
       },
       onResync: () => {
         scheduleReload()

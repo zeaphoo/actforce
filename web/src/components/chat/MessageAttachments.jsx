@@ -65,8 +65,8 @@ export function MessageAttachments({ attachments = [] }) {
     <>
       <div className="mt-1.5 flex flex-wrap gap-1.5">
         {attachments.map((file, index) => {
-          const name = file.name || 'attachment'
-          const mime = file.mime || file.type || null
+          const name = file.name || file.filename || 'attachment'
+          const mime = file.mime || file.type || file.content_type || file.contentType || null
           const normalized = { ...file, name, mime, type: mime }
           return (
             <div

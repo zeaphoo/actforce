@@ -17,13 +17,12 @@ import {
   PanelLeftOpen,
   PanelRight,
   PanelRightClose,
-  Send,
   Settings,
   Unlock,
   X,
 } from 'lucide-react'
 import { Button } from '../ui/button'
-import { Input, Textarea } from '../ui/input'
+import { Input } from '../ui/input'
 import { Modal } from '../ui/modal'
 import { SplitHandle, useSplitWidth } from '../ui/splitter'
 import {
@@ -39,6 +38,8 @@ import * as supportApi from '../../lib/support'
 import { useI18n } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
 import { ChannelIcon } from './ChannelIcon'
+import { MessageAttachments } from '../chat/MessageAttachments'
+import { ChannelComposer } from './ChannelComposer'
 import { ChannelSettingsPanel } from './ChannelSettingsPanel'
 import { SupportSettingsPanel } from './SupportSettingsPanel'
 import { WorkTimeline, WorkbenchView } from './WorkbenchView'
@@ -140,71 +141,11 @@ function MessageList({ messages, canOpenThread, onOpenThread }) {
               {message.content}
             </p>
             {message.attachments?.length ? (
-              <ul className="mt-1 space-y-0.5">
-                {message.attachments.map((attachment, index) => (
-                  <li key={`${message.id}-att-${index}`}>
-                    <a
-                      href={attachment.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[12px] text-primary-text hover:underline"
-                    >
-                      {attachment.filename || attachment.url}
-                    </a>
-                  </li>
-                ))}
-              </ul>
+              <MessageAttachments attachments={message.attachments} />
             ) : null}
           </div>
         </div>
       ))}
-    </div>
-  )
-}
-
-function Composer({ disabled, placeholder, onSend }) {
-  const { t } = useI18n()
-  const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
-  const ref = useRef(null)
-
-  async function submit() {
-    const content = value.trim()
-    if (!content || busy) return
-    setBusy(true)
-    try {
-      await onSend(content)
-      setValue('')
-      ref.current?.focus()
-    } catch (error) {
-      toast.error(error.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="border-t border-border p-3">
-      <div className="flex items-end gap-2">
-        <Textarea
-          ref={ref}
-          rows={1}
-          value={value}
-          disabled={disabled}
-          placeholder={placeholder || t('channels.composerPlaceholder')}
-          onChange={(event) => setValue(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault()
-              void submit()
-            }
-          }}
-          className="max-h-32 min-h-8 resize-y"
-        />
-        <Button size="icon-lg" disabled={disabled || busy || !value.trim()} onClick={submit}>
-          <Send />
-        </Button>
-      </div>
     </div>
   )
 }
@@ -966,7 +907,9 @@ export function ChannelView({
             />
             {t('chat.support.noteMode')}
           </label>
-          <Composer
+          <ChannelComposer
+            channelId={channel.id}
+            allowAttachments={false}
             placeholder={
               noteMode
                 ? t('chat.support.notePlaceholder')
@@ -976,13 +919,19 @@ export function ChannelView({
           />
         </div>
       ) : (
-        <Composer
+        <ChannelComposer
+          channelId={thread.channel_id}
           disabled={thread.locked}
           placeholder={
             thread.locked ? t('channels.threadLocked') : t('channels.composerPlaceholder')
           }
-          onSend={(content) =>
-            store.sendMessage({ channelId: thread.channel_id, threadId: thread.id, content })
+          onSend={(content, attachments) =>
+            store.sendMessage({
+              channelId: thread.channel_id,
+              threadId: thread.id,
+              content,
+              attachments,
+            })
           }
         />
       )}
@@ -997,8 +946,11 @@ export function ChannelView({
         onOpenThread={openThreadFromMessage}
       />
       {channelPolicy === 'allowed' ? (
-        <Composer
-          onSend={(content) => store.sendMessage({ channelId: channel.id, content })}
+        <ChannelComposer
+          channelId={channel.id}
+          onSend={(content, attachments) =>
+            store.sendMessage({ channelId: channel.id, content, attachments })
+          }
         />
       ) : (
         <div className="border-t border-border p-3 text-[12px] text-muted-foreground">

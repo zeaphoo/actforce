@@ -907,8 +907,10 @@ function isImeKeyEvent(event) {
   )
 }
 
-const Composer = ({
+export const ChatComposer = ({
   onSend,
+  placeholder,
+  allowAttachments = true,
   draftKey = '',
   onAttachmentsChange,
   clearAttachmentsRef,
@@ -1158,6 +1160,7 @@ const Composer = ({
   }, [onAttachmentsChange])
 
   const addFiles = useCallback((incomingFiles) => {
+    if (!allowAttachments) return
     const files = Array.from(incomingFiles || []).filter(Boolean)
     if (files.length === 0) return
     const current = attachmentsRef.current
@@ -1199,7 +1202,7 @@ const Composer = ({
     attachmentsRef.current = updated
     setAttachments(updated)
     notifyAttachments(updated)
-  }, [notifyAttachments, t])
+  }, [allowAttachments, notifyAttachments, t])
 
   const handleFileSelect = useCallback((event) => {
     const files = Array.from(event.target.files || [])
@@ -1209,7 +1212,7 @@ const Composer = ({
   }, [addFiles])
 
   const handlePaste = useCallback((event) => {
-    if (disabled) return
+    if (disabled || !allowAttachments) return
     const items = event.clipboardData?.items
     if (!items || items.length === 0) return
     const files = []
@@ -1221,15 +1224,15 @@ const Composer = ({
     if (files.length === 0) return
     event.preventDefault()
     addFiles(files)
-  }, [addFiles, disabled])
+  }, [addFiles, allowAttachments, disabled])
 
   const handleDragOver = useCallback((event) => {
-    if (disabled) return
+    if (disabled || !allowAttachments) return
     if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     setDragActive(true)
-  }, [disabled])
+  }, [allowAttachments, disabled])
 
   const handleDragLeave = useCallback((event) => {
     if (event.currentTarget?.contains?.(event.relatedTarget)) return
@@ -1239,10 +1242,10 @@ const Composer = ({
   const handleDrop = useCallback((event) => {
     event.preventDefault()
     setDragActive(false)
-    if (disabled) return
+    if (disabled || !allowAttachments) return
     const files = Array.from(event.dataTransfer?.files || [])
     if (files.length > 0) addFiles(files)
-  }, [addFiles, disabled])
+  }, [addFiles, allowAttachments, disabled])
 
   const removeAttachment = (id) => {
     const current = attachmentsRef.current
@@ -1985,16 +1988,18 @@ const Composer = ({
           </div>
         ) : null}
         <div className="flex items-end gap-1 px-2 pb-2 pt-2 sm:gap-1.5 sm:px-2.5 sm:pt-2.5">
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={disabled}
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:opacity-50 sm:h-8 sm:w-8 sm:rounded-md"
-            title={t('chat.composer.attach')}
-            aria-label={t('chat.composer.attach')}
-          >
-            <Paperclip className="h-4 w-4" />
-          </button>
+          {allowAttachments ? (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled}
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground disabled:opacity-50 sm:h-8 sm:w-8 sm:rounded-md"
+              title={t('chat.composer.attach')}
+              aria-label={t('chat.composer.attach')}
+            >
+              <Paperclip className="h-4 w-4" />
+            </button>
+          ) : null}
           <textarea
             ref={textareaRef}
             rows={1}
@@ -2010,7 +2015,7 @@ const Composer = ({
             onCompositionEnd={() => { composingRef.current = false }}
             style={{ maxHeight: 'max(80px, calc(var(--app-viewport-height, 100dvh) * 0.3))' }}
             className="min-h-7 flex-1 resize-none overflow-y-hidden border-0 bg-transparent px-1.5 py-1.5 text-[16px] leading-6 text-foreground outline-none placeholder:text-muted-foreground/70 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:py-1 sm:text-[14px]"
-            placeholder={t('chat.composer.placeholder')}
+            placeholder={placeholder || t('chat.composer.placeholder')}
           />
           {running ? (
             <button
@@ -2034,13 +2039,15 @@ const Composer = ({
             {isSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
           </button>
         </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          onChange={handleFileSelect}
-          className="hidden"
-        />
+        {allowAttachments ? (
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            onChange={handleFileSelect}
+            className="hidden"
+          />
+        ) : null}
       </div>
 
       {projectPicker || modelPicker || thinkingPicker || toolPicker || contextUsage || canCompact || (isMobile && running && allowQueue) ? (
@@ -4084,7 +4091,7 @@ export function ChatThread({
             </div>
           ) : null}
           <ScrollToBottom onClick={scrollToBottom} />
-          <Composer
+          <ChatComposer
             onSend={handleSend}
             draftKey={draftKey}
             cwd={thread.cwd || cwd || null}

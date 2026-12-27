@@ -202,6 +202,67 @@ export async function refreshToken() {
   return data
 }
 
+let refreshInFlight = null
+
+/**
+ * Refresh the access token with single-flight coalescing so concurrent 401
+ * responses do not race each other through /api/auth/refresh.
+ */
+export function refreshAccessToken() {
+  if (!refreshInFlight) {
+    refreshInFlight = refreshToken().finally(() => {
+      refreshInFlight = null
+    })
+  }
+  return refreshInFlight
+}
+
+export const AUTH_EXPIRED_EVENT = 'actforce:auth-expired'
+
+/** Notify AuthProvider that the stored session is no longer valid. */
+export function reportAuthExpired() {
+  try {
+    if (typeof localStorage !== 'undefined') clearAuthStorage()
+  } catch {}
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
+    } catch {}
+  }
+}
+
+/** Try to exchange the refresh token for a new access token. */
+export async function tryRefreshAccessToken() {
+  try {
+    if (typeof localStorage === 'undefined' || !getStoredRefreshToken()) return false
+    await refreshAccessToken()
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Authenticated fetch with one transparent token-refresh retry on 401.
+ * If the retry still fails, storage is cleared and AuthProvider is notified.
+ */
+export async function authorizedFetch(input, init = {}) {
+  const buildInit = () => ({
+    ...init,
+    headers: {
+      ...getAuthHeaders(),
+      ...(init.headers || {}),
+    },
+  })
+  let response = await fetch(input, buildInit())
+  if (response.status !== 401) return response
+  if (await tryRefreshAccessToken()) {
+    response = await fetch(input, buildInit())
+  }
+  if (response.status === 401) reportAuthExpired()
+  return response
+}
+
 /**
  * Get current user info
  */

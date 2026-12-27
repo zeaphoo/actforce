@@ -13,24 +13,80 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use sha2::{Digest, Sha256};
 use hmac::{Hmac, Mac};
 use once_cell::sync::Lazy;
+use std::path::PathBuf;
 use std::sync::RwLock;
 
 use crate::database::DbPool;
 
 type HmacSha256 = Hmac<Sha256>;
 
+fn random_jwt_secret() -> String {
+    use rand::Rng;
+    rand::thread_rng()
+        .sample_iter(&rand::distributions::Alphanumeric)
+        .take(48)
+        .map(char::from)
+        .collect()
+}
+
+/// Resolve the JWT signing key. `JWT_SECRET_KEY` wins when provided; otherwise
+/// persist a generated local secret under the data root so restarting the
+/// backend does not invalidate every logged-in session/client token.
+fn load_or_create_jwt_secret() -> String {
+    if let Ok(secret) = std::env::var("JWT_SECRET_KEY") {
+        let trimmed = secret.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    let data_root = std::env::var("ACTFORCE_DATA_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("./data/storage"));
+    if !data_root.is_dir() {
+        return random_jwt_secret();
+    }
+    let path = data_root.join("jwt_secret.key");
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let trimmed = existing.trim();
+        if trimmed.len() >= 32 {
+            return trimmed.to_string();
+        }
+    }
+    let secret = random_jwt_secret();
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut file) => {
+            use std::io::Write;
+            if file.write_all(secret.as_bytes()).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(
+                        &path,
+                        std::fs::Permissions::from_mode(0o600),
+                    );
+                }
+                return secret;
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if let Ok(existing) = std::fs::read_to_string(&path) {
+                let trimmed = existing.trim();
+                if trimmed.len() >= 32 {
+                    return trimmed.to_string();
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    secret
+}
+
 // JWT 配置
-static JWT_SECRET: Lazy<String> = Lazy::new(|| {
-    std::env::var("JWT_SECRET_KEY").unwrap_or_else(|_| {
-        use rand::Rng;
-        let secret: String = rand::thread_rng()
-            .sample_iter(&rand::distributions::Alphanumeric)
-            .take(32)
-            .map(char::from)
-            .collect();
-        secret
-    })
-});
+static JWT_SECRET: Lazy<String> = Lazy::new(load_or_create_jwt_secret);
 
 static JWT_ACCESS_TOKEN_EXPIRE_HOURS: Lazy<i64> = Lazy::new(|| {
     std::env::var("JWT_ACCESS_TOKEN_EXPIRE_HOURS")
