@@ -152,7 +152,18 @@ async fn list_sessions(
             )
         }
     };
-    sessions.retain(|info| work_visibility.get(&info.id).copied().unwrap_or(true));
+    sessions.retain(|info| {
+        match info.autonomy_role.as_deref() {
+            // Interaction/thinking sessions are controller internals and never
+            // belong in the ordinary conversation list.
+            Some(role) if role != "execution" => return false,
+            // An execution session only belongs to its work-channel record; an
+            // unmapped one is a leaked internal session.
+            Some(_) if !work_visibility.contains_key(&info.id) => return false,
+            _ => {}
+        }
+        work_visibility.get(&info.id).copied().unwrap_or(true)
+    });
     for info in &mut sessions {
         attach_running(info, &state);
     }
@@ -224,34 +235,41 @@ async fn search_sessions(
     let config = state.session_config.clone();
     let index = state.index.clone();
     let query_for_search = query.clone();
+    let work_visibility = match crate::channels::work::records::work_execution_session_visibility(
+        &state.db_pool,
+        &headers,
+    )
+    .await
+    {
+        Ok(visibility) => visibility,
+        Err(error) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                error.to_string(),
+            )
+        }
+    };
+    let mapped_execution: std::collections::HashSet<String> =
+        work_visibility.keys().cloned().collect();
+    let denied_execution: std::collections::HashSet<String> = work_visibility
+        .iter()
+        .filter(|(_, allowed)| !**allowed)
+        .map(|(id, _)| id.clone())
+        .collect();
     let result = tokio::task::spawn_blocking(move || {
-        let sessions = index.scan_with_projects(&config, false, &projects);
+        let mut sessions = index.scan_with_projects(&config, false, &projects);
+        sessions.retain(|info| match info.autonomy_role.as_deref() {
+            Some(role) if role != "execution" => false,
+            Some(_) => mapped_execution.contains(&info.id),
+            None => true,
+        });
         session_search::search_sessions(sessions, &query_for_search)
     })
     .await;
     match result {
         Ok(Ok(mut response)) => {
-            let work_visibility = match crate::channels::work::records::work_execution_session_visibility(
-                &state.db_pool,
-                &headers,
-            )
-            .await
-            {
-                Ok(visibility) => visibility,
-                Err(error) => {
-                    return error_response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "internal_error",
-                        error.to_string(),
-                    )
-                }
-            };
-            response.results.retain(|hit| {
-                work_visibility
-                    .get(&hit.session_id)
-                    .copied()
-                    .unwrap_or(true)
-            });
+            response.results.retain(|hit| !denied_execution.contains(&hit.session_id));
             no_store_json(serde_json::to_value(response).unwrap_or(Value::Null))
         }
         Ok(Err(error)) => error_response(StatusCode::BAD_REQUEST, "invalid_argument", error),

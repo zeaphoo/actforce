@@ -663,7 +663,7 @@ export function ChatSidebar({
     path()
   }
 
-  const renderThreadRow = (thread, { pinned = false, rowKey } = {}) => {
+  const renderThreadRow = (thread, { pinned = false, rowKey, hideProjectBadge = false } = {}) => {
     const id = String(thread.id)
     const active = id === String(activeAiThreadId)
     const unread = uiSets.unread.has(id)
@@ -671,6 +671,7 @@ export function ChatSidebar({
     const isEditing = editingId === thread.id
     const menuOpen = openMenuId === id
     const timeLabel = formatThreadTime(thread.updatedAt || thread.createdAt)
+    const projectLabel = hideProjectBadge ? '' : projectLabelOf(thread)
     return (
       <Row
         key={rowKey || `${pinned ? 'pinned' : 'active'}:${thread.id}`}
@@ -831,13 +832,13 @@ export function ChatSidebar({
             <span className={cn('min-w-0 flex-1 truncate', unread && 'font-medium text-foreground')}>
               {titleOf(thread)}
             </span>
-            {projectLabelOf(thread) ? (
+            {projectLabel ? (
               <span
-                title={projectLabelOf(thread)}
+                title={projectLabel}
                 className="flex max-w-[72px] shrink-0 items-center gap-0.5 truncate rounded bg-surface-2 px-1 py-0.5 text-[10px] leading-none text-muted-foreground"
               >
                 <Folder className="h-2.5 w-2.5 shrink-0" />
-                <span className="truncate">{projectLabelOf(thread)}</span>
+                <span className="truncate">{projectLabel}</span>
               </span>
             ) : null}
           </span>
@@ -1105,6 +1106,7 @@ export function ChatSidebar({
                   return renderThreadRow(row.thread, {
                     pinned: row.pinned,
                     rowKey: row.key,
+                    hideProjectBadge: prefs.ai.groupBy === 'project' && !row.pinned,
                   })
                 })}
                 {visibleSessionRows.hasMore ? (

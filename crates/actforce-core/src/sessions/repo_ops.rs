@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -83,6 +84,11 @@ pub struct SessionInfo {
     pub thinking_level: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_selection: Option<ToolSelection>,
+    /// Role marker for hidden AutonomyAgent role sessions (interaction /
+    /// thinking / execution). These remain readable by id for the work-channel
+    /// execution viewer but are not ordinary sidebar conversations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autonomy_role: Option<String>,
 }
 
 impl SessionInfo {
@@ -344,6 +350,7 @@ impl SessionFile {
             relation_from_entries(&self.header, &self.entries);
         let first = self.first_user_text();
         let has_user_entry = self.has_user_entry();
+        let autonomy_role = autonomy_role_from_entries(&self.entries);
         SessionInfo {
             path: self.path.to_string_lossy().into_owned(),
             id: self.header.id.clone(),
@@ -369,6 +376,7 @@ impl SessionFile {
             model: settings.model,
             thinking_level: Some(settings.thinking_level),
             tool_selection: settings.tool_selection,
+            autonomy_role,
         }
     }
 }
@@ -596,6 +604,7 @@ pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
     let mut model_change: Option<ContextModel> = None;
     let mut response_model: Option<ContextModel> = None;
     let mut tool_selection: Option<ToolSelection> = None;
+    let mut autonomy_role: Option<String> = None;
     let mut subagent = SubagentAccumulator::new();
 
     for line in reader.lines() {
@@ -680,6 +689,12 @@ pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
                             tool_selection = Some(selection);
                         }
                     }
+                } else if custom::is_autonomy_role_type(custom_type) {
+                    if let Some(role) = value.pointer("/data/role").and_then(Value::as_str) {
+                        if !role.trim().is_empty() {
+                            autonomy_role = Some(role.trim().to_string());
+                        }
+                    }
                 } else {
                     subagent.observe(&value);
                 }
@@ -725,6 +740,7 @@ pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
         model,
         thinking_level: Some(thinking_level.unwrap_or_else(|| "off".to_string())),
         tool_selection,
+        autonomy_role,
     })
 }
 
@@ -762,7 +778,57 @@ pub fn read_header_only_info(path: &Path) -> Option<SessionInfo> {
         model: None,
         thinking_level: None,
         tool_selection: None,
+        autonomy_role: detect_autonomy_role_marker(path),
     })
+}
+
+fn autonomy_role_from_entries(entries: &[Value]) -> Option<String> {
+    entries.iter().rev().find_map(|entry| {
+        if entry_type(entry) != Some("custom") {
+            return None;
+        }
+        let custom_type = entry.get("customType").and_then(Value::as_str);
+        if !custom::is_autonomy_role_type(custom_type) {
+            return None;
+        }
+        entry
+            .pointer("/data/role")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|role| !role.is_empty())
+            .map(str::to_string)
+    })
+}
+
+/// Header-only scans skip the transcript; still inspect the small creation
+/// prefix so hidden autonomy role sessions never leak into summary listings.
+fn detect_autonomy_role_marker(path: &Path) -> Option<String> {
+    let file = fs::File::open(path).ok()?;
+    let reader = BufReader::new(file);
+    let mut scanned_bytes = 0usize;
+    for line in reader.lines().take(64) {
+        let Ok(line) = line else { break };
+        scanned_bytes += line.len();
+        if scanned_bytes > 64 * 1024 {
+            break;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if entry_type(&value) == Some("message") {
+            break;
+        }
+        let custom_type = value.get("customType").and_then(Value::as_str);
+        if custom::is_autonomy_role_type(custom_type) {
+            return value
+                .pointer("/data/role")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|role| !role.is_empty())
+                .map(str::to_string);
+        }
+    }
+    None
 }
 
 pub fn scan_sessions(config: &SessionConfig, summary: bool) -> Vec<SessionInfo> {

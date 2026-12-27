@@ -668,6 +668,7 @@ mod tests {
             model: None,
             thinking_level: None,
             tool_selection: None,
+            autonomy_role: None,
         }
     }
 
